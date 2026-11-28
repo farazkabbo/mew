@@ -21,6 +21,17 @@ pub fn intent_body(transcript: &str, coaching: bool, has_ink: bool) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The chore the server chose with a `do_it` (`screen-intent.v6`), checked against DO IT's
+/// allowlist: with it, DO IT needs no second call to plan. None when it sent none, or one that
+/// doesn't check out (then DO IT plans as before).
+pub fn parse_intent_action(bytes: &[u8]) -> Option<super::cursor::plan::DoAction> {
+    let reply: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if reply.get("intent")?.as_str()? != "do_it" {
+        return None;
+    }
+    super::cursor::plan::parse_action(reply.get("action")?)
+}
+
 /// The server's reading of the words, checked: one of the known intents, and one that fits what
 /// Neb is doing (a walkthrough's replies only during one, "show that again" only with ink).
 /// None for anything else: the fixed rules below decide instead.
@@ -138,6 +149,16 @@ pub fn intent_of(transcript: &str, coaching: bool) -> Intent {
     }
     if is_quiz(&words) {
         return Intent::Quiz;
+    }
+    // Before typing: "make my laptop dark mode" is a switch, not a rewrite.
+    if super::cursor::doit::theme_wanted(&words.join(" ")).is_some() {
+        return Intent::DoIt;
+    }
+    // Before typing too: any request to rename ("change the file name to Lease", "put 2026 in
+    // front of these names") is DO IT's, decided here so a busy model can't turn it into a
+    // question or hand it to Neb's cursor.
+    if super::cursor::rename_rule::is_request(&words.join(" ")) {
+        return Intent::DoIt;
     }
     if is_write(&words) {
         return Intent::Write;
@@ -655,21 +676,17 @@ fn is_do_it(words: &[String]) -> bool {
         && ["photo", "picture", "image", "pic"]
             .iter()
             .any(|w| text.contains(w))
-        && text.contains("date");
+        && text.contains("date")
+        // Any rename asked for ("rename this to Budget 2026", "rename my files so they're
+        // shorter"): DO IT's, never Neb's hand (which can't type into File Explorer's name box).
+        || super::cursor::rename_rule::is_request(text);
     let setting = (text.starts_with("open ") || text.starts_with("open up "))
         && (text.ends_with(" settings") || text.ends_with(" setting"));
-    let dark = matches!(
-        text,
-        "turn on dark mode"
-            | "turn on dark mode for me"
-            | "switch to dark mode"
-            | "turn off dark mode"
-    );
     let undo = matches!(
         text,
         "undo the rename" | "undo that rename" | "undo rename" | "undo the renaming"
     );
-    recipe || find || rename || setting || dark || undo
+    recipe || find || rename || setting || undo
 }
 
 /// "Continue where we left off", "resume", "keep going".
@@ -815,15 +832,65 @@ mod cursor_mode_tests {
             "can you rename the pictures by the date they were taken",
             "open my bluetooth settings",
             "turn on dark mode for me",
+            "make my laptop dark mode",
+            "rename this to budget 2026",
+            "Neb, rename these files to trip",
+            "rename the file called notes to final notes",
+            "rename my files so they're shorter",
+            "change the name of my essay to essay v2",
+            "rename these to start with 2026",
+            "put 2026 in front of these names",
+            "add final to the end of these files",
+            "change the file name to lease",
+            "name this trip",
+            "call this file budget 2026",
+            "can you rename this",
+            "switch to light mode",
+            "dark mode please",
             "undo the rename",
         ] {
             assert_eq!(intent_of(said, false), Intent::DoIt, "{said}");
         }
+        // Asking how is a lesson, read by the model (never switched).
+        assert_ne!(
+            intent_of("how do I turn on dark mode?", false),
+            Intent::DoIt
+        );
         // Unchanged: these are still what they were.
         assert_eq!(intent_of("how do I save this file?", false), Intent::Ask);
         assert_eq!(intent_of("save this", false), Intent::Clip);
         assert_eq!(intent_of("open Spotify", false), Intent::Act);
         assert_eq!(intent_of("find the download button", false), Intent::Ask);
+    }
+
+    #[test]
+    fn a_do_it_may_carry_its_chore() {
+        use super::super::cursor::plan::DoAction;
+        assert_eq!(
+            parse_intent_action(
+                br#"{"intent":"do_it","action":{"type":"set_theme","theme":"dark"}}"#
+            ),
+            Some(DoAction::SetTheme { dark: true })
+        );
+        // None sent, off the list, or not a do_it: DO IT plans as before.
+        assert_eq!(parse_intent_action(br#"{"intent":"do_it"}"#), None);
+        assert_eq!(
+            parse_intent_action(br#"{"intent":"do_it","action":null}"#),
+            None
+        );
+        assert_eq!(
+            parse_intent_action(br#"{"intent":"do_it","action":{"type":"delete_file"}}"#),
+            None
+        );
+        assert_eq!(
+            parse_intent_action(br#"{"intent":"ask","action":{"type":"save_recipe"}}"#),
+            None
+        );
+        // The intent itself still parses with the extra field.
+        assert_eq!(
+            parse_intent_reply(br#"{"intent":"do_it","action":null}"#, false, false),
+            Some(Intent::DoIt)
+        );
     }
 
     #[test]

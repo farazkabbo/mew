@@ -1,7 +1,8 @@
 //! DO IT at run time (docs/CURSOR_MODES.md, F): one allowlisted chore, then a replay.
 //!
 //! 1. What to do: the plain chores are recognised on the device (`doit::local_action`, no
-//!    question spent); anything else is one plan (`POST /api/screen/plan`, mode "do"), whose
+//!    question spent); then the chore the intent route chose along with `do_it`, if it chose
+//!    one (no second call); anything else is one plan (`POST /api/screen/plan`, mode "do"), whose
 //!    action is checked against the allowlist (`plan::parse_plan`). Off the list, Neb offers a
 //!    SHOW ME lesson instead: it never improvises.
 //! 2. The chore: find a file (and open it, asking which when unsure), open a Settings page, save
@@ -12,6 +13,7 @@
 //!
 //! No chore sends a key or a click (the input check in `cursor/doit.rs`).
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +29,7 @@ use super::cursor::find::{self, breadcrumb, choose, Choice};
 use super::cursor::plan::{parse_plan, plan_body, DoAction, FileKind, Mode};
 use super::cursor::recipe::{self, Recipe};
 use super::cursor::rename::{self, UNDO_FILE};
+use super::cursor::rename_rule::{self, RenameRule};
 use super::cursor::settings_uri;
 use super::cursor_run;
 use super::destination::{parse_places, DestinationOut, Page, Place};
@@ -63,14 +66,20 @@ struct Done {
 }
 
 /// Starts DO IT for `goal` on its own thread (searching and fetching take a moment).
-pub fn start<R: Runtime>(app: &AppHandle<R>, goal: String, captured: Captured) {
+/// `chore`: what the intent route already chose (checked), so no plan is needed.
+pub fn start<R: Runtime>(
+    app: &AppHandle<R>,
+    goal: String,
+    chore: Option<DoAction>,
+    captured: Captured,
+) {
     let handle = app.clone();
     let spawned = std::thread::Builder::new()
         .name("mew-cursor-do".into())
         .spawn(move || {
             // SAFETY: COM for this thread (UI Automation, the dialogs); balanced below.
             let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-            run(&handle, &goal, captured);
+            run(&handle, &goal, chore, captured);
             if com {
                 // SAFETY: balances the successful CoInitializeEx above.
                 unsafe { CoUninitialize() };
@@ -91,13 +100,24 @@ pub fn is_undo(goal: &str) -> bool {
     g.contains("undo") && g.contains("rename")
 }
 
-fn run<R: Runtime>(app: &AppHandle<R>, goal: &str, captured: Captured) {
+fn run<R: Runtime>(app: &AppHandle<R>, goal: &str, chore: Option<DoAction>, captured: Captured) {
     if is_undo(goal) {
         drop(captured);
         undo_rename(app);
         return;
     }
-    let (action, speech) = match local_action(goal) {
+    // The device's own reading first (free), then what the intent route chose (already paid
+    // for), and only then a plan.
+    let started = Instant::now();
+    let local = local_action(goal);
+    let from = if local.is_some() {
+        "the device's rules"
+    } else if chore.is_some() {
+        "the meaning call"
+    } else {
+        "a plan call"
+    };
+    let (action, speech) = match local.or(chore) {
         Some(action) => (action, None),
         None => match plan(app, goal) {
             Ok((action, speech)) => (action, Some(speech)),
@@ -125,6 +145,20 @@ fn run<R: Runtime>(app: &AppHandle<R>, goal: &str, captured: Captured) {
         return;
     };
     let window = captured.meta.window;
+    // The action's kind only (a find's words, a page's name stay out of the log).
+    let kind = match &action {
+        DoAction::FindFile { .. } => "find_file",
+        DoAction::OpenSetting { .. } => "open_setting",
+        DoAction::SetTheme { .. } => "set_theme",
+        DoAction::SaveRecipe => "save_recipe",
+        DoAction::BatchRename => "batch_rename",
+        DoAction::RenameFiles { .. } => "rename_files",
+        DoAction::ShowMe => "show_me",
+    };
+    eprintln!(
+        "[timing] do it: {kind}, chosen by {from} in {} ms",
+        started.elapsed().as_millis()
+    );
     let outcome = match action {
         DoAction::FindFile { query, kind, since } => {
             drop(captured);
@@ -134,18 +168,39 @@ fn run<R: Runtime>(app: &AppHandle<R>, goal: &str, captured: Captured) {
             drop(captured);
             open_setting(&page)
         }
+        DoAction::SetTheme { dark } => {
+            drop(captured);
+            set_theme(app, dark)
+        }
         DoAction::SaveRecipe => save_recipe(app, captured),
         DoAction::BatchRename => {
             drop(captured);
             batch_rename(app, window)
         }
+        DoAction::RenameFiles { rule, which } => {
+            drop(captured);
+            rename_files(app, window, &rule, which.as_deref())
+        }
         DoAction::ShowMe => return,
     };
+    eprintln!(
+        "[timing] do it: {kind} {} in {} ms",
+        match &outcome {
+            Ok(_) => "done",
+            Err(m) if m.is_empty() => "cancelled",
+            Err(_) => "failed",
+        },
+        started.elapsed().as_millis()
+    );
     match outcome {
         Ok(done) => {
             remember(goal);
-            let from = input::cursor().map_or((0.0, 0.0), |(x, y)| (f64::from(x), f64::from(y)));
-            cursor_run::replay(app, done.crumbs, done.verb, from);
+            // Nothing opened (a switch flipped): there's no path to replay.
+            if !done.crumbs.is_empty() {
+                let from =
+                    input::cursor().map_or((0.0, 0.0), |(x, y)| (f64::from(x), f64::from(y)));
+                cursor_run::replay(app, done.crumbs, done.verb, from);
+            }
             cursor_run::count(app, "do_it_done");
         }
         Err(message) if message.is_empty() => {} // cancelled by the student
@@ -227,6 +282,28 @@ fn open_setting(page: &str) -> Result<Done, String> {
     Ok(Done {
         verb: "Opened".into(),
         crumbs,
+    })
+}
+
+/// Dark or light mode, switched (not just its page opened). Asked again when it's already that
+/// way, nothing opens: Neb just says so.
+fn set_theme<R: Runtime>(app: &AppHandle<R>, dark: bool) -> Result<Done, String> {
+    let name = if dark { "Dark mode" } else { "Light mode" };
+    let said = if chores::dark_mode() == dark {
+        format!("{name} is already on.")
+    } else if chores::set_dark_mode(dark) {
+        format!("{name} is on.")
+    } else {
+        return Err(format!(
+            "Windows wouldn't switch to {} just now.",
+            name.to_lowercase()
+        ));
+    };
+    say(app, &said);
+    coach::notify(app, &said);
+    Ok(Done {
+        verb: String::new(),
+        crumbs: Vec::new(),
     })
 }
 
@@ -397,6 +474,106 @@ fn batch_rename<R: Runtime>(app: &AppHandle<R>, window: Option<isize>) -> Result
     coach::notify(app, &format!(
         "Renamed {count} photos. To put the names back, say \"undo the rename\" or use Undo rename in the tray menu."
     ));
+    Ok(Done {
+        verb: format!("Renamed {count} in"),
+        crumbs: vec![folder],
+    })
+}
+
+/// The files selected in File Explorer, renamed the way the student said (`rename_rule`): a
+/// before → after table first (Cancel is the default), then the renames, logged for undo.
+fn rename_files<R: Runtime>(
+    app: &AppHandle<R>,
+    window: Option<isize>,
+    rule: &RenameRule,
+    which: Option<&str>,
+) -> Result<Done, String> {
+    // A File Explorer window, or the desktop (its files are renamed the same way).
+    let window = window.and_then(|w| {
+        let class = super::win::uia_targets::class_of(HWND(w as *mut _));
+        if class == "CabinetWClass" {
+            Some(w)
+        } else {
+            chores::is_desktop_class(&class).then_some(chores::DESKTOP)
+        }
+    });
+    let Some(window) = window else {
+        return Err(
+            "Select what to rename in File Explorer or on the desktop, then ask me again.".into(),
+        );
+    };
+    let items = chores::explorer_items(window);
+    let selected: Vec<PathBuf> = items
+        .iter()
+        .filter(|(_, s)| *s)
+        .map(|(p, _)| p.clone())
+        .collect();
+    // A file named aloud ("rename the file called notes to …") is the one renamed, selected or
+    // not; when the name doesn't single one out, the selection is (the table shows which).
+    let named = which.and_then(|which| {
+        let all: Vec<PathBuf> = items.iter().map(|(p, _)| p.clone()).collect();
+        rename_rule::named_item(&all, which).cloned()
+    });
+    let selected = match named {
+        Some(item) => vec![item],
+        None if !selected.is_empty() => selected,
+        None if which.is_some() => return Err(
+            "I couldn't tell which file you meant. Select it and ask me again."
+                .into(),
+        ),
+        None => {
+            return Err(
+                "Select the files to rename first (in File Explorer or on the desktop), then ask me again.".into(),
+            )
+        }
+    };
+    let renames = rename_rule::plan(&selected, rule, |p| p.exists())?;
+    let n = renames.len();
+    let picked = chores::dialog(
+        &format!("Rename {n} item{}?", if n == 1 { "" } else { "s" }),
+        &rename::preview(&renames, 8),
+        (n > 8)
+            .then(|| rename::preview(&renames, rename::MAX_FILES))
+            .as_deref(),
+        &[],
+        "Rename",
+    );
+    if picked.is_none() {
+        return Err(String::new());
+    }
+    let log = undo_path(app).ok_or("I couldn't keep an undo note, so I didn't rename anything.")?;
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|_| "I couldn't keep an undo note, so I didn't rename anything.")?;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let count = rename::apply(&renames, &log, now)
+        .map_err(|_| "I couldn't keep an undo note, so I didn't rename anything.")?;
+    if count == 0 {
+        return Err("Windows wouldn't rename those (they may be open in another app).".into());
+    }
+    let folder = renames[0]
+        .0
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // Counts only: a notification is logged, and file names never go in the log.
+    let skipped = n - count;
+    coach::notify(
+        app,
+        &format!(
+            "Renamed {count} item{}{}. To put the names back, say \"undo the rename\" or use Undo rename in the tray menu.",
+            if count == 1 { "" } else { "s" },
+            if skipped > 0 {
+                format!(" ({skipped} couldn't be: open in another app, or the name was taken)")
+            } else {
+                String::new()
+            }
+        ),
+    );
     Ok(Done {
         verb: format!("Renamed {count} in"),
         crumbs: vec![folder],

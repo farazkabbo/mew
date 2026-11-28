@@ -256,7 +256,7 @@ impl ScreenCoach {
 
     fn save(&self, config: &ScreenConfig) -> Result<(), String> {
         config::save(&self.config_path, config)
-            .map_err(|_| "Couldn't save Screen Coach settings.".to_owned())
+            .map_err(|_| "Couldn't save your settings.".to_owned())
     }
 
     /// Changes the settings: saved first, applied only if saving worked.
@@ -323,7 +323,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>, app_url: Url) -> tauri::Result<()> 
     if shortcuts_notice {
         notify(
             app,
-            "Shortcuts got simpler: double-tap Ctrl+Alt for Neb's bar at the top of the screen (pen, select and the mic). Screen Coach settings lists what changed.",
+            "Shortcuts got simpler: double-tap Ctrl+Alt for Neb's bar at the top of the screen (pen, select and the mic). Settings lists what changed.",
         );
     }
     Ok(())
@@ -346,6 +346,7 @@ fn settings_capability<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             .permission("allow-screen-coach-forget-paths")
             .permission("allow-screen-coach-handoff")
             .permission("allow-screen-coach-open-mic-settings")
+            .permission("allow-screen-coach-account-view")
             .permission("allow-screen-coach-link-start")
             .permission("allow-screen-coach-disconnect")
             .permission("allow-desktop-update-status")
@@ -442,7 +443,9 @@ fn overlay_capabilities<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
 /// Onboarding's "Try it" step (NEB_APP_UI §5.10, U9), from the web app's own window only: whether
 /// Screen Coach is on (yes or no, nothing else), and, when asked, the local settings page opened
-/// so the student can turn it on there. It changes no setting itself (decision 1).
+/// so the student can turn it on there. It changes no setting itself (decision 1). The web app's
+/// Settings links open that window this way too, at their page (`page`, one of the window's own
+/// pages: anything else opens it where it was).
 ///
 /// `async`: it may create the settings window, and on Windows a window created from a command
 /// on the main thread comes up blank and dead (WebView2 waits on the thread that's creating it).
@@ -450,34 +453,76 @@ fn overlay_capabilities<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 pub fn screen_coach_onboarding<R: Runtime>(
     window: WebviewWindow<R>,
     open_settings: bool,
+    page: Option<String>,
 ) -> Result<bool, String> {
     let app = window.app_handle();
     let coach = coach_of(app)?;
     super::page::require_app_page(&window, coach.app_url())?;
     if open_settings {
-        self::open_settings(app);
+        open_settings_at(app, page.as_deref());
     }
     Ok(usable(&coach))
 }
 
+/// The settings window's pages (`PAGES` in desktop/shell/screen-coach.js): this PC's, then the
+/// account's (`acc-` and one of `ACCOUNT_SECTIONS`).
+const SETTINGS_PAGES: &[&str] = &[
+    "start",
+    "talk",
+    "helpers",
+    "privacy",
+    "more",
+    "acc-tutor",
+    "acc-voice",
+    "acc-appearance",
+    "acc-handwriting",
+    "acc-shortcuts",
+    "acc-improve",
+    "acc-devices",
+    "acc-about",
+];
+
+/// One of the settings window's pages, or None.
+fn settings_page(page: Option<&str>) -> Option<&'static str> {
+    let page = page?;
+    SETTINGS_PAGES.iter().copied().find(|p| *p == page)
+}
+
 /// Opens (or brings forward) the local settings page.
 pub fn open_settings<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+    open_settings_at(app, None);
+}
+
+/// Opens (or brings forward) the local settings page, at `page` when it's one of its pages.
+pub fn open_settings_at<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) {
+    let page = settings_page(page);
+    // A window, not a WebviewWindow: once the account view is beside the page, it has two.
+    if let Some(window) = app.get_window(SETTINGS_WINDOW) {
+        if let (Some(page), Some(view)) = (page, app.get_webview(SETTINGS_WINDOW)) {
+            // A fixed page id (checked above), never words from the web page.
+            let _ = view.eval(format!(
+                "window.dispatchEvent(new CustomEvent('screen-coach:page', {{ detail: '{page}' }}))"
+            ));
+        }
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return;
     }
     let dev_url = app.config().build.dev_url.clone();
-    let built =
-        WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(SETTINGS_PAGE.into()))
-            .title("Neb · Screen Coach")
-            .inner_size(600.0, 760.0)
-            .min_inner_size(420.0, 520.0)
-            .additional_browser_args(crate::BROWSER_ARGS)
-            // Bundled pages only: the page can't be navigated anywhere else.
-            .on_navigation(move |url| super::is_local_page(url, dev_url.as_ref()))
-            .build();
+    let mut builder =
+        WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(SETTINGS_PAGE.into()));
+    if let Some(page) = page {
+        builder = builder.initialization_script(format!("window.__NEB_OPEN_PAGE__ = '{page}';"));
+    }
+    let built = builder
+        .title("Neb · Settings")
+        .inner_size(1040.0, 780.0)
+        .min_inner_size(480.0, 520.0)
+        .additional_browser_args(crate::BROWSER_ARGS)
+        // Bundled pages only: the page can't be navigated anywhere else.
+        .on_navigation(move |url| super::is_local_page(url, dev_url.as_ref()))
+        .build();
     if let Err(error) = built {
         eprintln!("[screen] couldn't open the settings window ({error})");
     }
@@ -515,10 +560,11 @@ pub fn on_hold<R: Runtime>(app: &AppHandle<R>, event: HoldEvent) {
         }
         return;
     }
-    // The island has the tools and the microphone now: a double tap shows or hides it (or, while
+    // The island has the tools and the microphone: a double tap shows or hides it (or, while
     // silent mode draws with the keyboard, ends that drawing, as it always has). Holding the keys
-    // does nothing with Screen Coach on, except while Watch is on (decision 16): then it's the
-    // microphone, held to talk, and letting go asks about the screen as it is.
+    // is the microphone, held to talk, and letting go asks about the screen as it is. The hold
+    // turns Watch on while it lasts (so the frame shows Neb can see the screen) and off again
+    // when the keys come up; a Watch the student turned on stays on (owner, 2026-11-25).
     match event {
         HoldEvent::DoubleTap => {
             if circle::keyboard_drawing(app) {
@@ -528,26 +574,42 @@ pub fn on_hold<R: Runtime>(app: &AppHandle<R>, event: HoldEvent) {
                 screen_island::toggle(app);
             }
         }
-        HoldEvent::Started if super::screen_watch::watching() && !mic_on(app) => {
+        HoldEvent::Started if !mic_on(app) => {
+            eprintln!("[timing] keys held: microphone on");
             mic_start(app);
             if mic_on(app) {
                 HELD_MIC.store(true, Ordering::SeqCst);
+                HELD_WATCH.store(super::screen_watch::start_for_hold(app), Ordering::SeqCst);
                 super::status::show_keys(app);
             }
             mic_changed(app);
         }
         // Only a microphone the hold turned on: one clicked on stays on.
         HoldEvent::Ended | HoldEvent::Cancelled if HELD_MIC.swap(false, Ordering::SeqCst) => {
+            eprintln!(
+                "[timing] keys up: {}",
+                if event == HoldEvent::Cancelled {
+                    "cancelled (another key)"
+                } else {
+                    "waiting for the words"
+                }
+            );
             super::status::hide_keys(app);
             mic_off(app, event == HoldEvent::Cancelled);
             mic_changed(app);
+            // The question has its capture already: Watch goes off with the keys.
+            if HELD_WATCH.swap(false, Ordering::SeqCst) {
+                super::screen_watch::stop(app, None);
+            }
         }
         _ => {}
     }
 }
 
-/// The hold of Ctrl+Alt turned the microphone on (Watch is on): letting go turns it off.
+/// The hold of Ctrl+Alt turned the microphone on: letting go turns it off.
 static HELD_MIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The hold turned Watch on: letting go turns it off (a Watch already on is left alone).
+static HELD_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The card's mic button and the island show whether the microphone is on.
 fn mic_changed<R: Runtime>(app: &AppHandle<R>) {
@@ -612,7 +674,7 @@ fn mic_start<R: Runtime>(app: &AppHandle<R>) {
     if circle_settings(app).silent {
         notify(
             app,
-            "Voice is off in Screen Coach settings: type your question in the card.",
+            "Voice is off in Settings: type your question in the card.",
         );
         return;
     }
@@ -625,7 +687,7 @@ fn mic_start<R: Runtime>(app: &AppHandle<R>) {
         drop(state);
         notify(
             app,
-            "Connect Screen Coach to your Neb account first: tray → Screen Coach settings → Connect.",
+            "Connect Screen Coach to your Neb account first: tray → Settings → Connect.",
         );
         return;
     }
@@ -691,7 +753,7 @@ pub fn toggle_pause<R: Runtime>(app: &AppHandle<R>) {
     let paused = coach.lock().config.paused;
     coach.pause_generation.fetch_add(1, Ordering::SeqCst);
     if set_paused(app, !paused).is_err() {
-        notify(app, "Couldn't save Screen Coach settings.");
+        notify(app, "Couldn't save your settings.");
     }
 }
 
@@ -706,7 +768,7 @@ pub fn pause_for_an_hour<R: Runtime>(app: &AppHandle<R>) {
     };
     let generation = coach.pause_generation.fetch_add(1, Ordering::SeqCst) + 1;
     if set_paused(app, true).is_err() {
-        notify(app, "Couldn't save Screen Coach settings.");
+        notify(app, "Couldn't save your settings.");
         return;
     }
     notify(app, "Screen Coach is paused for an hour.");
@@ -734,7 +796,7 @@ pub fn pause<R: Runtime>(app: &AppHandle<R>) {
     }
     match set_paused(app, true) {
         Ok(_) => notify(app, "Screen Coach is paused. Resume it from the tray icon."),
-        Err(_) => notify(app, "Couldn't save Screen Coach settings."),
+        Err(_) => notify(app, "Couldn't save your settings."),
     }
 }
 
@@ -807,7 +869,7 @@ pub fn set_help_level<R: Runtime>(app: &AppHandle<R>, help: config::HelpLevel) {
         return;
     };
     if coach.update(|config| config.help = help).is_err() {
-        notify(app, "Couldn't save Screen Coach settings.");
+        notify(app, "Couldn't save your settings.");
     }
 }
 
@@ -902,7 +964,10 @@ fn capture<R: Runtime>(app: &AppHandle<R>, origin: Origin, scope: Option<Capture
         if !state.connected {
             drop(state);
             eprintln!("[screen] no capture: not connected to an account");
-            notify(app, "Connect Screen Coach to your Neb account first: tray → Screen Coach settings → Connect.");
+            notify(
+                app,
+                "Connect Screen Coach to your Neb account first: tray → Settings → Connect.",
+            );
             return false;
         }
         if coach.capturing.swap(true, Ordering::SeqCst) {
@@ -1247,8 +1312,8 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
             .catch_pause
             .set_checked(super::cursor_run::catch_paused());
     }
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-        let _ = window.eval(CHANGED_SCRIPT);
+    if let Some(page) = app.get_webview(SETTINGS_WINDOW) {
+        let _ = page.eval(CHANGED_SCRIPT);
     }
     screen_island::refresh(app);
     super::cursor_run::refresh(app);
@@ -1287,12 +1352,13 @@ fn set_paused<R: Runtime>(app: &AppHandle<R>, paused: bool) -> Result<StatusView
 
 /// Only the bundled settings page may change settings; this re-checks the window on top of
 /// the capability (defence in depth).
-pub fn require_settings_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
-    let dev_url = window.app_handle().config().build.dev_url.clone();
-    let local = window
+pub fn require_settings_window<R: Runtime>(webview: &tauri::Webview<R>) -> Result<(), String> {
+    let dev_url = webview.app_handle().config().build.dev_url.clone();
+    let local = webview
         .url()
         .is_ok_and(|url| super::is_local_page(&url, dev_url.as_ref()));
-    if window.label() == SETTINGS_WINDOW && local {
+    // The window's own webview (its label is the window's), not the account view beside it.
+    if webview.label() == SETTINGS_WINDOW && webview.window().label() == SETTINGS_WINDOW && local {
         Ok(())
     } else {
         Err("Not allowed.".to_owned())
@@ -1305,7 +1371,7 @@ pub fn coach_of<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::State<'_, Scree
 }
 
 #[tauri::command]
-pub fn screen_coach_status<R: Runtime>(window: WebviewWindow<R>) -> Result<StatusView, String> {
+pub fn screen_coach_status<R: Runtime>(window: tauri::Webview<R>) -> Result<StatusView, String> {
     require_settings_window(&window)?;
     let app = window.app_handle();
     Ok(with_counts(app, coach_of(app)?.view()))
@@ -1314,7 +1380,7 @@ pub fn screen_coach_status<R: Runtime>(window: WebviewWindow<R>) -> Result<Statu
 /// Turns Screen Coach on (only with consent to the current explanation) or off.
 #[tauri::command]
 pub fn screen_coach_set_enabled<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
     enabled: bool,
     consent_version: u32,
 ) -> Result<StatusView, String> {
@@ -1356,17 +1422,121 @@ pub fn screen_coach_set_enabled<R: Runtime>(
 
 #[tauri::command]
 pub fn screen_coach_set_paused<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
     paused: bool,
 ) -> Result<StatusView, String> {
     require_settings_window(&window)?;
     set_paused(window.app_handle(), paused)
 }
 
+/// The settings window's "Your account" pages: the web app's own Settings, one page at a time
+/// (`/settings?embed=1&section=…`), in a second webview laid over the page's content area. That
+/// webview is the web app (signed in like Neb's window), so it gets no command at all: the
+/// settings capability is for the bundled page only, and the web app's is for Neb's window only.
+/// Its links stay on the web app; a new window goes to the browser.
+pub const ACCOUNT_VIEW: &str = "settings-account";
+/// The account pages (SETTINGS_SECTIONS in frontend/src/features/settings/sections.ts).
+pub const ACCOUNT_SECTIONS: &[&str] = &[
+    "tutor",
+    "voice",
+    "appearance",
+    "handwriting",
+    "shortcuts",
+    "improve",
+    "devices",
+    "about",
+];
+
+/// Where the account view goes: the content area, in the page's CSS pixels.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct ViewFrame {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl ViewFrame {
+    fn plausible(&self) -> bool {
+        [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|v| v.is_finite() && (0.0..=20_000.0).contains(v))
+            && self.width >= 1.0
+            && self.height >= 1.0
+    }
+}
+
+/// Made one at a time: two quick clicks mustn't both make the view.
+static ACCOUNT_VIEW_LOCK: Mutex<()> = Mutex::new(());
+
+/// Shows one account page over the content area (`section`), moves it (a resize), or hides it
+/// (`section` None: a page of this PC's is showing).
+///
+/// `async`: on Windows, a webview added from a command on the main thread never finishes
+/// (Tauri's note on `Window::add_child`), and the page stayed at "Opening…".
+#[tauri::command(async)]
+pub fn screen_coach_account_view<R: Runtime>(
+    webview: tauri::Webview<R>,
+    section: Option<String>,
+    frame: Option<ViewFrame>,
+) -> Result<(), String> {
+    require_settings_window(&webview)?;
+    let _one_at_a_time = ACCOUNT_VIEW_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = webview.app_handle();
+    let existing = app.get_webview(ACCOUNT_VIEW);
+    let Some(section) = section else {
+        if let Some(view) = existing {
+            let _ = view.hide();
+        }
+        return Ok(());
+    };
+    if !ACCOUNT_SECTIONS.contains(&section.as_str()) {
+        return Err("Unknown settings page.".into());
+    }
+    let frame = frame
+        .filter(ViewFrame::plausible)
+        .ok_or("Unknown settings page.")?;
+    let app_url = coach_of(app)?.app_url().clone();
+    let mut url = app_url
+        .join("settings")
+        .map_err(|_| "The Neb address is invalid.")?;
+    url.query_pairs_mut()
+        .append_pair("embed", "1")
+        .append_pair("section", &section);
+    let position = tauri::LogicalPosition::new(frame.x, frame.y);
+    let size = tauri::LogicalSize::new(frame.width, frame.height);
+    let failed = |_| "Couldn't open your account settings just now.".to_owned();
+    if let Some(view) = existing {
+        // Somewhere else (a link was followed, or another page was asked for): back to the page.
+        if view.url().ok().as_ref() != Some(&url) {
+            view.navigate(url).map_err(failed)?;
+        }
+        view.set_position(position).map_err(failed)?;
+        view.set_size(size).map_err(failed)?;
+        view.show().map_err(failed)?;
+        return Ok(());
+    }
+    let allowed = app_url;
+    let builder = tauri::webview::WebviewBuilder::new(ACCOUNT_VIEW, WebviewUrl::External(url))
+        .additional_browser_args(crate::BROWSER_ARGS)
+        .on_navigation(move |target| crate::origin::may_navigate(&allowed, target))
+        .on_new_window(|url, _features| {
+            super::win::system::open_in_browser(&url);
+            tauri::webview::NewWindowResponse::Deny
+        });
+    webview
+        .window()
+        .add_child(builder, position, size)
+        .map(|_| ())
+        .map_err(failed)
+}
+
 /// "Got it" on the settings page's "Shortcuts got simpler" card (K2): it isn't shown again.
 #[tauri::command]
 pub fn screen_coach_shortcuts_seen<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
 ) -> Result<StatusView, String> {
     require_settings_window(&window)?;
     let app = window.app_handle();
@@ -1380,7 +1550,7 @@ pub fn screen_coach_shortcuts_seen<R: Runtime>(
 /// sent each time and checked before it's saved.
 #[tauri::command]
 pub fn screen_coach_set_privacy<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
     privacy: Privacy,
 ) -> Result<StatusView, String> {
     require_settings_window(&window)?;
@@ -1396,7 +1566,7 @@ pub fn screen_coach_set_privacy<R: Runtime>(
 
 /// Opens Windows Settings at the microphone privacy page.
 #[tauri::command]
-pub fn screen_coach_open_mic_settings<R: Runtime>(window: WebviewWindow<R>) -> Result<(), String> {
+pub fn screen_coach_open_mic_settings<R: Runtime>(window: tauri::Webview<R>) -> Result<(), String> {
     require_settings_window(&window)?;
     system::open_microphone_settings();
     Ok(())
@@ -1406,7 +1576,7 @@ pub fn screen_coach_open_mic_settings<R: Runtime>(window: WebviewWindow<R>) -> R
 /// current explanation's version: the page sends it after the student has read it.
 #[tauri::command]
 pub fn screen_coach_set_cursor<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
     cursor: super::cursor::settings::CursorSettings,
 ) -> Result<StatusView, String> {
     require_settings_window(&window)?;
@@ -1424,7 +1594,7 @@ pub fn screen_coach_set_cursor<R: Runtime>(
 /// "Forget learned paths": SHOW ME plans every lesson again.
 #[tauri::command]
 pub fn screen_coach_forget_paths<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
 ) -> Result<StatusView, String> {
     require_settings_window(&window)?;
     let app = window.app_handle();
@@ -1442,7 +1612,7 @@ fn with_counts<R: Runtime>(app: &AppHandle<R>, mut view: StatusView) -> StatusVi
 /// new settings (None to just read); `forget`: wipe the timeline.
 #[tauri::command]
 pub fn screen_coach_handoff<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
     settings: Option<super::handoff::settings::HandoffSettings>,
     forget: Option<bool>,
 ) -> Result<serde_json::Value, String> {
@@ -1467,7 +1637,7 @@ pub fn screen_coach_handoff<R: Runtime>(
 /// Saves Circle & Ask's settings (the pointer, saving, silent mode).
 #[tauri::command]
 pub fn screen_coach_set_circle<R: Runtime>(
-    window: WebviewWindow<R>,
+    window: tauri::Webview<R>,
     circle: config::CircleSettings,
 ) -> Result<StatusView, String> {
     require_settings_window(&window)?;
@@ -1510,6 +1680,23 @@ mod frame_tests {
                 ..reach
             }
             .wants_frame());
+        }
+    }
+}
+
+#[cfg(test)]
+mod settings_page_tests {
+    use super::{settings_page, ACCOUNT_SECTIONS, SETTINGS_PAGES};
+
+    #[test]
+    fn settings_links_open_only_the_windows_own_pages() {
+        assert_eq!(settings_page(Some("acc-voice")), Some("acc-voice"));
+        assert_eq!(settings_page(Some("privacy")), Some("privacy"));
+        assert_eq!(settings_page(Some("acc-")), None);
+        assert_eq!(settings_page(Some("x'); alert(1); ('")), None);
+        assert_eq!(settings_page(None), None);
+        for section in ACCOUNT_SECTIONS {
+            assert!(SETTINGS_PAGES.contains(&format!("acc-{section}").as_str()));
         }
     }
 }

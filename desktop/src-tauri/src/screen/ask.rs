@@ -24,10 +24,11 @@ use super::annotate::{self, ShowInk, TurnState};
 use super::clip;
 use super::coach::{self, ScreenCoach};
 use super::coach_mode;
+use super::cursor::plan::DoAction;
 use super::destination::save_to_phrase;
 use super::device_call;
 use super::frame::{CapturedFrame, FrameDetail, FrameMeta};
-use super::intent::{intent_body, intent_of, parse_intent_reply, Intent};
+use super::intent::{intent_body, intent_of, parse_intent_action, parse_intent_reply, Intent};
 use super::notes_check;
 use super::page::{self, require_app_page};
 use super::pipeline::Captured;
@@ -104,8 +105,8 @@ fn ask<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Result<(), String> {
     // meanwhile). A quiz or Circle & Ask in progress takes the words itself, so only the fixed
     // rule for pausing applies there.
     let in_session = super::screen_quiz::takes_words(app) || super::circle::takes_words(app);
-    let intent = if in_session {
-        intent_of(transcript, coach_mode::is_coaching(app))
+    let (intent, chore) = if in_session {
+        (intent_of(transcript, coach_mode::is_coaching(app)), None)
     } else {
         resolve_intent(app, transcript)
     };
@@ -201,16 +202,15 @@ fn ask<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Result<(), String> {
             Intent::Show => {
                 super::screen_hand::start(app, transcript.to_owned(), Mode::Show, captured)
             }
-            Intent::DoIt => super::cursor_run::do_it(app, transcript.to_owned(), captured),
+            Intent::DoIt => super::cursor_run::do_it(app, transcript.to_owned(), chore, captured),
             Intent::Coach(word) => coach_mode::on_word(app, word, captured),
             _ => annotate::reannotate(app, captured, false),
         }
         return Ok(());
     }
 
-    let token = credential::load().ok_or(
-        "Connect Screen Coach to your Neb account first: tray → Screen Coach settings → Connect.",
-    )?;
+    let token = credential::load()
+        .ok_or("Connect Screen Coach to your Neb account first: tray → Settings → Connect.")?;
     let token = std::str::from_utf8(token.as_slice())
         .map_err(|_| "Connect Screen Coach again in its settings.")?;
 
@@ -240,7 +240,14 @@ fn ask<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Result<(), String> {
     let mut lines = LineSplitter::default();
     // The start of the body, for a refusal's own words (a limit's message).
     let mut head = Vec::new();
+    let mut first = true;
     let result = http::post(&url, &headers, body.as_slice(), |chunk| {
+        if std::mem::take(&mut first) {
+            eprintln!(
+                "[timing] answer started in {} ms",
+                started.elapsed().as_millis()
+            );
+        }
         if head.len() < 4096 {
             head.extend_from_slice(&chunk[..chunk.len().min(4096 - head.len())]);
         }
@@ -267,7 +274,10 @@ fn ask<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Result<(), String> {
         200 => Ok(()),
         401 => {
             forget_revoked_token(app);
-            Err("Screen Coach was signed out of your Neb account. Connect again in Screen Coach settings.".to_owned())
+            Err(
+                "Screen Coach was signed out of your Neb account. Connect again in Settings."
+                    .to_owned(),
+            )
         }
         429 => {
             Err("You've asked Screen Coach a lot recently. Try again in a little while.".to_owned())
@@ -280,16 +290,19 @@ fn ask<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Result<(), String> {
 /// nothing; whatever they don't recognise, the server's model reads (words only, never the
 /// screen), so the student can say it any way they like. If the server can't be reached in
 /// time, or answers something that doesn't fit, it's a question. "Neb, pause" never leaves the
-/// computer: pausing promises nothing is sent.
-fn resolve_intent<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Intent {
+/// computer: pausing promises nothing is sent. With a `do_it`, the model also names the chore
+/// (checked against the allowlist), so DO IT doesn't have to ask a second time.
+fn resolve_intent<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> (Intent, Option<DoAction>) {
     let coaching = coach_mode::is_coaching(app);
     let local = intent_of(transcript, coaching);
     // A phrase the fixed rules already know ("write an essay on cats", "save this") is acted on
     // at once: only what they can't place (they'd call it a question) is worth the second or so
     // the model takes to read it.
     if local != Intent::Ask || transcript.trim().is_empty() {
-        return local;
+        eprintln!("[timing] meaning: {local:?}, by the device's rules");
+        return (local, None);
     }
+    let asked = Instant::now();
     let has_ink = annotate::turn_state(app) != TurnState::None;
     let body = intent_body(transcript, coaching, has_ink);
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -301,12 +314,30 @@ fn resolve_intent<R: Runtime>(app: &AppHandle<R>, transcript: &str) -> Intent {
             let _ = sender.send(reply);
         });
     if spawned.is_err() {
-        return local;
+        return (local, None);
     }
-    match receiver.recv_timeout(INTENT_WAIT) {
-        Ok(Ok(bytes)) => parse_intent_reply(&bytes, coaching, has_ink).unwrap_or(local),
-        _ => local,
-    }
+    let (intent, chore, how) = match receiver.recv_timeout(INTENT_WAIT) {
+        Ok(Ok(bytes)) => match parse_intent_reply(&bytes, coaching, has_ink) {
+            Some(Intent::DoIt) => {
+                let chore = parse_intent_action(&bytes);
+                let how = if chore.is_some() {
+                    "by the model, with its chore"
+                } else {
+                    "by the model"
+                };
+                (Intent::DoIt, chore, how)
+            }
+            Some(intent) => (intent, None, "by the model"),
+            None => (local, None, "the model's answer didn't fit"),
+        },
+        Ok(Err(_)) => (local, None, "the model call failed"),
+        Err(_) => (local, None, "the model was too slow"),
+    };
+    eprintln!(
+        "[timing] meaning: {intent:?}, {how}, in {} ms",
+        asked.elapsed().as_millis()
+    );
+    (intent, chore)
 }
 
 /// Passes one checked event to the page (an error event becomes a notification), and the
@@ -349,14 +380,24 @@ fn deliver<R: Runtime>(
 
 /// The held frame, waiting briefly if the capture is still running.
 fn wait_for_frame(coach: &ScreenCoach) -> Option<CapturedFrame> {
-    let deadline = Instant::now() + FRAME_WAIT;
+    let started = Instant::now();
+    let deadline = started + FRAME_WAIT;
     loop {
         // Read the flag first: a capture stores its frame before it stops counting as running.
         let capturing = coach.is_capturing();
         if let Some(frame) = coach.take_frame() {
+            eprintln!(
+                "[timing] screen picture ready (waited {} ms)",
+                started.elapsed().as_millis()
+            );
             return Some(frame);
         }
         if !capturing || Instant::now() >= deadline {
+            eprintln!(
+                "[timing] no screen picture ({} after {} ms)",
+                if capturing { "timed out" } else { "none taken" },
+                started.elapsed().as_millis()
+            );
             return None;
         }
         std::thread::sleep(Duration::from_millis(25));

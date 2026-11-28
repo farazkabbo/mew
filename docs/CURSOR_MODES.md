@@ -68,6 +68,57 @@ mouse and touchpad timing). Record real ones (below) before trusting them.
    hand (which already handles screenshots) instead of sending a crop to the plan route.
 10. **Confirmations are native task dialogs** (Cancel is the default); CATCH ME's chip is a
     native non-activating window placed clear of the guarded control, or not shown at all.
+11. **DO IT finishes the job when it can** (owner, 2026-11-25: "DO IT is such an awkward phrase
+    to use if it stops at the last step"; `fix/do-it-finishes`). Dark and light mode are
+    switched (`set_theme`: `AppsUseLightTheme` and `SystemUsesLightTheme` under the current
+    user, as Settings writes them, then a `WM_SETTINGCHANGE` "ImmersiveColorSet" broadcast),
+    not just opened at Colors. Asked again when it's already that way, nothing opens: Neb
+    says so. Any plain wording is recognised on the device (`doit::theme_wanted`); asking how
+    or where is still SHOW ME. Prompts `screen-intent.v5`, `screen-plan.v2`.
+12. **One model call for a DO IT, not two** (owner, 2026-11-25: "it takes so long to execute
+    tasks"; `fix/fewer-round-trips`). When the device's rules don't recognise the words, the
+    intent route (`screen-intent.v6`) answers the chore along with `do_it`, checked against the
+    allowlist on the desktop (`intent::parse_intent_action`), so DO IT starts at once. Only when
+    it sent none, or one that doesn't check out, does DO IT still plan (`/api/screen/plan`). A
+    chore chosen this way spends no question, like the ones recognised on the device (this
+    narrows decision 3). Older desktop apps ignore the extra field.
+13. **Neb renames what the student selected, when they ask it to** (owner, 2026-11-25: "Neb
+    should be able to rename things if the user asks it to specifically";
+    `feat/rename-on-request`). `rename_files` takes the items selected in the File Explorer
+    window in front (never a whole folder by itself) and a rule: a new name (numbered " 1",
+    " 2"… for several), a prefix, a suffix, a find-and-replace, a case. **The model never sees
+    a file name**: it reads only the words and answers the rule, which `cursor/rename_rule.rs`
+    applies on the computer. "Rename this to …" needs no model at all. Extensions are always
+    kept, names are checked against Windows' rules, nothing lands on another file's name
+    (" (2)" instead), the before → after table comes first with Cancel as the default, and
+    the rename shares `batch_rename`'s undo log ("undo the rename", tray → Undo rename). A
+    change of case only ("notes" → "Notes") is allowed. Prompts `screen-intent.v7`,
+    `screen-plan.v3`.
+    - **Every rename is DO IT's, decided on the device** (2026-11-25, after a test where the
+      server read "rename the file … to …" as `act` and Neb's hand clicked Rename, then
+      couldn't type into File Explorer's name box). Anything that starts "rename …" or "change
+      the name of …" goes to DO IT without a model call. A file named aloud ("rename the file
+      called notes to Final") is found among the folder's items by its name (exactly, or the
+      only one holding it), selected or not; otherwise the selection is renamed.
+    - **"Start with" and "end with" keep the name** (owner, 2026-11-25; `fix/rename-start-end`):
+      "rename these to start with 2026" adds "2026 " in front of each name, "… to end with
+      final" adds " final" after it (no space when the text already ends or starts with `-`,
+      `_` or `.`), and so do "… to have v2 at the end", "add 2026 to the start of these names"
+      and "put 2026 in front of these files". The add/put form counts only when what it's
+      added to is plainly file names ("names", "files", "these", "them"), so "add a title to
+      the start of this document" stays typing. All on the device, no model call.
+    - **Any wording, and asked as a question** (owner, 2026-11-25: three renames came back as
+      answers to something else while the model was busy; `fix/rename-any-wording`).
+      `rename_rule::is_request` decides on the device, before typing and before the model:
+      "rename … (to) …", "change / update / set the file name to …", "name this …", "call this
+      file …", "would you mind renaming…", with casual openings ("can u", "pls", "could you").
+      A question about renaming ("how do I rename a file?") is still a lesson.
+    - **On the desktop too** (2026-11-25, after a test on a desktop file stopped at "Select
+      what to rename in File Explorer", and a second wording went to Neb's hand, which clicked
+      the file and then couldn't type on the desktop; `fix/settings-pages-and-desktop-rename`).
+      With the desktop in front (Progman / WorkerW), the desktop's items and selection are read
+      the same way (`ShellWindows.FindWindowSW`, SWC_DESKTOP). "Re-name" and "re name" (as
+      speech is sometimes written down) count as "rename".
 
 ## Shared path library (designed, not built)
 
@@ -92,7 +143,7 @@ server (route tests use a mocked model).
 
 ## Manual checklist (a real Windows laptop, with a mouse AND the trackpad)
 
-Before: Screen Coach on and connected; in its settings, Cursor → read CATCH ME and turn it on.
+Before: Screen Coach on and connected; in tray → Settings… → Helpers, read Catch my slips (CATCH ME) and turn it on.
 
 1. **Debug view**: tick "Show the predicted endpoint live". Move to buttons in any app: a dot
    and ring lead the cursor and the likeliest buttons glow; the caption shows the frame time
@@ -107,13 +158,16 @@ Before: Screen Coach on and connected; in its settings, Cursor → read CATCH ME
    more times: full path → next button only → corrections only → silent ("You've got this one").
 4. **DO IT find**: "find my lease PDF" (with such a file in Documents). It opens, and a 2-second
    caption shows "Found lease.pdf in Documents → …". With two similar files, a dialog asks which.
-5. **DO IT setting**: "turn on dark mode for me": Settings opens at Colors with the replay, and no
-   question is spent. Then "show me how": a lesson starts.
+5. **DO IT setting**: "turn on dark mode for me": dark mode comes on (apps and taskbar), and no
+   question is spent; ask again and Neb says it's already on. Then "show me how": a lesson starts.
 6. **DO IT recipe**: on a recipe site with JSON-LD, "save this recipe": a clip appears in a
    Recipe Book notebook with ingredients and steps in its text, and no question is spent. On a
    video with no markup, it costs one question.
 7. **DO IT rename**: in Explorer, select 5 photos, "rename these photos by date": a table of
    before → after; Cancel changes nothing; Rename renames; tray → Undo rename puts every name back.
+   7b. **DO IT rename on request**: select 3 **test** files in Explorer and say "rename these to
+   trip": a table shows "Trip 1", "Trip 2", "Trip 3" with the extensions kept; Rename renames,
+   "undo the rename" puts them back. Then select one and say "put 2026 in front of this name".
 8. **CATCH ME**: Outlook or Gmail, a thread with 6+ people, head for Reply all: amber glow, a line,
    the chip (Continue / Not a mistake / Snooze). Write "attached" with no file and head for Send.
    Edit Notepad without saving and head for ×. Select a folder in Explorer and head for Delete.

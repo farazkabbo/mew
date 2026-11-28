@@ -105,7 +105,7 @@ email notifications; teams; the desktop "Inbox" view (the web inbox works inside
 
 ## Manual checklist (a real Windows laptop, signed in, `HANDOFF_ENABLED=1`)
 
-1. Screen Coach settings → Handoff → turn on the timeline. Circle and ask about 3–4 things
+1. Tray → Settings… → More → Handoff → turn on the timeline. Circle and ask about 3–4 things
    (one showing an error). Switch apps. The timeline list shows moments and snapshots.
 2. Tray → Hand off… The preview appears within ~6 s, with a brief and the moments; an email in
    a crop is covered; the badge counts what was hidden. Drag a box on a picture; untick a moment.

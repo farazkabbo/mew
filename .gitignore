@@ -9,6 +9,7 @@ desktop/shell/gen/
 .next-e2e/
 .next-journey/
 .next-build/
+.next-shot/
 out/
 dist/
 build/
