@@ -143,7 +143,7 @@ server (route tests use a mocked model).
 
 ## Manual checklist (a real Windows laptop, with a mouse AND the trackpad)
 
-Before: Screen Coach on and connected; in its settings, Cursor → read CATCH ME and turn it on.
+Before: Screen Coach on and connected; in tray → Settings… → Helpers, read Catch my slips (CATCH ME) and turn it on.
 
 1. **Debug view**: tick "Show the predicted endpoint live". Move to buttons in any app: a dot
    and ring lead the cursor and the likeliest buttons glow; the caption shows the frame time
