@@ -1,8 +1,127 @@
-// Screen Coach settings (a bundled page; only this window may call these commands).
+// Settings (a bundled page; only this window may call these commands).
 "use strict";
 
 const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
 const $ = (id) => document.getElementById(id);
+
+// ─── Pages: this PC's (Start, Talking & keys, Helpers, Privacy, More) and the account's ──────
+const PC_PAGES = ["start", "talk", "helpers", "privacy", "more"];
+// The account's pages are the web app's Settings, laid over this page by the desktop app.
+const ACCOUNT_PAGES = [
+  "tutor",
+  "voice",
+  "appearance",
+  "handwriting",
+  "shortcuts",
+  "improve",
+  "devices",
+  "about",
+].map((id) => `acc-${id}`);
+const PAGES = [...PC_PAGES, ...ACCOUNT_PAGES];
+const PAGE_KEY = "neb.settings.page";
+let currentPage = "start";
+
+/** Where the account view goes: the content area, below any tab strip, to the window's edge. */
+function contentFrame() {
+  const box = document.querySelector("main").getBoundingClientRect();
+  return {
+    x: box.left,
+    y: box.top,
+    width: box.width,
+    height: Math.max(1, window.innerHeight - box.top),
+  };
+}
+
+function placeAccountView() {
+  const page = currentPage;
+  const account = page.startsWith("acc-");
+  const section = account ? page.slice(4) : null;
+  invoke("screen_coach_account_view", { section, frame: account ? contentFrame() : null }).then(
+    () => {
+      // Another page was chosen while this one was opening: that one wins.
+      if (currentPage !== page) placeAccountView();
+    },
+    (error) => {
+      if (!account || currentPage !== page) return;
+      $("account-loading").textContent =
+        typeof error === "string" ? error : "Couldn't open your account settings just now.";
+    },
+  );
+}
+
+function showPage(page, focus = false) {
+  if (!PAGES.includes(page)) page = "start";
+  currentPage = page;
+  const account = page.startsWith("acc-");
+  document.body.classList.toggle("account-mode", account);
+  for (const name of PAGES) {
+    const selected = name === page;
+    const tab = $(`tab-${name}`);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    if (PC_PAGES.includes(name)) $(`page-${name}`).hidden = !selected;
+  }
+  $("page-account").hidden = !account;
+  if (account) $("account-loading").textContent = "Opening your account settings…";
+  placeAccountView();
+  if (focus) $(`tab-${page}`).focus();
+  try {
+    localStorage.setItem(PAGE_KEY, page);
+  } catch {
+    // Storage off: the page still switches.
+  }
+  window.scrollTo(0, 0);
+}
+
+for (const name of PAGES) {
+  const tab = $(`tab-${name}`);
+  tab.addEventListener("click", () => showPage(name));
+  // Arrow keys move between tabs (a vertical tab list).
+  tab.addEventListener("keydown", (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = PAGES[(PAGES.indexOf(name) + step + PAGES.length) % PAGES.length];
+    showPage(next, true);
+  });
+}
+
+{
+  let saved = null;
+  try {
+    saved = localStorage.getItem(PAGE_KEY);
+  } catch {
+    saved = null;
+  }
+  showPage(window.__NEB_OPEN_PAGE__ || location.hash.slice(1) || saved || "start");
+}
+
+// A Settings link in Neb's window asked for one of these pages (the desktop app sends its id).
+window.addEventListener("screen-coach:page", (event) => {
+  if (PAGES.includes(event.detail)) showPage(event.detail);
+});
+
+// "How Neb sees your screen" has to be read before Screen Coach is turned on, so while it's off
+// it sits open on Start, above the checkbox; once it's on, it moves under Privacy, folded.
+let howOn = null;
+function placeHow(on) {
+  if (howOn === on) return;
+  // Opened while it's off (to turn it on, often sent here by Neb): Start, whatever was last open.
+  // (Unless a Settings link asked for a page.)
+  if (howOn === null && !on && !window.__NEB_OPEN_PAGE__) showPage("start");
+  howOn = on;
+  const how = $("how-section");
+  $(on ? "how-slot-privacy" : "how-slot-start").append(how);
+  how.open = !on;
+}
+
+// The window was resized (or the tab strip wrapped): the account view follows the content area.
+let placing = 0;
+window.addEventListener("resize", () => {
+  if (!currentPage.startsWith("acc-")) return;
+  cancelAnimationFrame(placing);
+  placing = requestAnimationFrame(placeAccountView);
+});
 
 let current = null;
 
@@ -26,6 +145,7 @@ function render(view) {
   $("consent").disabled = !usable;
 
   $("shortcuts-notice").hidden = !view.shortcutsNotice;
+  placeHow(view.on);
 
   renderPrivacy(view);
   renderCircle(view);
@@ -34,9 +154,7 @@ function render(view) {
 
   if (!usable) showNotice(view.unsupportedReason);
   else if (view.settingsReset)
-    showNotice(
-      "Your Screen Coach settings couldn't be read, so they were reset. Screen Coach is off.",
-    );
+    showNotice("Your Settings couldn't be read, so they were reset. Screen Coach is off.");
 }
 
 async function run(action) {
@@ -82,7 +200,7 @@ $("shortcuts-seen").addEventListener("click", () =>
 function renderAccount(view) {
   $("account-state").textContent = view.connected
     ? "Connected to your Neb account."
-    : "Connect Screen Coach to your Neb account so it can answer your questions.";
+    : "Connect this PC to your Neb account so Neb can answer your questions.";
   $("connect").hidden = view.connected;
   $("disconnect").hidden = !view.connected;
 }
@@ -140,12 +258,12 @@ $("silent").addEventListener("change", (event) => saveCircle({ silent: event.tar
 // ─── Cursor modes ────────────────────────────────────────────────────────────────────────────
 
 const COUNT_WORDS = {
-  show_me_started: "SHOW ME lessons started",
-  show_me_completed: "SHOW ME lessons finished",
+  show_me_started: "“Show me how” lessons started",
+  show_me_completed: "“Show me how” lessons finished",
   show_me_correction: "Corrections before a wrong click",
-  do_it_done: "DO IT chores done",
+  do_it_done: "Things done for you",
   do_it_undone: "Renames undone",
-  catch_shown: "CATCH ME catches",
+  catch_shown: "Slips caught",
   catch_continued: "Carried on after a catch",
   catch_not_a_mistake: 'Marked "not a mistake"',
   catch_snoozed: "Rules snoozed",

@@ -84,8 +84,19 @@ pub enum DoAction {
     OpenSetting {
         page: String,
     },
+    /// Dark (true) or light mode, switched for them: apps and Windows both.
+    SetTheme {
+        dark: bool,
+    },
     SaveRecipe,
     BatchRename,
+    /// The files selected in File Explorer (or the one named aloud, `which`: only ever from the
+    /// device's own reading of the words), renamed by a rule (never a file name from the model).
+    RenameFiles {
+        /// Boxed: a rule is several strings, and every other action is small.
+        rule: Box<super::rename_rule::RenameRule>,
+        which: Option<String>,
+    },
     /// Not on the list: offer SHOW ME instead.
     ShowMe,
 }
@@ -172,7 +183,8 @@ pub fn parse_plan(bytes: &[u8]) -> Option<Plan> {
     })
 }
 
-fn parse_action(value: &serde_json::Value) -> Option<DoAction> {
+/// One allowlisted action, checked (also what the intent route may answer with `do_it`).
+pub fn parse_action(value: &serde_json::Value) -> Option<DoAction> {
     let field = |k: &str| value.get(k).and_then(|v| v.as_str());
     match field("type")? {
         "find_file" => {
@@ -212,8 +224,17 @@ fn parse_action(value: &serde_json::Value) -> Option<DoAction> {
                 page: page.to_owned(),
             })
         }
+        "set_theme" => match field("theme")? {
+            "dark" => Some(DoAction::SetTheme { dark: true }),
+            "light" => Some(DoAction::SetTheme { dark: false }),
+            _ => None,
+        },
         "save_recipe" => Some(DoAction::SaveRecipe),
         "batch_rename" => (field("scheme")? == "date_taken").then_some(DoAction::BatchRename),
+        "rename_files" => super::rename_rule::parse(value).map(|rule| DoAction::RenameFiles {
+            rule: Box::new(rule),
+            which: None,
+        }),
         "show_me" => Some(DoAction::ShowMe),
         _ => None,
     }
@@ -248,6 +269,8 @@ mod tests {
             with(r#"{"type":"find_file","query":"lease","kind":"exe","since":null}"#),
             with(r#"{"type":"find_file","query":"lease","kind":"pdf","since":"last week"}"#),
             with(r#"{"type":"batch_rename","scheme":"random"}"#),
+            with(r#"{"type":"set_theme","theme":"purple"}"#),
+            with(r#"{"type":"rename_files","name":null,"case":"keep"}"#),
             r#"{"planId":"nope","speech":"ok","steps":[],"action":null}"#.to_string(),
             format!(
                 r#"{{"planId":"{ID}","speech":"ok","steps":[{{"type":"Edit","name":"x"}}],"action":null}}"#
@@ -256,6 +279,11 @@ mod tests {
         ] {
             assert!(parse_plan(bad.as_bytes()).is_none(), "{bad}");
         }
+        let dark = with(r#"{"type":"set_theme","theme":"dark"}"#);
+        assert_eq!(
+            parse_plan(dark.as_bytes()).unwrap().action,
+            Some(DoAction::SetTheme { dark: true })
+        );
         let ok = with(r#"{"type":"find_file","query":"lease","kind":"pdf","since":"2026-11-01"}"#);
         assert!(matches!(
             parse_plan(ok.as_bytes()).unwrap().action,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { CourseShell } from "../courses/CourseShell";
+import { SettingsLink } from "../settings/SettingsLink";
 import { finishDeviceLink, isDesktop } from "./bridge";
 
 type Step =
@@ -56,7 +57,7 @@ export function LinkDevice() {
     } catch {
       setStep({
         kind: "failed",
-        message: "Connecting didn't work. Start again from Screen Coach settings in the tray.",
+        message: "Connecting didn't work. Start again from Settings in the tray.",
       });
     } finally {
       // The challenge has done its job (it works once): keep it out of the address and history.
@@ -69,13 +70,10 @@ export function LinkDevice() {
       <div className="max-w-prose space-y-4">
         {step.kind === "checking" && <p className="text-muted">One moment…</p>}
         {step.kind === "not-desktop" && (
-          <p>Open this page from the Neb desktop app: tray → Screen Coach settings → Connect.</p>
+          <p>Open this page from the Neb desktop app: tray → Settings → Connect.</p>
         )}
         {step.kind === "no-request" && (
-          <p>
-            There&apos;s nothing to connect right now. Start from the tray: Screen Coach settings →
-            Connect.
-          </p>
+          <p>There&apos;s nothing to connect right now. Start from the tray: Settings → Connect.</p>
         )}
         {step.kind === "confirm" && (
           <>
@@ -86,9 +84,12 @@ export function LinkDevice() {
             <p className="text-sm text-muted">
               The app gets its own sign-in, which only works for Screen Coach. You can sign it out
               any time in{" "}
-              <Link href="/settings" className="text-ink underline-offset-2 hover:underline">
+              <SettingsLink
+                section="devices"
+                className="text-ink underline-offset-2 hover:underline"
+              >
                 Settings → Signed-in devices
-              </Link>
+              </SettingsLink>
               .
             </p>
             <div className="flex gap-3">

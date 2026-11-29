@@ -17,7 +17,7 @@ serde_json = "=1.0.154"
 tauri-build = { version = "=2.7.1", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.1", features = ["tray-icon", "dynamic-acl"] }
+tauri = { version = "=2.12.1", features = ["tray-icon", "dynamic-acl", "unstable"] }
 tauri-plugin-notification = "=2.5.1"
 serde = { version = "1.0.228", features = ["derive"] }
 # Already in the tree through Tauri; used directly by Screen Coach (its local settings file, and
@@ -98,6 +98,7 @@ features = [
   "Win32_Security_Credentials",
   "Win32_Security_Cryptography",
   "Win32_System_Com",
+  "Win32_System_Console",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
   "Win32_System_Diagnostics_ToolHelp",

@@ -864,3 +864,54 @@ don't ask them again. Where a decision changes the brief above, the decision win
     - **Still the owner's to decide:** whether an explicit request ("sign me out", "delete this
       file", "send it") may be pressed after Neb asks "shall I?" and the student says yes, in
       place of never.
+19. **Holding Ctrl+Alt always talks, and turns Watch on while held** (decided 2026-11-25 by the
+    owner: "holding ctrl + alt should automatically put it on watch and then turn off
+    accordingly"; `fix/hold-to-talk`). This replaces "holding Ctrl+Alt asks while Watch is on"
+    in decision 16. With Screen Coach on, holding the keys turns the microphone on and, if Watch
+    was off, Watch too (quietly: the frame shows, no notice); letting go asks about the screen
+    as it is, then Watch goes off again. A Watch the student turned on with the eye stays on.
+    Watch's looks are skipped while the microphone is on, so the hold costs no extra pictures.
+    The island's mic button still works the same way.
+20. **One settings window on this PC, in five pages** (owner, 2026-11-25: "The settings is so
+    confusing… why is everything so hard to find"; `feat/settings-pages`). The tray's "Settings
+    on this PC…" opens `screen-coach.html` as a sidebar of five pages: **Start** (on/off,
+    account, how to use it), **Talking & keys** (voice, shortcuts), **Helpers** (Circle & Ask,
+    Show me how, Do it for me with "Let Neb click for me", Catch my slips), **Privacy** (how Neb
+    sees your screen, what it sees, what's covered, blocked apps) and **More** (updates,
+    Handoff, counts, developer switches). "How Neb sees your screen" sits open on Start while
+    Screen Coach is off (it's read before the consent box) and folds into Privacy once it's on.
+    Every control kept its id, so the script is unchanged but for the tabs. (Superseded in
+    part by decision 21: the tray item and the window are "Settings" now.)
+21. **One Settings for desktop users, the web's and this PC's together, kept safe** (owner,
+    2026-11-25: "if the user is using desktop it should automatically have the desktop and web
+    settings in a neat way where as web users only get web settings"; chosen over letting the
+    web page change this PC's settings, and over two linked windows; `feat/combined-settings`).
+    - **Web users:** `/settings` is a sidebar of eight pages (Tutor, Voice & language,
+      Appearance, Handwriting, Shortcuts, Help improve Neb, Signed-in devices, About), one at a
+      time, by `?section=` (`frontend/src/features/settings/sections.ts`).
+    - **Desktop users:** the tray's **Settings…** opens one window: **This PC** (Start, Talking
+      & keys, Helpers, Privacy, More) and **Your account** (the eight web pages). An account
+      page is the web app's `/settings?embed=1&section=…` in a second webview laid over the
+      content area (`screen_coach_account_view`; Tauri's `unstable` feature, for
+      `Window::add_child`). That webview is the web app, signed in like Neb's window, and it
+      **can call no command at all**: the settings capability is for the bundled page only
+      (`local`), the web app's is for Neb's window only (`window(MAIN)`), and
+      `require_settings_window` also checks the calling webview is the window's own. Its
+      navigation is held to the web app (`origin::may_navigate`); new windows go to the
+      browser. So the security rule stands: nothing on the web can change this PC's settings.
+    - Because the window then has two webviews, Tauri no longer treats it as a `WebviewWindow`:
+      the settings commands take the calling `Webview`, and the window is found with
+      `get_window` / `get_webview`.
+    - In the desktop app, the web app's own Settings page opens that window (Neb's window is
+      marked `__NEB_DESKTOP__.combinedSettings` by an initialization script; a mark, it grants
+      nothing). Older desktop apps aren't marked: their users keep the web page, with a "This
+      PC's settings →" link in its sidebar.
+    - User-facing text says "Settings" (tray → Settings → Connect).
+    - **Fixed after the first test** (`fix/settings-pages-and-desktop-rename`): every account
+      page said "Opening your account settings…" because a webview added from a synchronous
+      command never finishes on Windows (Tauri's note on `Window::add_child`), so
+      `screen_coach_account_view` is `async` and makes the view one at a time. And Settings in
+      Neb's window went to a page with an "Open settings" button: every Settings link in the web
+      app is now a `SettingsLink`, which in the desktop app opens the window at its page
+      (`screen_coach_onboarding`'s `page`, one of the window's fixed page ids) without leaving
+      what's open. Landing on `/settings` there opens the window and goes back to the notebook.

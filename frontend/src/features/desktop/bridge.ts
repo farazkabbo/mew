@@ -38,6 +38,18 @@ export function isDesktop(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/**
+ * True in a desktop app whose settings window holds the account's settings pages too (it marks
+ * its main window with `__NEB_DESKTOP__.combinedSettings` before the page loads). Older desktop
+ * apps don't: their users keep this page's own settings.
+ */
+export function hasCombinedSettings(): boolean {
+  if (!isDesktop()) return false;
+  const marks = (window as unknown as { __NEB_DESKTOP__?: { combinedSettings?: unknown } })
+    .__NEB_DESKTOP__;
+  return marks?.combinedSettings === true;
+}
+
 function invoke(command: string, args: object): Promise<unknown> | null {
   const tauri = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
   return tauri?.core?.invoke?.(command, args) ?? null;
@@ -113,6 +125,23 @@ export async function screenCoachForOnboarding(openSettings: boolean): Promise<b
     return typeof on === "boolean" ? on : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Opens the desktop app's Settings window, at one of its account pages when `section` is given
+ * (`hasCombinedSettings`). True when it was asked to.
+ */
+export async function openSettingsOnThisPc(section?: string): Promise<boolean> {
+  if (!isDesktop()) return false;
+  try {
+    await invoke("screen_coach_onboarding", {
+      openSettings: true,
+      page: section ? `acc-${section}` : null,
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

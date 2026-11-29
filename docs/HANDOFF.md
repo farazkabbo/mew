@@ -9,6 +9,19 @@ desktop 0.1.5 (typing is streamed and typed a key at a time,
 and Neb's hand: its own cursor clicks for the student when asked). Desktop releases and their history:
 [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md).
 
+**2026-11-28, `fix/settings-pages-and-desktop-rename`:**
+
+- One Settings window on the desktop (tray → Settings…): this PC's pages (Start, Talking & keys,
+  Helpers, Privacy, More) beside the account's. Handoff is under **More**.
+- DO IT finishes the job: it switches dark and light mode, and renames the selected (or named)
+  files by a rule the model never sees file names for, in Explorer and on the desktop
+  ([CURSOR_MODES.md](CURSOR_MODES.md) decisions 11–13). Prompts `screen-intent.v7`, `screen-plan.v3`.
+- Release builds write `neb.log` (timings and counts, never content). Holding Ctrl+Alt always talks.
+- No database migration and no new environment variables.
+- **To verify by hand:** the rename and theme checks (5, 7, 7b) in
+  [TESTING_CURSOR_AND_HANDOFF.md](TESTING_CURSOR_AND_HANDOFF.md), and every Settings page in an
+  installed build.
+
 **2026-11-24, Handoff** (being built, behind `HANDOFF_ENABLED`): see
 [HANDOFF_FEATURE.md](HANDOFF_FEATURE.md). Migration `20261124000000_handoffs.sql` applied to production on 2026-11-25 (not to the test project).
 
