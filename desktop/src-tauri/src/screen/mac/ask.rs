@@ -108,17 +108,49 @@ pub fn toggle_mic(app: &AppHandle) -> Result<(), String> {
         drop(voice);
         page::dispatch(app, page::RELEASE, serde_json::Value::Null);
     } else {
+        // A failed cancellation-key registration must leave the microphone idle.
+        crate::mac_shortcut::reserve_escape(app)?;
         voice.pending = Some(Instant::now());
         voice.listening = true;
         drop(voice);
         if !super::circle::has_session(app) && !study::takes_words(app) {
             runtime::of(app)?.generation.fetch_add(1, Ordering::AcqRel);
         }
-        crate::mac_shortcut::reserve_escape(app)?;
         super::circle::pause_for_words(app);
         page::dispatch(app, page::LISTEN, serde_json::Value::Null);
     }
     super::island::refresh(app)
+}
+/// A hold owns the exact microphone gesture it started, never one enabled from the UI.
+pub fn begin_hold(app: &AppHandle) -> Result<Option<Instant>, String> {
+    let _timing = crate::mac_log::span(crate::mac_log::Phase::Voice);
+    if listening(app) {
+        return Ok(None);
+    }
+    toggle_mic(app)?;
+    let state = app
+        .try_state::<Asking>()
+        .ok_or("Voice services aren't ready.")?;
+    let voice = state.voice.lock().unwrap_or_else(|p| p.into_inner());
+    Ok(voice.listening.then_some(voice.pending).flatten())
+}
+pub fn end_hold(app: &AppHandle, started: Instant) {
+    let release = app.try_state::<Asking>().is_some_and(|state| {
+        let mut voice = state.voice.lock().unwrap_or_else(|p| p.into_inner());
+        release_owned_voice(&mut voice, started)
+    });
+    if release {
+        page::dispatch(app, page::RELEASE, serde_json::Value::Null);
+        let _ = super::island::refresh(app);
+    }
+}
+fn release_owned_voice(voice: &mut Voice, started: Instant) -> bool {
+    if voice.listening && voice.pending == Some(started) {
+        voice.listening = false;
+        true
+    } else {
+        false
+    }
 }
 pub fn cancel(app: &AppHandle) {
     if let Some(s) = app.try_state::<Asking>() {
@@ -265,6 +297,8 @@ fn ask(app: &AppHandle, text: &str, generation: u64) -> Result<(), String> {
     }
     let account = owner(app).ok_or(service_call::NOT_CONNECTED)?;
     let fixed = crate::screen::intent::intent_of(text, study::is_coaching(app));
+    let mut intent_action = None;
+    let intent_timing = crate::mac_log::span(crate::mac_log::Phase::Intent);
     let requested = if study::takes_words(app) {
         fixed
     } else {
@@ -280,6 +314,7 @@ fn ask(app: &AppHandle, text: &str, generation: u64) -> Result<(), String> {
         service_call::post_bound(app, "api/screen/intent", &body, &account, &cancelled)
             .ok()
             .and_then(|bytes| {
+                intent_action = crate::screen::intent::parse_intent_action(bytes.as_slice());
                 crate::screen::intent::parse_intent_reply(
                     bytes.as_slice(),
                     study::is_coaching(app),
@@ -288,6 +323,7 @@ fn ask(app: &AppHandle, text: &str, generation: u64) -> Result<(), String> {
             })
             .unwrap_or(fixed)
     };
+    drop(intent_timing);
     if requested == crate::screen::intent::Intent::Pause {
         return runtime::set_paused(app, true);
     }
@@ -303,7 +339,7 @@ fn ask(app: &AppHandle, text: &str, generation: u64) -> Result<(), String> {
     if super::cursor_runtime::route_intent(app, text, requested)? {
         return Ok(());
     }
-    if super::chores::route_intent(app, text, requested)? {
+    if super::chores::route_intent_action(app, text, requested, intent_action)? {
         return Ok(());
     }
     if super::hand::route_intent(app, text, requested)? {
@@ -391,6 +427,20 @@ pub fn screen_coach_spoken(window: WebviewWindow, token: u64) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn key_release_never_stops_a_replacement_or_manually_started_microphone() {
+        let first = Instant::now();
+        let replacement = first + Duration::from_millis(1);
+        let mut voice = Voice {
+            pending: Some(replacement),
+            listening: true,
+        };
+        assert!(!release_owned_voice(&mut voice, first));
+        assert!(voice.listening);
+        assert!(release_owned_voice(&mut voice, replacement));
+        assert!(!voice.listening);
+        assert!(!release_owned_voice(&mut voice, replacement));
+    }
     #[test]
     fn quiz_answers_keep_command_like_words_and_global_pause_still_wins() {
         for words in [

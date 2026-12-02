@@ -38,6 +38,10 @@ enum Failure {
     Changed,
 }
 impl Failure {
+    fn pause_polling(self) -> bool {
+        matches!(self, Self::Denied | Self::Timeout)
+    }
+
     fn notice(self) -> &'static str {
         match self {
         Self::Denied => "Allow Neb to control your music player in System Settings → Privacy & Security → Automation.",
@@ -392,7 +396,9 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                         })
                 });
                 let result = result.map(|track| track.map(|mut track| {
-                    if track.browser.is_some() || track.artwork_url.is_some() || matches!(track.app.as_str(), "com.apple.Music" | "com.apple.TV") {
+                    if track.companion.is_some() {
+                        track.art = companion::artwork(&worker_app, generation, &track, &valid);
+                    } else if track.browser.is_some() || track.artwork_url.is_some() || matches!(track.app.as_str(), "com.apple.Music" | "com.apple.TV") {
                         let previous = state.target.lock().unwrap_or_else(|p| p.into_inner()).clone();
                         track.art = cached_art(previous.as_ref(), &track, &|| if matches!(track.app.as_str(), "com.apple.Music" | "com.apple.TV") { apple_art::read(&worker_app, generation, &track, &valid) } else { browser::artwork(&track, &valid) });
                     }
@@ -401,8 +407,9 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                 if !valid() {
                     continue;
                 }
-                // Refusal/timeouts stop polling until a new explicit panel intent.
-                failed_generation = result.as_ref().err().map(|_| generation);
+                // Permission/timeouts wait for explicit intent. Changed/ambiguous sources recover
+                // through read-only polling; failed controls are never replayed.
+                failed_generation = result.as_ref().err().filter(|e| e.pause_polling()).map(|_| generation);
                 publish(&worker_app, state.clone(), generation, Some(result));
             }
         })
@@ -515,6 +522,27 @@ pub(crate) struct PlaybackSnapshot {
     pub playing: bool,
     pub position_sec: Option<u32>,
     pub source_url: String,
+    pub binding: Option<PlaybackBinding>,
+}
+/// Native-only identity for generic website media. A URL alone cannot identify a player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlaybackBinding {
+    pub connection: String,
+    pub window: i64,
+    pub tab: i64,
+    pub document: String,
+    pub media: String,
+}
+impl PlaybackSnapshot {
+    pub fn same_source(&self, other: &Self) -> bool {
+        match (&self.binding, &other.binding) {
+            (Some(a), Some(b)) => a == b && self.source_url == other.source_url,
+            (None, None) => {
+                crate::screen::source::same_video(Some(&self.source_url), Some(&other.source_url))
+            }
+            _ => false,
+        }
+    }
 }
 /// Read-only capture/source media metadata; caller supplies its exact-target authorization.
 pub(crate) fn playback_for_target_main(
@@ -580,6 +608,51 @@ mod tests {
             art: None,
             artwork_url: None,
         }
+    }
+    #[test]
+    fn media_polling_recovers_after_source_changes_without_repeating_mutations() {
+        for failure in [
+            Failure::Changed,
+            Failure::Ambiguous,
+            Failure::Unavailable,
+            Failure::Cancelled,
+        ] {
+            assert!(!failure.pause_polling());
+        }
+        assert!(Failure::Denied.pause_polling());
+        assert!(Failure::Timeout.pause_polling());
+    }
+    #[test]
+    fn generic_playback_requires_the_same_native_connection_document_and_player() {
+        let first = PlaybackSnapshot {
+            playing: true,
+            position_sec: Some(3),
+            source_url: "https://example.com/lesson".into(),
+            binding: Some(PlaybackBinding {
+                connection: "c".into(),
+                window: 1,
+                tab: 2,
+                document: "d".into(),
+                media: "m".into(),
+            }),
+        };
+        assert!(first.same_source(&first.clone()));
+        for part in 0..5 {
+            let mut changed = first.clone();
+            let b = changed.binding.as_mut().unwrap();
+            match part {
+                0 => b.connection = "other".into(),
+                1 => b.window = 9,
+                2 => b.tab = 9,
+                3 => b.document = "new".into(),
+                _ => b.media = "new".into(),
+            }
+            assert!(!first.same_source(&changed));
+        }
+        let mut unbound = first.clone();
+        unbound.binding = None;
+        assert!(!first.same_source(&unbound));
+        assert!(!unbound.same_source(&unbound));
     }
     #[test]
     fn artwork_absence_is_cached_until_process_or_track_changes() {

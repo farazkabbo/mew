@@ -1041,11 +1041,14 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
     desktop_update_status: { current: "0.1.7", phase: { state: "off" } },
   });
   await expect(page.locator("#capture")).toHaveText(status.captureBlocker);
+  await page.getByRole("tab", { name: "More", exact: true }).click();
   await expect(page.getByRole("button", { name: "Check for updates", exact: true })).toBeDisabled();
+  await page.getByRole("tab", { name: "Start", exact: true }).click();
   await expect(page.locator("#install-update")).toBeHidden();
   await expect(page.locator("#visible")).not.toBeChecked();
   expect((await shell.calls()).some((c) => c.cmd === "mac_settings_update")).toBe(false);
   await page.locator("#visible").check();
+  await page.getByRole("tab", { name: "Talking & keys", exact: true }).click();
   await page.locator("#help").selectOption("coach");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await expect.poll(shell.calls).toContainEqual({
@@ -1064,6 +1067,7 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
     },
   });
   await expect(page.locator("#message")).toHaveText("Preferences saved on this Mac.");
+  await page.getByRole("tab", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Refresh browser profiles" }).click();
   await expect(page.locator("#browser-profiles")).toContainText("<b>Verified publisher</b>");
   await expect(page.locator("#browser-profiles b")).toHaveCount(0);
@@ -1087,10 +1091,13 @@ test("Mac music shows native player state and sends explicit playback and pin ac
   await page.clock.install();
   await page.setViewportSize({ width: 820, height: 460 });
   const shell = await openShellPage(page, "island.html");
-  await shell.dispatch("mew:island-host", { inlineTooltips: true, nativePlayersOnly: true });
+  await shell.dispatch("mew:island-host", {
+    inlineTooltips: true,
+    musicHint: "Play media in Spotify, Music, TV, VLC, QuickTime or a paired browser",
+  });
   await page.getByRole("button", { name: "Music", exact: true }).click();
   await expect(page.locator("#music-artist")).toHaveText(
-    "Play something in Spotify or Apple Music",
+    "Play media in Spotify, Music, TV, VLC, QuickTime or a paired browser",
   );
   const id = "37i9dQZF1DXcBWIGoYBM5M";
   await shell.dispatch("mew:island-music", {

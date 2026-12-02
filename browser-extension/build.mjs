@@ -65,7 +65,11 @@ export async function buildAll(config) {
       JSON.stringify(manifestFor(target, config), null, 2) + "\n",
     );
     await build({
-      entryPoints: [path.join(root, "src/background.js"), path.join(root, "src/popup.js")],
+      entryPoints: [
+        path.join(root, "src/background.js"),
+        path.join(root, "src/popup.js"),
+        path.join(root, "src/media-session-hook.js"),
+      ],
       outdir: output,
       bundle: true,
       format: "esm",

@@ -14,17 +14,18 @@
 //! default browser (https only), never into a window of ours.
 
 #[cfg(target_os = "macos")]
-mod browser_companion_auth;
+mod browser_companion;
 #[cfg(target_os = "macos")]
-mod browser_companion_install;
-#[cfg(target_os = "macos")]
-mod browser_companion_protocol;
-#[cfg(target_os = "macos")]
-mod browser_companion_server;
-#[cfg(target_os = "macos")]
-mod mac_shortcut;
+use browser_companion::{
+    auth as browser_companion_auth, install as browser_companion_install,
+    protocol as browser_companion_protocol, server as browser_companion_server,
+};
 #[cfg(windows)]
 mod log_file;
+#[cfg(target_os = "macos")]
+mod mac_log;
+#[cfg(target_os = "macos")]
+mod mac_shortcut;
 mod origin;
 mod reminders;
 pub mod screen;
@@ -96,6 +97,10 @@ pub fn run() {
             #[cfg(windows)]
             if let Ok(dir) = app.path().app_log_dir() {
                 log_file::start(&dir);
+            }
+            #[cfg(target_os = "macos")]
+            if let Ok(dir) = app.path().app_log_dir() {
+                mac_log::start(&dir);
             }
             remote_capability(app.handle(), &app_url)?;
             let window = main_window(app.handle(), app_url.clone())?;
@@ -251,6 +256,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     };
 
     use screen::mac::browser_bridge::mac_browser_companion;
+    use screen::mac::settings::account::mac_settings_account_view;
     use screen::mac::{
         annotate::{screen_ink_drawn, screen_ink_pill, screen_ink_ready},
         ask::{screen_coach_ask, screen_coach_spoken},
@@ -276,6 +282,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     use updates::{desktop_update_check, desktop_update_install, desktop_update_status};
     tauri::generate_handler![
         mac_browser_companion,
+        mac_settings_account_view,
         screen_coach_ask,
         screen_notes_panel,
         screen_coach_pill,
@@ -399,7 +406,9 @@ fn main_window(app: &AppHandle, app_url: Url) -> tauri::Result<WebviewWindow> {
         }
     });
     let window = builder
-        .initialization_script("window.__NEB_DESKTOP__ = Object.freeze({ combinedSettings: true });")
+        .initialization_script(
+            "window.__NEB_DESKTOP__ = Object.freeze({ combinedSettings: true });",
+        )
         .on_navigation(move |target| origin::may_navigate(&allowed, target))
         // A link opened in a new window (a saved clip's source, say) goes to the default
         // browser, https only; no window of ours ever shows another site.
@@ -634,13 +643,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let settings = MenuItem::with_id(
-        app,
-        "mac-settings",
-        "Screen Coach settings…",
-        true,
-        None::<&str>,
-    )?;
+    let settings = MenuItem::with_id(app, "mac-settings", "Settings…", true, None::<&str>)?;
     let update = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Neb", true, None::<&str>)?;
     let look = MenuItem::with_id(

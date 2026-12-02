@@ -311,7 +311,7 @@ pub enum SettingsAction {
 }
 #[tauri::command]
 pub fn mac_browser_companion(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     action: SettingsAction,
 ) -> Result<serde_json::Value, String> {
     super::settings::require_settings_window(&window)?;
@@ -337,8 +337,9 @@ pub(crate) fn playback(
     app: &AppHandle,
     expected: &Target,
     generation: u64,
+    retained: bool,
 ) -> Option<super::media::PlaybackSnapshot> {
-    let window = probe(app, expected, generation, false)?;
+    let window = probe(app, expected, generation, retained)?;
     let connection = bound_connection(app, expected)?;
     let bridge = app.try_state::<Bridge>()?;
     let response = bridge
@@ -359,7 +360,7 @@ pub(crate) fn playback(
         return None;
     }
     let returned = response.window?;
-    if !on_main(app, expected, generation, false, Some(returned.clone())) {
+    if !on_main(app, expected, generation, retained, Some(returned.clone())) {
         return None;
     }
     if !bounds_match(&returned, expected.quartz_points) || returned.tab.url != window.tab.url {
@@ -370,5 +371,12 @@ pub(crate) fn playback(
         playing: media.playing,
         position_sec: Some(media.position_sec.floor() as u32),
         source_url: crate::screen::source::sanitize_url(&returned.tab.url)?.to_string(),
+        binding: Some(super::media::PlaybackBinding {
+            connection,
+            window: returned.id,
+            tab: returned.tab.id,
+            document: returned.tab.document_id,
+            media: media.id,
+        }),
     })
 }

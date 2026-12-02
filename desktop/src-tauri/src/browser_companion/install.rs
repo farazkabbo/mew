@@ -86,8 +86,8 @@ fn helper() -> io::Result<PathBuf> {
     Ok(host)
 }
 fn manifest(browser: Browser, host: &Path) -> io::Result<serde_json::Value> {
-    let config: HostConfig =
-        serde_json::from_str(include_str!("../browser-companion.json")).map_err(|_| refused())?;
+    let config: HostConfig = serde_json::from_str(include_str!("../../browser-companion.json"))
+        .map_err(|_| refused())?;
     config.validate().map_err(|_| refused())?;
     let mut value = serde_json::json!({"name":HOST,"description":"Neb local browser companion", "path":host,"type":"stdio"});
     if matches!(browser, Browser::Firefox) {

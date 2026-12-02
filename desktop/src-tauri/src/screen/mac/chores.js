@@ -6,6 +6,65 @@ function run(argv) {
   const op = argv[0];
   const app = Application.currentApplication();
   app.includeStandardAdditions = true;
+  if (op === "theme") {
+    if (argv[1] !== "true" && argv[1] !== "false") throw Error("invalid theme");
+    const wanted = argv[1] === "true";
+    const preferences = Application("com.apple.systemevents").appearancePreferences;
+    const before = preferences.darkMode();
+    if (typeof before !== "boolean") throw Error("unknown theme state");
+    if (before !== wanted) preferences.darkMode = wanted;
+    const after = preferences.darkMode();
+    return JSON.stringify({
+      ok: after === wanted,
+      dark: after,
+      changed: after === wanted && before !== after,
+    });
+  }
+  if (op === "items") {
+    if (argv[1] !== "selected" && argv[1] !== "named") throw Error("invalid Finder mode");
+    const finder = Application("com.apple.finder");
+    if (!finder.running() || !finder.frontmost()) throw Error("Finder must be in front");
+    const filePath = (item) => {
+      const raw = item.url();
+      if (typeof raw !== "string" || raw.length > 4096 || !raw.startsWith("file://"))
+        throw Error("invalid file URL");
+      const url = $.NSURL.URLWithString(raw);
+      if (
+        !url ||
+        ObjC.unwrap(url.scheme) !== "file" ||
+        ![null, "", "localhost"].includes(ObjC.unwrap(url.host))
+      )
+        throw Error("invalid file URL");
+      const value = ObjC.unwrap(url.path);
+      if (typeof value !== "string" || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value))
+        throw Error("invalid file path");
+      return value;
+    };
+    const selected = finder.selection();
+    if (selected.length > 500) throw Error("Select at most 500 items");
+    const selectedPaths = selected.map(filePath);
+    let container = null,
+      containerPath = null;
+    if (argv[1] === "named") {
+      // Finder's documented insertion location follows the desktop too, even with windows open.
+      container = finder.insertionLocation();
+      containerPath = filePath(container);
+    }
+    const items = argv[1] === "named" ? container.items() : selected;
+    if (items.length > 500)
+      throw Error("Select the item directly in folders containing over 500 items");
+    const result = items.map((item) => {
+      const path = filePath(item);
+      return { path, selected: selectedPaths.includes(path) };
+    });
+    if (
+      !finder.frontmost() ||
+      JSON.stringify(finder.selection().map(filePath)) !== JSON.stringify(selectedPaths) ||
+      (containerPath !== null && filePath(finder.insertionLocation()) !== containerPath)
+    )
+      throw Error("Finder changed");
+    return JSON.stringify({ items: result });
+  }
   if (op === "choose") {
     const items = JSON.parse(argv[2]);
     if (
@@ -24,9 +83,9 @@ function run(argv) {
   }
   if (op === "confirm") {
     const result = app.displayDialog(argv[1], {
-      withTitle: "Neb · Rename photos",
+      withTitle: "Neb · Rename items",
       buttons: ["Cancel", "Rename"],
-      defaultButton: "Rename",
+      defaultButton: "Cancel",
       cancelButton: "Cancel",
     });
     return JSON.stringify({ confirmed: result.buttonReturned === "Rename" });

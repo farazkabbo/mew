@@ -1,4 +1,5 @@
 import { createBridge, NATIVE_HOST, randomId } from "./bridge.js";
+import { syncMediaActionHooks } from "./media-session-grants.js";
 export function installBackground(
   api,
   { target = "chromium", schedule = setTimeout, cancelSchedule = clearTimeout } = {},
@@ -115,7 +116,10 @@ export function installBackground(
         previous?.disconnect();
         return { ok: true };
       }
-      if (message.type === "refresh") state.bridge.revoke();
+      if (message.type === "refresh") {
+        state.bridge.revoke();
+        await syncMediaActionHooks(api);
+      }
       return {
         ok: true,
         profileId: state.profileId,
@@ -130,8 +134,8 @@ export function installBackground(
     return true;
   });
   const changed = (details) => {
-    if (details.frameId === undefined || details.frameId === 0)
-      void ready.then((s) => s.bridge.invalidate(details.tabId));
+    // A subframe document can own the selected player too.
+    void ready.then((s) => s.bridge.invalidate(details.tabId));
   };
   api.webNavigation.onBeforeNavigate.addListener(changed);
   api.webNavigation.onCommitted.addListener(changed);
@@ -144,7 +148,12 @@ export function installBackground(
   api.tabs.onRemoved.addListener((tabId) => void ready.then((s) => s.bridge.invalidate(tabId)));
   api.tabs.onActivated.addListener(() => void ready.then((s) => s.bridge.invalidate()));
   api.windows.onFocusChanged.addListener(() => void ready.then((s) => s.bridge.invalidate()));
-  api.permissions.onRemoved.addListener(() => void ready.then((s) => s.bridge.revoke()));
+  api.permissions.onRemoved.addListener(() => {
+    void ready.then((s) => s.bridge.revoke());
+    void syncMediaActionHooks(api);
+  });
+  api.permissions.onAdded?.addListener(() => void syncMediaActionHooks(api));
+  void syncMediaActionHooks(api);
   void ready
     .then((state) => {
       if (state.pairRequested) return connect();

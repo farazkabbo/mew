@@ -7,20 +7,24 @@ use crate::screen::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
-    ipc::CapabilityBuilder, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    ipc::CapabilityBuilder, AppHandle, Manager, Webview, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
+#[path = "settings_account.rs"]
+pub mod account;
 pub const SETTINGS_WINDOW: &str = "mac-screen-settings";
 const PAGE: &str = "mac-screen-settings.html";
-fn allowed(label: &str, url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
+fn allowed(label: &str, parent: &str, url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
     label == SETTINGS_WINDOW
+        && parent == SETTINGS_WINDOW
         && crate::screen::is_local_page(url, dev)
         && url.path() == format!("/{PAGE}")
 }
-pub fn require_settings_window(window: &WebviewWindow) -> Result<(), String> {
+pub fn require_settings_window<R: tauri::Runtime>(window: &Webview<R>) -> Result<(), String> {
     let dev = window.app_handle().config().build.dev_url.as_ref();
     if window
         .url()
-        .is_ok_and(|url| allowed(window.label(), &url, dev))
+        .is_ok_and(|url| allowed(window.label(), window.window().label(), &url, dev))
     {
         Ok(())
     } else {
@@ -31,8 +35,10 @@ pub fn capability(app: &AppHandle) -> Result<(), String> {
     app.add_capability(
         CapabilityBuilder::new("mac-settings")
             .local(true)
-            .window(SETTINGS_WINDOW)
+            // Window patterns grant every child, so scope only the bundled webview.
+            .webview(SETTINGS_WINDOW)
             .permission("allow-mac-settings-status")
+            .permission("allow-mac-settings-account-view")
             .permission("allow-mac-browser-companion")
             .permission("allow-mac-settings-update")
             .permission("allow-mac-tools-toggle")
@@ -49,17 +55,32 @@ pub fn capability(app: &AppHandle) -> Result<(), String> {
     .map_err(|_| "Couldn't configure Mac settings.".into())
 }
 pub fn open(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+    open_at(app, None)
+}
+pub fn open_at(app: &AppHandle, page: Option<&str>) -> Result<(), String> {
+    let page = account::page_name(page);
+    // Account settings adds a second webview, so look up the native window itself.
+    if let Some(window) = app.get_window(SETTINGS_WINDOW) {
+        if let (Some(page), Some(view)) = (page, app.get_webview(SETTINGS_WINDOW)) {
+            let _ = view.eval(format!("window.dispatchEvent(new CustomEvent('screen-coach:page', {{ detail: '{page}' }}))"));
+        }
         window
             .show()
+            .and_then(|_| window.unminimize())
             .and_then(|_| window.set_focus())
             .map_err(|_| "Couldn't open Mac settings.".into())
     } else {
         let dev = app.config().build.dev_url.clone();
-        WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(PAGE.into()))
-            .title("Neb — Screen Coach settings")
-            .inner_size(720., 760.)
-            .min_inner_size(480., 500.)
+        let mut builder =
+            WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(PAGE.into()));
+        if let Some(page) = page {
+            builder =
+                builder.initialization_script(format!("window.__NEB_OPEN_PAGE__ = '{page}';"));
+        }
+        builder
+            .title("Neb · Settings")
+            .inner_size(1040., 780.)
+            .min_inner_size(640., 520.)
             .on_navigation(move |url| {
                 crate::screen::is_local_page(url, dev.as_ref()) && url.path() == format!("/{PAGE}")
             })
@@ -158,12 +179,12 @@ fn status(app: &AppHandle) -> Result<Status, String> {
     })
 }
 #[tauri::command]
-pub fn mac_settings_status(window: WebviewWindow) -> Result<Status, String> {
+pub fn mac_settings_status(window: Webview) -> Result<Status, String> {
     require_settings_window(&window)?;
     status(window.app_handle())
 }
 #[tauri::command]
-pub fn mac_settings_update(window: WebviewWindow, patch: Patch) -> Result<Status, String> {
+pub fn mac_settings_update(window: Webview, patch: Patch) -> Result<Status, String> {
     require_settings_window(&window)?;
     let app = window.app_handle();
     let before = runtime::of(app)?.snapshot().0;
@@ -175,26 +196,33 @@ pub fn mac_settings_update(window: WebviewWindow, patch: Patch) -> Result<Status
     status(app)
 }
 #[tauri::command]
-pub fn mac_tools_toggle(window: WebviewWindow) -> Result<Status, String> {
+pub fn mac_tools_toggle(window: Webview) -> Result<Status, String> {
     require_settings_window(&window)?;
     runtime::toggle_island(window.app_handle())?;
     status(window.app_handle())
 }
-#[tauri::command]
-pub fn screen_coach_onboarding(window: WebviewWindow, open_settings: bool) -> Result<bool, String> {
+#[tauri::command(async)]
+pub fn screen_coach_onboarding(
+    window: WebviewWindow,
+    open_settings: bool,
+    page: Option<String>,
+) -> Result<bool, String> {
     let app = window.app_handle();
     let sign_in = app
         .try_state::<crate::screen::sign_in::SignIn>()
         .ok_or("Account services aren't ready.")?;
     crate::screen::page::require_app_page(&window, sign_in.app_url())?;
-    if open_settings {
-        open(app)?;
-    }
     let (config, _) = runtime::of(app)?.snapshot();
+    if open_settings {
+        let requested = page
+            .as_deref()
+            .or_else(|| (!config.is_on()).then_some("start"));
+        open_at(app, requested)?;
+    }
     Ok(config.is_on() && !config.paused)
 }
 #[tauri::command]
-pub async fn mac_local_history(window: WebviewWindow) -> Result<Status, String> {
+pub async fn mac_local_history(window: Webview) -> Result<Status, String> {
     require_settings_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -209,14 +237,14 @@ pub async fn mac_local_history(window: WebviewWindow) -> Result<Status, String> 
     .map_err(|_| "Couldn't inspect local history.")?
 }
 #[tauri::command]
-pub fn mac_open_notebook(window: WebviewWindow) -> Result<(), String> {
+pub fn mac_open_notebook(window: Webview) -> Result<(), String> {
     require_settings_window(&window)?;
     crate::show(window.app_handle())
         .map(|_| ())
         .ok_or_else(|| "Couldn't open your notebook.".into())
 }
 #[tauri::command]
-pub async fn mac_handoff_forget(window: WebviewWindow) -> Result<Status, String> {
+pub async fn mac_handoff_forget(window: Webview) -> Result<Status, String> {
     require_settings_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -227,7 +255,7 @@ pub async fn mac_handoff_forget(window: WebviewWindow) -> Result<Status, String>
     .map_err(|_| "Couldn't delete Handoff timeline.")?
 }
 #[tauri::command]
-pub async fn mac_open_microphone_settings(window: WebviewWindow) -> Result<(), String> {
+pub async fn mac_open_microphone_settings(window: Webview) -> Result<(), String> {
     require_settings_window(&window)?;
     // A fixed OS preference pane only; no web/model argument can select a URI or app.
     tauri::async_runtime::spawn_blocking(|| {
@@ -245,7 +273,7 @@ pub async fn mac_open_microphone_settings(window: WebviewWindow) -> Result<(), S
 }
 
 #[tauri::command]
-pub async fn mac_handoff_start(window: WebviewWindow) -> Result<(), String> {
+pub async fn mac_handoff_start(window: Webview) -> Result<(), String> {
     require_settings_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || super::handoff_runtime::start(&app, None))
@@ -254,7 +282,7 @@ pub async fn mac_handoff_start(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn screen_coach_forget_paths(window: WebviewWindow) -> Result<(), String> {
+pub async fn screen_coach_forget_paths(window: Webview) -> Result<(), String> {
     require_settings_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || super::cursor_runtime::forget_paths(&app))
@@ -266,24 +294,34 @@ pub async fn screen_coach_forget_paths(window: WebviewWindow) -> Result<(), Stri
 mod tests {
     use super::*;
     #[test]
+    fn sibling_or_reparented_views_never_inherit_local_settings_privileges() {
+        let url = tauri::Url::parse("tauri://localhost/mac-screen-settings.html").unwrap();
+        assert!(!allowed(account::ACCOUNT_VIEW, SETTINGS_WINDOW, &url, None));
+        assert!(!allowed(SETTINGS_WINDOW, "main", &url, None));
+    }
+    #[test]
     fn caller_needs_exact_local_window_and_page() {
         let url = |u| tauri::Url::parse(u).unwrap();
         assert!(allowed(
+            SETTINGS_WINDOW,
             SETTINGS_WINDOW,
             &url("tauri://localhost/mac-screen-settings.html"),
             None
         ));
         assert!(!allowed(
             "main",
+            SETTINGS_WINDOW,
             &url("tauri://localhost/mac-screen-settings.html"),
             None
         ));
         assert!(!allowed(
             SETTINGS_WINDOW,
+            SETTINGS_WINDOW,
             &url("https://example.com/mac-screen-settings.html"),
             None
         ));
         assert!(!allowed(
+            SETTINGS_WINDOW,
             SETTINGS_WINDOW,
             &url("tauri://localhost/island.html"),
             None

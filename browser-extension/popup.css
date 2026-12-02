@@ -54,3 +54,12 @@ button:focus-visible {
   outline: 3px solid #b4aaff;
   outline-offset: 2px;
 }
+
+#embedded {
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+#embedded p {
+  margin-bottom: 0.4rem;
+}

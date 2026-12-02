@@ -139,7 +139,20 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
 pub fn wire_name(bundle: &str) -> Option<&'static str> {
     match bundle.to_ascii_lowercase().as_str() {
         "com.apple.textedit" => Some("textedit.exe"),
-        "com.google.chrome" => Some("chrome.exe"),
+        "com.google.chrome" | "com.google.chrome.beta" | "com.google.chrome.canary" => {
+            Some("chrome.exe")
+        }
+        "org.chromium.chromium" => Some("chromium.exe"),
+        "org.mozilla.firefox" | "org.mozilla.firefoxdeveloperedition" | "org.mozilla.nightly" => {
+            Some("firefox.exe")
+        }
+        "com.microsoft.edgemac"
+        | "com.microsoft.edgemac.beta"
+        | "com.microsoft.edgemac.dev"
+        | "com.microsoft.edgemac.canary" => Some("msedge.exe"),
+        "com.vivaldi.vivaldi" => Some("vivaldi.exe"),
+        "com.operasoftware.opera" => Some("opera.exe"),
+        "company.thebrowser.browser" => Some("arc.exe"),
         "com.brave.browser" => Some("brave.exe"),
         "com.apple.preview" => Some("preview.exe"),
         "com.apple.iwork.pages" => Some("pages.exe"),
@@ -156,6 +169,21 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn companion_browser_provenance_has_explicit_display_names_without_new_authority() {
+        for (bundle, label) in [
+            ("org.mozilla.firefox", "firefox.exe"),
+            ("com.microsoft.edgemac.Dev", "msedge.exe"),
+            ("org.chromium.Chromium", "chromium.exe"),
+            ("com.vivaldi.Vivaldi", "vivaldi.exe"),
+            ("com.operasoftware.Opera", "opera.exe"),
+            ("company.thebrowser.Browser", "arc.exe"),
+        ] {
+            assert_eq!(wire_name(bundle), Some(label));
+            assert_eq!(private_state(bundle), PrivateState::RequiresBrowserEvidence);
+        }
+        assert_eq!(wire_name("org.example.firefox"), None);
+    }
     #[test]
     fn only_positive_native_producers_exempt_private_browser_evidence() {
         assert_eq!(

@@ -16,6 +16,12 @@ export default [
         setTimeout: "readonly",
         clearTimeout: "readonly",
         TextEncoder: "readonly",
+        fetch: "readonly",
+        AbortController: "readonly",
+        createImageBitmap: "readonly",
+        OffscreenCanvas: "readonly",
+        Blob: "readonly",
+        btoa: "readonly",
       },
     },
     rules: {

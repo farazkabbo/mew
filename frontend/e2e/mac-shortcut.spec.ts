@@ -17,7 +17,7 @@ for (const registered of [true, false, null]) {
         },
       });
     }, registered);
-    await page.goto("/settings#shortcuts");
+    await page.goto("/settings?section=shortcuts");
     if (registered) {
       await expect(page.getByText("Control + Shift + N", { exact: true })).toBeVisible();
       await expect(page.getByText(/Open Neb from any app/)).toBeVisible();

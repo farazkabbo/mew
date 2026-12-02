@@ -65,3 +65,81 @@ kbd {
 [hidden] {
   display: none !important;
 }
+
+/* A fixed local sidebar remains visible beside the unprivileged account webview. */
+body {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+}
+aside {
+  padding: 20px 12px;
+  overflow-y: auto;
+  border-right: 1px solid #50545a;
+}
+aside h1 {
+  font-size: 1.4rem;
+  padding: 0 10px;
+}
+nav h2 {
+  font-size: 0.8rem;
+  margin: 22px 10px 10px;
+  color: #c8c4b9;
+}
+nav button {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin: 3px 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border-color: transparent;
+}
+nav button[aria-selected="true"] {
+  background: #3e3a4c;
+  border-color: #8f7ea8;
+}
+nav button:focus-visible {
+  outline: 2px solid #b59cf8;
+  outline-offset: 1px;
+}
+main {
+  box-sizing: border-box;
+  max-width: none;
+  min-width: 0;
+  height: 100vh;
+  margin: 0;
+  padding: 28px;
+  overflow-y: auto;
+}
+#local-settings {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.account-mode main {
+  padding: 0;
+  overflow: hidden;
+}
+#account-panel {
+  border: 0;
+  margin: 0;
+  padding: 28px;
+}
+@media (max-width: 740px) {
+  body {
+    grid-template-columns: 164px minmax(0, 1fr);
+  }
+  main {
+    padding: 20px;
+  }
+}
+
+select,
+textarea,
+input[type="text"],
+button {
+  box-sizing: border-box;
+  max-width: 100%;
+}

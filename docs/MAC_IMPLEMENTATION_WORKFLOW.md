@@ -1,6 +1,6 @@
 # Completing Windows feature parity on Mac
 
-Integration base: `e83482d`, branch `feature/macbook`, including `origin/main` through `7f4d9fe`. Owner authorization: implement every Windows desktop feature in the same shared app, automate tests, run code/security review, then commit verified work. Manual Mac acceptance follows. No placeholder, compiled-but-unused adapter or intentionally unavailable handler counts as implemented.
+Integration base: `e275d69`, branch `feature/macbook`, including `origin/main` through `07bcb37` (refreshed 2026-12-02). Owner authorization: implement every Windows desktop feature in the same shared app, automate tests, run code/security review, then commit verified work. Manual Mac acceptance follows. No placeholder, compiled-but-unused adapter or intentionally unavailable handler counts as implemented.
 
 ## Execution and verification checklist
 
@@ -12,10 +12,10 @@ Integration base: `e83482d`, branch `feature/macbook`, including `origin/main` t
 - [x] Memory-only clip preview, authorized image protocol, crop/blackouts/expiry, explicit save, notebook entry/readback.
 - [x] Notes Check, walkthrough/skills/recheck, screen quizzes/reviews and Watch/help modes.
 - [x] Hand/typing, public native target/action adapters, user approval and actual execution limits/cancellation.
-- [x] SHOW ME, DO IT's four chores/replay/undo and CATCH ME's five rules with consent/local state.
+- [x] SHOW ME, DO IT chores/rule renaming/theme/replay/undo and CATCH ME's five rules with consent/local state.
 - [x] Handoff behind its existing flag: protected local timeline, preview/redaction/Send, receiver/deep links and safe Pick up.
 - [ ] Exact browser/player support equivalence: inspected Chrome/Brave, paired Chromium/Firefox companion profiles and native Spotify/Music/TV/VLC/QuickTime adapters exist; Safari native transport and generic system-wide media remain explicit platform gaps.
-- [x] Whole-branch code and security review; focused regression fixes; full repository and native checks; package from exact source; commit verified result.
+- [x] Scoped whole-branch correctness/security reviews (see each dated record for scope); focused regression fixes; full repository and native checks; package from exact source; commit verified result.
 
 For each checkbox record implementing files, normal-app entry points, denial/cancellation behavior, automated evidence and review result. Runtime-only checks belong to the owner's manual acceptance list and must not hide missing implementation.
 
@@ -116,3 +116,58 @@ integration, generic website skip handlers/artwork, cross-origin embedded player
 system-wide Mac media-session adapter remain outside the implemented support set. Production
 signing/notarization also awaits the owner's Apple Developer team. Manual OS acceptance is
 still required for the implemented adapters.
+
+## Current continuation (2026-12-02)
+
+This section supersedes earlier support descriptions and test totals for the current source.
+`origin/main` remains `07bcb37`, already merged. Added the latest unified Settings, validated
+intent-driven theme/Finder rule actions, held-voice/Watch ownership, private release timing
+logs, embedded browser players, bounded artwork and observed public MediaSession skip handlers.
+The companion's wire sequence/deadline and cross-track identity fixes are described in
+[the review record](MAC_REVIEW_2026-12-02.md). Native protocol/auth/install/socket files now live
+in `desktop/src-tauri/src/browser_companion/` rather than the source root.
+
+Fresh completed gates:
+
+- `UV_CACHE_DIR=/tmp/mew-uv-cache pnpm --config.verifyDepsBeforeRun=false check`: formatting,
+  lint, types and **2,249 tests passed**: shared 514, ink 194, desktop Vitest 46, desktop Node 50,
+  companion Node 51, frontend 801, Supabase 183 and backend 410.
+- Final native suite: **573 app tests and 9 helper tests passed**, zero failures. Two app
+  tests are ignored by default; the loopback-only native authentication test was separately
+  run and passed. The unchanged optional cursor tuning benchmark was not rerun this round.
+- Strict native Clippy for all targets passed with warnings denied. Changed Rust files were
+  formatted. Synthetic Swift/C FFI/JPEG/Vision/Intel capture-bridge compilation and signed-peer
+  authentication smoke checks passed without capturing the desktop or controlling a browser.
+- Shared frontend optimized production build passed, independently of the E2E dev server.
+- Shipped-source secret scan passed, including the browser extension; whitespace checks passed.
+
+The workspace check preceded final settings wording, browser fixture corrections and moving
+Escape registration before microphone state mutation. The latter is included in the final
+native suite/Clippy. Frontend lint, types, all 801 unit tests and the optimized production build
+were rerun after the settings wording change. The test fixture now explicitly returns unavailable recognition: the earlier PR
+CI timeout mixed the four-second recognition budget with a five-second gate assertion after
+the pen-pause timer. It does not change production notebook behavior.
+
+Final Apple Silicon debug `Neb.app` built with its embedded helper. Both received local ad-hoc
+development signatures; `codesign --verify --deep --strict` passed. This is not a notarized
+public release. Remote Windows/Intel native jobs remain distinct from local evidence.
+
+Browser verification: the full 128-case run initially had 121 passes, 2 Windows-only pixel
+baseline skips and 5 failures. Three shortcut tests used the obsolete Settings hash URL; the
+native-settings test used a removed button label. Those tests now follow main's section/query
+and native-window contracts. The voice fixture explicitly makes recognition unavailable to
+test gate fallback without provider timing. A new combined Mac settings test checks the exact
+account section and accepts the notebook's normal page query on return. See the final rerun
+result below; this record does not relabel the initial full run as green.
+
+Final affected-spec rerun: **13/13 passed** across `mac-shortcut.spec.ts`,
+`settings-desktop.spec.ts` and `voice.spec.ts`, including every prior failed case and the new
+combined-settings test. Across the full run and targeted rerun, **127 distinct current cases
+passed; 2 Windows-only visual baselines were skipped on Mac**. There was no second full
+129-case run; unaffected specs retain the full-run results. The targeted run used isolated
+ports 3100/8100 and mock recognition/speech/model boundaries, not real providers or OS input.
+
+The final frontend wording says “computer” and “desktop notification” for both platforms.
+Final formatting, frontend lint/types/unit tests, optimized frontend build and source secret
+scan passed. The packaged app and hosted frontend remain separate artifacts; actual account,
+permission, browser installation and physical input acceptance follows the manual guide.

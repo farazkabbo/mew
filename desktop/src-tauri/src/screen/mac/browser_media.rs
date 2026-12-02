@@ -344,6 +344,7 @@ pub(super) fn playback_for_target_main(
         playing: sample.track.playing,
         position_sec: sample.position_sec,
         source_url: sample.track.track,
+        binding: None,
     })
 }
 fn same_target(a: &Track, b: &Track) -> bool {

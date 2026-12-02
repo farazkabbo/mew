@@ -25,11 +25,29 @@ Load the Chromium package as an unpacked extension for local testing. Firefox de
 
 Private/unknown-incognito windows are always refused, including browsers that allow enabling the add-on privately. Discovery requires a focused window. Explicit requests for a previously native-mapped window may use an unfocused window, while preserving its active tab and exact document/media identity. The extension rechecks window identity, navigation, connection lifetime, and website permission before and after asynchronous operations. `webNavigation` provides document identity without website access; a fixed isolated-world function is injected only after the website permission is already present. No page-to-extension or externally connectable message route exists. Popup messages must come from this extension's exact popup document.
 
-Only the top frame is inspected. A unique playing HTML audio/video element is selected; otherwise a unique loaded paused element is required. Multiple candidates are refused. Its random ID changes when the element's source changes. Generic controls support play and pause through fixed media methods; next/previous are explicitly unavailable until a verified site adapter exists. No arbitrary JavaScript, selector, or DOM text is accepted from native requests. An action can have been submitted before a late navigation/revocation is detected; it is not automatically retried or reported as verified success.
+Media discovery checks at most 32 frames and inspects only explicitly granted origins. A
+unique playing element wins; otherwise one loaded paused element is required. Ambiguous
+players refuse. The popup offers separate permission buttons for embedded origins. Frame
+navigation/removal, source changes and MediaSession metadata changes invalidate old player
+identities, including sites reusing one streaming URL for successive tracks.
+
+Play/pause use fixed media methods. Next/previous require a public MediaSession handler observed
+by the fixed document-start MAIN-world hook. Granting an origin installs that hook for future
+documents; reload an already open page. Missing API/hook support disables skip without disabling
+ordinary playback. MAIN-world data is untrusted website evidence, never native capture/input
+authority. A skip may have been submitted before a late change is detected: it is not retried
+or reported as verified success.
+
+Artwork is requested separately for the exact player. The isolated probe uses credential-free,
+referrerless, nonredirecting fetch with a 1.2-second deadline and 128 KiB byte cap, checks source
+image dimensions, and reencodes a 64×64 JPEG capped at 7,000 bytes. Native code independently
+checks its encoding and dimensions. Failed/absent artwork is cached for the current player
+rather than downloaded on every refresh. No arbitrary scripts, selectors or page text are
+accepted from native requests.
 
 ## Protocol
 
-Native requests are `{type:"request",version:1,nonce,generation,sequence,operation,...}`. `nonce`, profile, document, and media IDs are **32 lowercase hexadecimal characters** (128 bits). Sequence and generation are positive JavaScript-safe integers. `probe` without a window ID discovers a normal focused window and active HTTP(S) tab. A targeted probe may return `focused:false` for the exact native-mapped window; the native caller owns that mapping grant. `media` requires the previously observed window/tab/document tuple; `control` additionally requires the observed media ID and one fixed action. Responses echo the request identifiers and use `status:"ok"` or `status:"error"`. Errors contain only envelope identifiers and a fixed error enum.
+Native requests are `{type:"request",version:1,nonce,generation,sequence,operation,...}`. `nonce`, profile, document, and media IDs are **32 lowercase hexadecimal characters** (128 bits). Sequence and generation are positive JavaScript-safe integers. `probe` without a window ID discovers a normal focused window and active HTTP(S) tab. A targeted probe may return `focused:false` for the exact native-mapped window; the native caller owns that mapping grant. `media` requires the previously observed window/tab/document tuple; `control` additionally requires the observed media ID and one fixed action. `artwork` requires the same exact player and returns only the bounded JPEG or no image. Responses echo the request identifiers and use `status:"ok"` or `status:"error"`. Errors contain only envelope identifiers and a fixed error enum.
 
 Browser-provided document IDs are hashed with the profile ID into a 32-character token. Where the browser omits document IDs, live per-tab tokens are invalidated on navigation/loading events and reconnection. All tokens are capabilities scoped to this extension profile and connection checks, not an identity assertion from website content.
 

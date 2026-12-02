@@ -288,3 +288,163 @@ test("explicit native-mapped window can remain unfocused; discovery cannot", asy
   );
   assert.equal(m.status, "ok");
 });
+
+test("artwork stays exact-player scoped and cannot add image payloads to ordinary media", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const original = f.api.scripting.executeScript;
+  let artworkCalls = 0;
+  f.api.scripting.executeScript = async (args) => {
+    const result = await original(args);
+    if (args.args[0].operation === "artwork") {
+      artworkCalls++;
+      result[0].result.media.artwork = "data:image/jpeg;base64,/9j/2Q==";
+    }
+    return result;
+  };
+  const p = await f.bridge.handle(request());
+  const scope = { windowId: 7, tabId: 9, documentId: p.window.tab.documentId };
+  const m = await f.bridge.handle(request("media", scope));
+  assert.equal(m.media.artwork, undefined);
+  const a = await f.bridge.handle(request("artwork", { ...scope, mediaId: m.media.id }));
+  assert.equal(a.status, "ok");
+  assert.match(a.media.artwork, /^data:image\/jpeg/);
+  assert.equal(
+    (await f.bridge.handle(request("artwork", { ...scope, mediaId: "e".repeat(32) }))).error,
+    "changed",
+  );
+  assert.equal(artworkCalls, 1);
+});
+test("MediaSession skip capabilities execute once and return changed for refresh rather than replay", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const original = f.api.scripting.executeScript;
+  let submitted = 0;
+  f.api.scripting.executeScript = async (args) => {
+    if (args.world === "MAIN") {
+      const command = args.args[0];
+      if (command.operation === "control") submitted++;
+      return [
+        {
+          frameId: 0,
+          documentId: "native-document-1",
+          result:
+            command.operation === "probe"
+              ? {
+                  sourceKey: "b".repeat(32),
+                  sessionId: "c".repeat(32),
+                  canNext: true,
+                  canPrevious: false,
+                }
+              : { submitted: true },
+        },
+      ];
+    }
+    const result = await original(args);
+    result[0].result.sourceKey = "b".repeat(32);
+    return result;
+  };
+  const p = await f.bridge.handle(request());
+  const scope = { windowId: 7, tabId: 9, documentId: p.window.tab.documentId };
+  const m = await f.bridge.handle(request("media", scope));
+  assert.equal(m.media.canNext, true);
+  const result = await f.bridge.handle(
+    request("control", { ...scope, mediaId: m.media.id, action: "next" }),
+  );
+  assert.equal(result.error, "changed");
+  assert.equal(submitted, 1);
+  f.allowed = false;
+  assert.equal(
+    (await f.bridge.handle(request("control", { ...scope, mediaId: m.media.id, action: "next" })))
+      .error,
+    "permission_denied",
+  );
+  assert.equal(submitted, 1);
+});
+
+test("an unavailable optional MAIN probe preserves isolated playback and never submits skip", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const isolated = f.api.scripting.executeScript;
+  let skipped = 0;
+  f.api.scripting.executeScript = async (args) => {
+    if (args.world === "MAIN") {
+      if (args.args[0].operation === "control") skipped++;
+      throw new Error("Optional MAIN execution is unavailable");
+    }
+    const result = await isolated(args);
+    result[0].result.sourceKey = "b".repeat(32);
+    return result;
+  };
+  const proof = await f.bridge.handle(request());
+  const scope = { windowId: 7, tabId: 9, documentId: proof.window.tab.documentId };
+  const media = await f.bridge.handle(request("media", scope));
+  assert.equal(media.status, "ok");
+  assert.equal(media.media.canNext, false);
+  assert.equal(media.media.canPrevious, false);
+  const control = await f.bridge.handle(
+    request("control", { ...scope, mediaId: media.media.id, action: "next" }),
+  );
+  assert.ok(["unsupported", "changed"].includes(control.error));
+  assert.equal(skipped, 0);
+});
+
+test("a rejected MAIN control is never retried after a verified capability probe", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const isolated = f.api.scripting.executeScript;
+  let submitted = 0;
+  f.api.scripting.executeScript = async (args) => {
+    if (args.world === "MAIN") {
+      if (args.args[0].operation === "control") {
+        submitted++;
+        throw new Error("Callback may already have executed");
+      }
+      return [
+        {
+          frameId: 0,
+          documentId: "native-document-1",
+          result: {
+            sourceKey: "b".repeat(32),
+            sessionId: "c".repeat(32),
+            canNext: true,
+            canPrevious: false,
+          },
+        },
+      ];
+    }
+    const result = await isolated(args);
+    result[0].result.sourceKey = "b".repeat(32);
+    return result;
+  };
+  const proof = await f.bridge.handle(request());
+  const scope = { windowId: 7, tabId: 9, documentId: proof.window.tab.documentId };
+  const media = await f.bridge.handle(request("media", scope));
+  assert.equal(media.media.canNext, true);
+  const control = await f.bridge.handle(
+    request("control", { ...scope, mediaId: media.media.id, action: "next" }),
+  );
+  assert.equal(control.error, "unsupported");
+  assert.equal(submitted, 1);
+});
+
+test("optional MAIN probe fallback still rejects a permission revoked during injection", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const isolated = f.api.scripting.executeScript;
+  f.api.scripting.executeScript = async (args) => {
+    if (args.world === "MAIN") {
+      f.allowed = false;
+      throw new Error("Optional probe unavailable");
+    }
+    const result = await isolated(args);
+    result[0].result.sourceKey = "b".repeat(32);
+    return result;
+  };
+  const proof = await f.bridge.handle(request());
+  const media = await f.bridge.handle(
+    request("media", { windowId: 7, tabId: 9, documentId: proof.window.tab.documentId }),
+  );
+  assert.equal(media.status, "error");
+  assert.equal(media.error, "changed");
+});

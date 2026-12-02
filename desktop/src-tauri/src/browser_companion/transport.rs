@@ -2,29 +2,98 @@
 use super::*;
 use std::{os::unix::net::UnixListener, sync::atomic::Ordering};
 
-/// Every read/write shares one wall-clock deadline, including deliberately fragmented frames.
+/// Nonblocking I/O with one absolute deadline. Darwin rejects SO_RCVTIMEO updates after
+/// a peer closes, even with a valid buffered frame. poll also lets us read that final frame
+/// without changing socket timeout options or allowing fragmented input to extend the budget.
 struct DeadlineIo<'a> {
     socket: &'a mut UnixStream,
     deadline: Instant,
 }
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+unsafe extern "C" {
+    fn poll(fds: *mut PollFd, count: u32, timeout_ms: i32) -> i32;
+}
+impl<'a> DeadlineIo<'a> {
+    fn new(socket: &'a mut UnixStream, deadline: Instant) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        Ok(Self { socket, deadline })
+    }
+    fn wait(&self, events: i16) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        loop {
+            let remaining = self
+                .deadline
+                .checked_duration_since(Instant::now())
+                .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
+            let milliseconds = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
+            let mut fd = PollFd {
+                fd: self.socket.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            let ready = unsafe { poll(&mut fd, 1, milliseconds) };
+            if Instant::now() >= self.deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if ready > 0 {
+                if fd.revents & 0x20 != 0 {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                // HUP/ERR still permit a final buffered read; the actual I/O reports EOF/error.
+                return Ok(());
+            }
+            if ready == 0 {
+                continue;
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
 impl Read for DeadlineIo<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let remaining = self
-            .deadline
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-        self.socket.set_read_timeout(Some(remaining))?;
-        self.socket.read(bytes)
+        loop {
+            self.wait(1)?;
+            match self.socket.read(bytes) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue
+                }
+                result => return result,
+            }
+        }
     }
 }
 impl Write for DeadlineIo<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let remaining = self
-            .deadline
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-        self.socket.set_write_timeout(Some(remaining))?;
-        self.socket.write(bytes)
+        loop {
+            self.wait(4)?;
+            match self.socket.write(bytes) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue
+                }
+                result => return result,
+            }
+        }
     }
     fn flush(&mut self) -> io::Result<()> {
         self.socket.flush()
@@ -36,18 +105,47 @@ fn exchange(
     guard: &mut wire::ReplyGuard,
     deadline: Instant,
 ) -> io::Result<wire::Response> {
-    let mut stream = DeadlineIo { socket, deadline };
-    wire::write_message(&mut stream, &wire::Message::Request(request.clone()))
-        .map_err(|_| invalid())?;
-    let Some(wire::Message::Response(response)) =
-        wire::read_message(&mut stream).map_err(|_| invalid())?
+    let mut stream = DeadlineIo::new(socket, deadline)?;
+    wire::write_message(&mut stream, &wire::Message::Request(request.clone())).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Browser request framing failed: {e:?}"),
+        )
+    })?;
+    let Some(wire::Message::Response(response)) = wire::read_message(&mut stream).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Browser reply framing failed: {e:?}"),
+        )
+    })?
     else {
         return Err(invalid());
     };
     if Instant::now() >= deadline {
         return Err(unavailable());
     }
-    guard.accept(&request, &response).map_err(|_| invalid())?;
+    guard.accept(&request, &response).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Browser reply identity failed: {e:?}"),
+        )
+    })?;
+    Ok(response)
+}
+/// Capture and media own independent cancellation counters. The wire epoch belongs to
+/// this serialized connection; the validated reply is mapped back only to its native job.
+fn exchange_job(
+    socket: &mut UnixStream,
+    mut request: wire::Request,
+    sequence: u64,
+    guard: &mut wire::ReplyGuard,
+    deadline: Instant,
+) -> io::Result<wire::Response> {
+    let caller_generation = request.generation;
+    request.sequence = sequence;
+    request.generation = sequence;
+    let mut response = exchange(socket, request, guard, deadline)?;
+    response.generation = caller_generation;
     Ok(response)
 }
 fn idle_socket_is_open(socket: &UnixStream) -> bool {
@@ -69,7 +167,7 @@ fn idle_socket_is_open(socket: &UnixStream) -> bool {
 }
 fn configured_origin(origin: &str) -> bool {
     let Ok(config) =
-        serde_json::from_str::<wire::HostConfig>(include_str!("../browser-companion.json"))
+        serde_json::from_str::<wire::HostConfig>(include_str!("../../browser-companion.json"))
     else {
         return false;
     };
@@ -83,10 +181,7 @@ fn configured_origin(origin: &str) -> bool {
 fn serve(server: &Arc<Server>, mut socket: UnixStream) -> io::Result<()> {
     let peer = auth::authenticate_host(&socket)?;
     let deadline = Instant::now() + Duration::from_secs(3);
-    let mut stream = DeadlineIo {
-        socket: &mut socket,
-        deadline,
-    };
+    let mut stream = DeadlineIo::new(&mut socket, deadline)?;
     let Some(wire::Message::HostHello(host)) =
         wire::read_message(&mut stream).map_err(|_| invalid())?
     else {
@@ -196,14 +291,14 @@ fn connection_loop(
             warmed = true;
         }
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(mut work) => {
+            Ok(work) => {
                 if !server.current(id) || !work.live() {
                     let _ = work.reply.send(Err(denied()));
                     continue;
                 }
                 sequence = sequence.checked_add(1).ok_or_else(invalid)?;
-                work.request.sequence = sequence;
-                let result = exchange(socket, work.request, &mut guard, work.deadline);
+                let result =
+                    exchange_job(socket, work.request, sequence, &mut guard, work.deadline);
                 let fatal = result.is_err();
                 let _ = work.reply.send(result);
                 if fatal {
@@ -345,6 +440,75 @@ mod transport_tests {
             media_id: None,
             action: None,
         }
+    }
+    #[test]
+    fn complete_buffered_reply_remains_readable_after_peer_closes() {
+        let (mut app, mut extension) = UnixStream::pair().unwrap();
+        let r = request(1);
+        let response = wire::Response {
+            version: 1,
+            nonce: r.nonce,
+            generation: r.generation,
+            sequence: r.sequence,
+            profile_id: r.profile_id,
+            status: wire::Status::Error,
+            window: None,
+            media: None,
+            error: Some(wire::ErrorCode::NoMedia),
+        };
+        wire::write_message(&mut extension, &wire::Message::Response(response)).unwrap();
+        drop(extension);
+        let mut stream =
+            DeadlineIo::new(&mut app, Instant::now() + Duration::from_secs(1)).unwrap();
+        assert!(matches!(
+            wire::read_message(&mut stream),
+            Ok(Some(wire::Message::Response(_)))
+        ));
+        assert!(matches!(wire::read_message(&mut stream), Ok(None)));
+    }
+    #[test]
+    fn independent_native_generations_share_one_monotonic_wire_epoch() {
+        let (mut app, mut extension) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            for epoch in [1, 2] {
+                let Some(wire::Message::Request(r)) = wire::read_message(&mut extension).unwrap()
+                else {
+                    panic!("request required")
+                };
+                assert_eq!(r.generation, epoch);
+                assert_eq!(r.sequence, epoch);
+                wire::write_message(
+                    &mut extension,
+                    &wire::Message::Response(wire::Response {
+                        version: 1,
+                        nonce: r.nonce,
+                        generation: r.generation,
+                        sequence: r.sequence,
+                        profile_id: r.profile_id,
+                        status: wire::Status::Error,
+                        window: None,
+                        media: None,
+                        error: Some(wire::ErrorCode::NoMedia),
+                    }),
+                )
+                .unwrap();
+            }
+        });
+        let mut guard = wire::ReplyGuard::new(&"2".repeat(32)).unwrap();
+        for (sequence, generation) in [(1, 10), (2, 2)] {
+            let mut r = request(1);
+            r.generation = generation;
+            let response = exchange_job(
+                &mut app,
+                r,
+                sequence,
+                &mut guard,
+                Instant::now() + Duration::from_secs(2),
+            )
+            .unwrap();
+            assert_eq!(response.generation, generation);
+        }
+        worker.join().unwrap();
     }
     #[test]
     fn error_reply_is_bound_and_consumes_sequence_without_becoming_proof() {

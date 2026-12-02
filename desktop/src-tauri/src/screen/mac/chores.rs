@@ -26,6 +26,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
+#[path = "chores_rename.rs"]
+mod rule_rename;
 const SCRIPT: &str = include_str!("chores.js");
 #[derive(Default)]
 struct Chores {
@@ -76,10 +78,20 @@ pub fn route_intent(
     text: &str,
     requested: intent::Intent,
 ) -> Result<bool, String> {
+    route_intent_action(app, text, requested, None)
+}
+/// A validated chore from the existing intent response avoids spending a second model call.
+pub fn route_intent_action(
+    app: &AppHandle,
+    text: &str,
+    requested: intent::Intent,
+    supplied: Option<DoAction>,
+) -> Result<bool, String> {
     let undo = text.to_lowercase().contains("undo") && text.to_lowercase().contains("rename");
     if !undo && doit::local_action(text).is_none() && requested != intent::Intent::DoIt {
         return Ok(false);
     }
+    let generation = runtime::of(app)?.generation.load(Ordering::Acquire);
     let s = state(app)?;
     let mut busy = s.busy.lock().unwrap_or_else(|p| p.into_inner());
     if *busy {
@@ -87,7 +99,6 @@ pub fn route_intent(
     }
     *busy = true;
     let serial = s.serial.fetch_add(1, Ordering::AcqRel) + 1;
-    let generation = runtime::of(app)?.generation.load(Ordering::Acquire);
     let text = text.to_owned();
     let handle = app.clone();
     std::thread::Builder::new()
@@ -97,7 +108,7 @@ pub fn route_intent(
             let result = if undo {
                 undo_rename(&handle, &current)
             } else {
-                execute(&handle, &text, generation, &current)
+                execute(&handle, &text, generation, supplied, &current)
             };
             if current() {
                 match result {
@@ -131,6 +142,7 @@ fn execute(
     app: &AppHandle,
     goal: &str,
     generation: u64,
+    supplied: Option<DoAction>,
     current: &dyn Fn() -> bool,
 ) -> Result<String, String> {
     if !current() {
@@ -138,6 +150,8 @@ fn execute(
     }
     let action = if let Some(a) = doit::local_action(goal) {
         a
+    } else if let Some(action) = supplied {
+        action
     } else {
         let body = SecretBytes::from_vec(plan::plan_body(Mode::Do, goal, None, &[], None, None));
         let reply = service_call::post(app, "api/screen/plan", "do-it", body.as_slice(), &|| {
@@ -157,6 +171,10 @@ fn execute(
             find_file(&query, kind, since.as_deref(), current)
         }
         DoAction::OpenSetting { page } => open_setting(&page, current),
+        DoAction::SetTheme { dark } => set_theme(dark, current),
+        DoAction::RenameFiles { rule, which } => {
+            rule_rename::run(app, &rule, which.as_deref(), current)
+        }
         DoAction::SaveRecipe => save_recipe(app, generation, current),
         DoAction::BatchRename => batch_rename(app, current),
         DoAction::ShowMe => {
@@ -215,7 +233,7 @@ pub(super) fn native(
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        match child.try_wait(){Ok(Some(exit))if !exit.success()=>break Err("The Mac service was cancelled or unavailable. Allow Finder automation in System Settings if asked.".into()),Ok(Some(_))if output.is_some()=>break Ok(output.take().unwrap()),Err(_)=>break Err("The Mac service stopped.".into()),_=>std::thread::sleep(Duration::from_millis(10))}
+        match child.try_wait(){Ok(Some(exit))if !exit.success()=>break Err("The Mac service was cancelled or unavailable. Allow Finder or System Events automation in System Settings if asked.".into()),Ok(Some(_))if output.is_some()=>break Ok(output.take().unwrap()),Err(_)=>break Err("The Mac service stopped.".into()),_=>std::thread::sleep(Duration::from_millis(10))}
     };
     if result.is_err() {
         let _ = child.kill();
@@ -491,6 +509,34 @@ fn open_setting(page: &str, current: &dyn Fn() -> bool) -> Result<String, String
     }
     Ok(format!("Opened System Settings → {label}"))
 }
+fn set_theme(dark: bool, current: &dyn Fn() -> bool) -> Result<String, String> {
+    let bytes = native(
+        &["theme".into(), dark.to_string()],
+        current,
+        Duration::from_secs(5),
+    )?;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Theme {
+        ok: bool,
+        dark: bool,
+        changed: bool,
+    }
+    let reply: Theme = serde_json::from_slice(&bytes)
+        .map_err(|_| "Couldn't confirm the Mac appearance setting.")?;
+    if !reply.ok || reply.dark != dark {
+        return Err("macOS couldn't change the appearance. Allow Neb to control System Events in Privacy & Security → Automation.".into());
+    }
+    Ok(format!(
+        "{} mode {}.",
+        if dark { "Dark" } else { "Light" },
+        if reply.changed {
+            "is on"
+        } else {
+            "is already on"
+        }
+    ))
+}
 fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
@@ -591,11 +637,11 @@ fn undo_rename(app: &AppHandle, current: &dyn Fn() -> bool) -> Result<String, St
     }
     let log = log_path(app)?;
     let n =
-        rename::undo_cancellable(&log, current).map_err(|_| "Couldn't restore the photo names.")?;
+        rename::undo_cancellable(&log, current).map_err(|_| "Couldn't restore the item names.")?;
     Ok(if n == 0 {
-        "There's no photo rename to undo.".into()
+        "There's no rename to undo.".into()
     } else {
-        format!("Restored {n} photo names.")
+        format!("Restored {n} item names.")
     })
 }
 fn parse_recipe(bytes: &[u8]) -> Option<Recipe> {

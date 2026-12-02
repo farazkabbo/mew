@@ -1,4 +1,7 @@
 import { isolatedMedia } from "./media.js";
+import { isolatedArtwork } from "./artwork.js";
+import { sessionMedia } from "./media-session.js";
+import { createFrameReader } from "./frames.js";
 export const NATIVE_HOST = "com.neb.browser_companion";
 export const ERRORS = new Set([
   "unpaired",
@@ -52,7 +55,7 @@ function validRequest(r) {
     r.sequence < 1 ||
     !Number.isSafeInteger(r.generation) ||
     r.generation < 1 ||
-    !["probe", "media", "control"].includes(r.operation)
+    !["probe", "media", "control", "artwork"].includes(r.operation)
   )
     return false;
   if (
@@ -65,6 +68,7 @@ function validRequest(r) {
     return false;
   if (r.operation === "probe") return r.mediaId === undefined && r.action === undefined;
   if (!integer(r.windowId) || !integer(r.tabId) || !hex(r.documentId, 32)) return false;
+  if (r.operation === "artwork") return hex(r.mediaId, 32) && r.action === undefined;
   return r.operation === "control"
     ? hex(r.mediaId, 32) && r.action !== undefined
     : r.mediaId === undefined && r.action === undefined;
@@ -129,12 +133,21 @@ export function createBridge(
     latestSequence = 0,
     latestGeneration = 0;
   const documents = new Map();
+  const actionPlayers = new Map();
+  const frameReader = createFrameReader(api, {
+    profileId,
+    randomId: makeId,
+    mediaFunction: isolatedMedia,
+    artworkFunction: isolatedArtwork,
+  });
   const seen = new Set();
   const fail = (error) => {
     throw new Error(error);
   };
   const invalidate = (tabId) => {
     epoch++;
+    actionPlayers.clear();
+    frameReader.invalidate(tabId);
     if (tabId === undefined) documents.clear();
     else documents.delete(tabId);
     onDocumentsChanged([...documents.entries()]);
@@ -225,38 +238,20 @@ export function createBridge(
         fail("permission_denied");
       const ready = await identity(before.window.id);
       if (!current() || !same(before, ready)) fail("changed");
+      const skip = request.operation === "control" && ["next", "previous"].includes(request.action);
       const command = {
-        operation: request.operation,
+        operation: skip ? "media" : request.operation,
         documentId: request.documentId,
-        ...(request.operation === "control" && {
-          mediaId: request.mediaId,
-          action: request.action,
-        }),
+        ...(["control", "artwork"].includes(request.operation) && { mediaId: request.mediaId }),
+        ...(request.operation === "control" && !skip && { action: request.action }),
       };
-      const results = await api.scripting.executeScript({
-        target: {
-          tabId: request.tabId,
-          ...(before.browserDocument !== null && !api.runtime.getBrowserInfo
-            ? { documentIds: [before.browserDocument] }
-            : { frameIds: [0] }),
-        },
-        world: "ISOLATED",
-        func: isolatedMedia,
-        args: [command],
-      });
+      const execution = await frameReader.read(before, command, { current });
       if (!current()) fail("changed");
       const after = await identity(before.window.id);
       if (!current() || !same(before, after)) fail("changed");
       if (!(await api.permissions.contains({ origins: [before.origin] })) || !current())
         fail("permission_denied");
-      if (
-        !Array.isArray(results) ||
-        results.length !== 1 ||
-        results[0].frameId !== 0 ||
-        (before.browserDocument !== null && results[0].documentId !== before.browserDocument)
-      )
-        fail("changed");
-      const value = results[0].result;
+      const value = execution.value;
       if (ERRORS.has(value?.error)) fail(value.error);
       const m = value?.media;
       if (
@@ -275,6 +270,114 @@ export function createBridge(
         m.canPrevious !== false
       )
         fail("unavailable");
+      let capabilities = { canNext: false, canPrevious: false };
+      if (request.operation === "media" || skip) {
+        if (skip && m.id !== request.mediaId) fail("changed");
+        if (hex(value.sourceKey, 32)) {
+          const priorAction = actionPlayers.get(m.id);
+          if (
+            skip &&
+            (!priorAction ||
+              priorAction.sourceKey !== value.sourceKey ||
+              priorAction.documentId !== execution.frame.documentId ||
+              priorAction.frameId !== execution.frame.frameId)
+          )
+            fail("changed");
+          const frameBefore = await api.webNavigation.getFrame({
+            tabId: request.tabId,
+            frameId: execution.frame.frameId,
+          });
+          if (
+            !current() ||
+            frameBefore?.url !== execution.frame.url ||
+            (execution.frame.browserDocument !== null &&
+              frameBefore.documentId !== execution.frame.browserDocument) ||
+            !(await api.permissions.contains({ origins: [execution.frame.origin] }))
+          )
+            fail("changed");
+          let actionResults = null;
+          try {
+            actionResults = await api.scripting.executeScript({
+              target: execution.target,
+              world: "MAIN",
+              func: sessionMedia,
+              args: [
+                {
+                  operation: skip ? "control" : "probe",
+                  documentId: execution.frame.documentId,
+                  sourceKey: value.sourceKey,
+                  ...(skip && {
+                    action: request.action,
+                    sessionId: actionPlayers.get(m.id)?.sessionId,
+                  }),
+                },
+              ],
+            });
+          } catch {
+            // MAIN-world hooks add optional next/previous support. A browser that
+            // cannot probe them can still expose the verified isolated player.
+            // Never retry a failed control: its callback may already have run.
+            if (skip) fail("unsupported");
+          }
+          const unchanged = await identity(before.window.id);
+          if (
+            !current() ||
+            !same(before, unchanged) ||
+            !(await api.permissions.contains({ origins: [before.origin] }))
+          )
+            fail("changed");
+          const frameAfter = await api.webNavigation.getFrame({
+            tabId: request.tabId,
+            frameId: execution.frame.frameId,
+          });
+          if (
+            !current() ||
+            frameAfter?.url !== execution.frame.url ||
+            (execution.frame.browserDocument !== null &&
+              frameAfter.documentId !== execution.frame.browserDocument) ||
+            !(await api.permissions.contains({ origins: [execution.frame.origin] }))
+          )
+            fail("changed");
+          const answer =
+            Array.isArray(actionResults) &&
+            actionResults.length === 1 &&
+            actionResults[0].frameId === execution.frame.frameId &&
+            (execution.frame.browserDocument === null ||
+              actionResults[0].documentId === execution.frame.browserDocument)
+              ? actionResults[0].result
+              : null;
+          if (skip) {
+            // The page callback can start an asynchronous track transition. Never repeat it
+            // or attach an acknowledgement to the previous player's source.
+            if (answer?.submitted) fail("changed");
+            fail(ERRORS.has(answer?.error) ? answer.error : "unsupported");
+          }
+          if (
+            answer?.sourceKey === value.sourceKey &&
+            hex(answer.sessionId, 32) &&
+            typeof answer.canNext === "boolean" &&
+            typeof answer.canPrevious === "boolean"
+          ) {
+            capabilities = answer;
+            if (actionPlayers.size >= 256) actionPlayers.delete(actionPlayers.keys().next().value);
+            actionPlayers.set(m.id, {
+              sessionId: answer.sessionId,
+              sourceKey: value.sourceKey,
+              documentId: execution.frame.documentId,
+              frameId: execution.frame.frameId,
+            });
+          }
+        } else if (skip) fail("unsupported");
+      }
+      if (
+        request.operation === "artwork" &&
+        (m.id !== request.mediaId ||
+          (m.artwork !== null &&
+            (typeof m.artwork !== "string" ||
+              m.artwork.length > 10000 ||
+              !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(m.artwork))))
+      )
+        fail("unavailable");
       return {
         ...base,
         status: "ok",
@@ -285,8 +388,9 @@ export function createBridge(
           artist: m.artist,
           playing: m.playing,
           positionSec: m.positionSec,
-          canNext: false,
-          canPrevious: false,
+          canNext: capabilities.canNext,
+          canPrevious: capabilities.canPrevious,
+          ...(request.operation === "artwork" && { artwork: m.artwork }),
         },
       };
     } catch (error) {

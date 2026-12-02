@@ -229,7 +229,7 @@ fn dispatch_action(app: &AppHandle, action: IslandAction) -> Result<(), String> 
                 app,
                 Surface::Island,
                 "mew:island-host",
-                &serde_json::json!({"inlineTooltips": true, "nativePlayersOnly": true}),
+                &serde_json::json!({"inlineTooltips": true, "musicHint": "Play media in Spotify, Music, TV, VLC, QuickTime or a paired browser"}),
             )
             .map_err(|_| "Couldn't configure Neb tools.")?;
         }

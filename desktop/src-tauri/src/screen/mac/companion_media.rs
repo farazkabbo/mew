@@ -1,6 +1,8 @@
 //! Media-panel-only browser authority. Established by an explicit panel intent, never supplied
 //! by a webview. Background controls retain the exact paired connection/window/document/player.
 use super::{Failure, Track};
+#[path = "media_thumbnail.rs"]
+mod thumbnail;
 use crate::screen::{
     mac::{
         browser_bridge::{self, Bridge},
@@ -276,6 +278,44 @@ pub(super) fn control(
     }
     Ok(())
 }
+/// Optional artwork never upgrades capture permission and cannot fail the playback panel.
+/// The isolated browser reader caches both success and absence for its exact player/art URL.
+pub(super) fn artwork(
+    app: &AppHandle,
+    generation: u64,
+    track: &Track,
+    valid: &dyn Fn() -> bool,
+) -> Option<String> {
+    let binding = track.companion.as_ref()?;
+    if !valid() || !native_current(app, &binding.target, false, Some(binding.window.clone())) {
+        return None;
+    }
+    let bridge = app.try_state::<Bridge>()?;
+    let mut target = scope(&binding.window);
+    target.media_id = Some(binding.media.id.clone());
+    let response = bridge
+        .server
+        .request(
+            &binding.connection,
+            generation,
+            wire::Operation::Artwork,
+            target,
+        )
+        .ok()?;
+    if response.status != wire::Status::Ok || !valid() {
+        return None;
+    }
+    let window = response.window?;
+    let media = response.media?;
+    if window.tab.url != binding.window.tab.url
+        || !matches_bounds(&window, &binding.target)
+        || !native_current(app, &binding.target, false, Some(window))
+    {
+        return None;
+    }
+    let data = media.artwork?;
+    thumbnail::valid(&data).then_some(data)
+}
 pub(super) fn capabilities(track: &Track) -> Option<(bool, bool)> {
     track
         .companion
@@ -329,6 +369,7 @@ mod tests {
             position_sec: 4.,
             can_next: false,
             can_previous: false,
+            artwork: None,
         };
         let window = wire::Window {
             id: 99,

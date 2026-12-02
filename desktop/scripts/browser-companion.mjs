@@ -14,17 +14,22 @@ export function buildPlan(target, profile, environment = {}) {
     "--manifest-path",
     path.join(root, "Cargo.toml"),
     "--locked",
-    "--offline",
     "--bin",
     "neb-browser-host",
     "--target",
     target,
   ];
+  if (["true", "1"].includes(environment.CARGO_NET_OFFLINE)) args.push("--offline");
   if (profile === "release") args.push("--release");
   return {
     args,
     env: { ...environment, MACOSX_DEPLOYMENT_TARGET: "14.0", TAURI_CONFIG: JSON.stringify(config) },
-    source: path.join(root, "target", target, profile, "neb-browser-host"),
+    source: path.join(
+      path.resolve(root, environment.CARGO_TARGET_DIR || "target"),
+      target,
+      profile,
+      "neb-browser-host",
+    ),
     destination: path.join(root, "binaries", `neb-browser-host-${target}`),
   };
 }

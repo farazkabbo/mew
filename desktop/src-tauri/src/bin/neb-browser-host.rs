@@ -1,9 +1,9 @@
 //! Installed native-messaging relay. It never invokes a shell, HTTP, Keychain or arbitrary file.
 #[cfg(target_os = "macos")]
-#[path = "../browser_companion_auth.rs"]
+#[path = "../browser_companion/auth.rs"]
 mod auth;
 #[allow(dead_code)]
-#[path = "../browser_companion_protocol.rs"]
+#[path = "../browser_companion/protocol.rs"]
 mod protocol;
 #[cfg(target_os = "macos")]
 fn relay() -> Result<(), ()> {

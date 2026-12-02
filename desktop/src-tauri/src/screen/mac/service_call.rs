@@ -366,6 +366,7 @@ fn send(
     cancelled: &dyn Fn() -> bool,
     mut on_chunk: impl FnMut(&[u8]),
 ) -> Result<u16, CallError> {
+    let _timing = crate::mac_log::span(crate::mac_log::Phase::Request);
     check(cancelled)?;
     let token = std::str::from_utf8(token).map_err(|_| CallError::Failed)?;
     let mut text = format!("Bearer {token}");

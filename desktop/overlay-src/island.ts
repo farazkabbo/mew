@@ -463,9 +463,13 @@ on("mew:island-host", (detail) => {
   inlineTooltips = (detail as { inlineTooltips?: unknown } | null)?.inlineTooltips === true;
   const nativePlayersOnly =
     (detail as { nativePlayersOnly?: unknown } | null)?.nativePlayersOnly === true;
-  musicEmptyHint = nativePlayersOnly
-    ? "Play something in Spotify or Apple Music"
-    : "Play something in Spotify or your browser";
+  const hint = (detail as { musicHint?: unknown } | null)?.musicHint;
+  musicEmptyHint =
+    typeof hint === "string" && hint.length <= 160
+      ? hint
+      : nativePlayersOnly
+        ? "Play something in Spotify or Apple Music"
+        : "Play something in Spotify or your browser";
   if (!musicHasTrack && artist) artist.textContent = musicEmptyHint;
 });
 

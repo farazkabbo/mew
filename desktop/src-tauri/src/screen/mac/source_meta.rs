@@ -45,6 +45,15 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
     let companion_source =
         super::browser_bridge::probe(app, &frame.target, frame.generation, retained.is_some())
             .map(|window| (Some(window.tab.title), Some(window.tab.url)));
+    let generic_playback_current = if frame
+        .media_source_url()
+        .is_some_and(|url| !source::sanitize_url(url).is_some_and(|u| source::is_video_page(&u)))
+    {
+        super::browser_bridge::playback(app, &frame.target, frame.generation, retained.is_some())
+            .is_some_and(|fresh| frame.same_playback_source(&fresh))
+    } else {
+        true
+    };
     let target = frame.target.clone();
     let generation = frame.generation;
     let app = app.clone();
@@ -96,8 +105,13 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
             .as_deref()
             .and_then(source::sanitize_url)
             .is_some_and(|url| source::is_video_page(&url));
-        if (current_video || frame.media_source_url().is_some())
-            && !source::same_video(frame.media_source_url(), url.as_deref())
+        let captured_video = frame
+            .media_source_url()
+            .and_then(source::sanitize_url)
+            .is_some_and(|u| source::is_video_page(&u));
+        if !generic_playback_current
+            || (current_video || captured_video)
+                && !source::same_video(frame.media_source_url(), url.as_deref())
         {
             // A retained image's moment must never be attached to a different tab/video.
             return out;

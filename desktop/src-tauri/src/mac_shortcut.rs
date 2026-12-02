@@ -1,5 +1,11 @@
 //! Fixed Mac summon shortcut. The hosted page can inspect status, never register shortcuts.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Instant,
+};
 
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -40,6 +46,7 @@ impl PressLatch {
 pub fn setup(app: &AppHandle, app_url: Url) {
     let latch = PressLatch::default();
     let tools_latch = PressLatch::default();
+    let held_voice = Mutex::new(None::<(Instant, Option<u64>)>);
     let plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(move |app, key, event| {
             if key == &shortcut() && latch.update(event.state()) {
@@ -49,11 +56,19 @@ pub fn setup(app: &AppHandle, app_url: Url) {
                 let _ = crate::screen::mac::runtime::toggle_island(app);
             }
             if key == &voice_shortcut() {
-                let listening = crate::screen::mac::ask::listening(app);
-                if (event.state() == ShortcutState::Pressed && !listening)
-                    || (event.state() == ShortcutState::Released && listening)
-                {
-                    let _ = crate::screen::mac::ask::toggle_mic(app);
+                use crate::screen::mac::{ask, study};
+                let mut owned = held_voice.lock().unwrap_or_else(|p| p.into_inner());
+                if event.state() == ShortcutState::Pressed && owned.is_none() {
+                    if let Ok(Some(mic)) = ask::begin_hold(app) {
+                        *owned = Some((mic, study::start_for_hold(app)));
+                    }
+                } else if event.state() == ShortcutState::Released {
+                    if let Some((mic, watch)) = owned.take() {
+                        ask::end_hold(app, mic);
+                        if let Some(epoch) = watch {
+                            study::stop_for_hold(app, epoch);
+                        }
+                    }
                 }
             }
             if key == &Shortcut::new(None, Code::Escape) && event.state() == ShortcutState::Pressed

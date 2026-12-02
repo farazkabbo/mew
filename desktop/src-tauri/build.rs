@@ -8,6 +8,7 @@ fn main() {
         "desktop_summon_shortcut",
         "mac_settings_status",
         "mac_browser_companion",
+        "mac_settings_account_view",
         "mac_settings_update",
         "mac_tools_toggle",
         "mac_handoff_start",

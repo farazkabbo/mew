@@ -140,6 +140,7 @@ pub enum Operation {
     Probe,
     Media,
     Control,
+    Artwork,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -235,6 +236,8 @@ pub struct Media {
     pub position_sec: f64,
     pub can_next: bool,
     pub can_previous: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork: Option<String>,
 }
 
 pub fn is_id(value: &str) -> bool {
@@ -270,6 +273,7 @@ impl Request {
             Operation::Probe => self.action.is_none() && self.media_id.is_none(),
             Operation::Media => scoped && self.action.is_none() && self.media_id.is_none(),
             Operation::Control => scoped && self.media_id.is_some() && self.action.is_some(),
+            Operation::Artwork => scoped && self.media_id.is_some() && self.action.is_none(),
         };
         if basic && op {
             Ok(())
@@ -307,6 +311,17 @@ impl Media {
             && text(&self.artist, 200)
             && self.position_sec.is_finite()
             && (0. ..=86400.).contains(&self.position_sec)
+            && self.artwork.as_deref().is_none_or(|art| {
+                art.len() <= 10_000
+                    && art
+                        .strip_prefix("data:image/jpeg;base64,")
+                        .is_some_and(|body| {
+                            !body.is_empty()
+                                && body
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+                        })
+            })
         {
             Ok(())
         } else {
@@ -430,8 +445,11 @@ impl ReplyGuard {
             }
             match request.operation {
                 Operation::Probe if response.media.is_some() => return Err(FrameError::Invalid),
-                Operation::Media | Operation::Control => {
+                Operation::Media | Operation::Control | Operation::Artwork => {
                     let media = response.media.as_ref().ok_or(FrameError::Invalid)?;
+                    if request.operation != Operation::Artwork && media.artwork.is_some() {
+                        return Err(FrameError::Invalid);
+                    }
                     if request.media_id.as_ref().is_some_and(|id| media.id != *id) {
                         return Err(FrameError::Invalid);
                     }
@@ -592,6 +610,7 @@ mod validation_tests {
             position_sec: 5.,
             can_next: false,
             can_previous: false,
+            artwork: None,
         });
         assert!(ReplyGuard::new(ID)
             .unwrap()

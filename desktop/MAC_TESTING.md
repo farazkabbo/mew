@@ -1,13 +1,13 @@
 # Mac manual testing guide
 
-This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `7f4d9fe`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
+This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `07bcb37`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
 
 ## 1. Open the correct app
 
 1. Quit an older Neb instance. Open `desktop/src-tauri/target/debug/bundle/macos/Neb.app` from this repository.
 2. Keep the notebook/API preview running if this is a local development build. Its configured web origin and your existing environment files determine which server/account it uses.
 3. Sign in through the browser, return to Neb and confirm that the notebook loads. Quit/reopen once to check the remembered account.
-4. Use the menu-bar icon → **Screen Coach settings…**. Read the privacy notice, enable **Allow visible Mac overlays** and **Enable Screen Coach**, then save.
+4. Use the menu-bar icon → **Settings… → Start**. Read the privacy notice, enable **Allow visible Mac overlays** and **Enable Screen Coach**, then save.
 5. In macOS **System Settings → Privacy & Security**, grant Neb **Screen & System Audio Recording** and **Accessibility**. Voice needs **Microphone** permission. Chrome/Brave and music-player scripting need **Automation** permission. If macOS requires a restart after changing permission, quit and reopen Neb.
 6. Use ordinary, disposable test documents. Keep payments, real messages, passwords and important files out of the first test session.
 
@@ -142,5 +142,42 @@ not be recorded as a passing Safari integration.
 
 Test TV, VLC and QuickTime with synthetic media. QuickTime needs a playing, unmodified local
 movie before it can be selected; unseen paused or recording documents must remain unavailable.
-Generic website play/pause is implemented, while generic skip controls and browser artwork
-remain unavailable. Record refused states distinctly from defects and unsupported features.
+Generic website play/pause, bounded artwork and registered MediaSession next/previous
+handlers are implemented. After granting an origin, reload its page for handler tracking.
+No registered handler means no skip capability; ordinary play/pause should remain available.
+For an embedded player, grant its origin separately in the popup. Test a removed/navigated
+frame and two competing players: controls must refuse stale/ambiguous evidence.
+Test two tracks reusing one stream URL: title/artwork must refresh, and controls bound to the
+old media ID must refuse. Revoke permissions during playback and during artwork loading. Record refused states distinctly from defects and unsupported features.
+
+## Latest Windows sync: focused regressions
+
+Use this section in addition to the feature-by-feature pass above.
+
+1. **One Settings window:** open it from tray, notebook and tool buttons. All entry points
+   should reuse it. Click Start, Talking & keys, Helpers, Privacy and More; then each account
+   page (Tutor, Voice, Appearance, Handwriting, Shortcuts, Improve, Devices, About). Resize it,
+   rapidly change tabs, close/reopen it, and check the selected page. Account pages must not
+   ask for native microphone/capture permissions or expose local privileged commands.
+2. **Held shortcut:** hold Control+Shift+Space, release and check one submission. Repeat with
+   a manually started microphone/Watch session already running: release must not stop a session
+   it did not start. Cancel and start another session before an old release; the new one stays
+   owned by its own controls. Capture privacy/call checks remain active during voice.
+3. **Rule renaming:** in a disposable folder under your home directory, test selected files,
+   selected folders, a spoken unique name, replacing text, numbered names and case-only changes.
+   Decline the native confirmation once. Test an existing destination, duplicate stems,
+   symlink, replacement source and Escape halfway through. No overwrite or guessed ambiguous
+   item is allowed. Undo must preserve unrelated files and undo only completed moves.
+4. **Theme:** ask for light/dark mode, verify the actual macOS appearance and repeat when
+   already in that mode. Deny Automation once and check a truthful error, then retry explicitly.
+5. **Media recovery:** navigate or change tracks during polling/control. Read-only discovery
+   may recover the new source; a failed next/previous/play/pause must never be repeated silently.
+6. **Release diagnostics:** release builds write only fixed phase names/timings to private,
+   bounded `neb.log`/`neb.old.log` under Tauri's app log directory. Debug builds do not enable
+   this logger. Do not expect transcript, screenshot or filename logging.
+
+Use a copyable report row per result:
+
+| Feature             | Pass / Fail / Refused | App/browser + macOS | Permissions | Steps and actual result |
+| ------------------- | --------------------- | ------------------- | ----------- | ----------------------- |
+| Example: held voice |                       |                     |             |                         |

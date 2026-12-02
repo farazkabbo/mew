@@ -271,6 +271,11 @@ impl NativeFrame {
             .as_ref()
             .and_then(|snapshot| snapshot.position_sec)
     }
+    pub(crate) fn same_playback_source(&self, fresh: &super::media::PlaybackSnapshot) -> bool {
+        self.playback
+            .as_ref()
+            .is_some_and(|captured| captured.same_source(fresh))
+    }
     pub fn media_source_url(&self) -> Option<&str> {
         self.playback
             .as_ref()
@@ -750,6 +755,7 @@ pub fn capture_window(
     intent: Intent,
     generation: u64,
 ) -> Result<NativeFrame, String> {
+    let _timing = crate::mac_log::span(crate::mac_log::Phase::Capture);
     worker()?;
     let issued_at = Instant::now();
     let input_stamp = content_stamp();
@@ -816,9 +822,7 @@ pub fn capture_window(
     }
     let playback = before_playback
         .zip(playback_for_target(app, &target, generation))
-        .filter(|(before, after)| {
-            crate::screen::source::same_video(Some(&before.source_url), Some(&after.source_url))
-        })
+        .filter(|(before, after)| before.same_source(after))
         .map(|(before, _)| before);
     if content_stamp() != input_stamp {
         return Err("The screen content changed during capture metadata checks.".into());
@@ -840,7 +844,7 @@ fn playback_for_target(
     target: &Target,
     generation: u64,
 ) -> Option<super::media::PlaybackSnapshot> {
-    if let Some(playback) = super::browser_bridge::playback(app, target, generation) {
+    if let Some(playback) = super::browser_bridge::playback(app, target, generation, false) {
         return Some(playback);
     }
     let handle = app.clone();

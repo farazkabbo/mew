@@ -550,6 +550,6 @@ mod tests {
     }
 }
 
-#[path = "browser_companion_transport.rs"]
+#[path = "transport.rs"]
 mod transport;
 pub use transport::start;

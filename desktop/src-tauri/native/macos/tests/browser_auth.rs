@@ -1,5 +1,5 @@
 //! Isolated process-signature smoke fixture; run through verify_browser_auth.sh.
-#[path = "../../../src/browser_companion_auth.rs"]
+#[path = "../../../src/browser_companion/auth.rs"]
 mod auth;
 use std::{
     os::unix::net::{UnixListener, UnixStream},

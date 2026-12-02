@@ -964,6 +964,9 @@ pub fn toggle_watch(app: &AppHandle) -> Result<(), String> {
         stop_watch(app);
         return Ok(());
     }
+    start_watch(app, true)
+}
+fn start_watch(app: &AppHandle, announce: bool) -> Result<(), String> {
     let ticket = claim(app)?;
     let start_timer = {
         let mut s = state(app)?;
@@ -1021,11 +1024,36 @@ pub fn toggle_watch(app: &AppHandle) -> Result<(), String> {
         }
     }
     let _ = ticket;
-    say(
-        app,
-        "Watch is on: I'll look at your screen every few seconds and tell you if I see a slip.",
-    );
+    if announce {
+        say(
+            app,
+            "Watch is on: I'll look at your screen every few seconds and tell you if I see a slip.",
+        );
+    }
     Ok(())
+}
+pub fn start_for_hold(app: &AppHandle) -> Option<u64> {
+    if watching(app) {
+        return None;
+    }
+    start_watch(app, false).ok()?;
+    state(app).ok()?.watch.as_ref().map(|w| w.epoch)
+}
+pub fn stop_for_hold(app: &AppHandle, epoch: u64) {
+    let removed = state(app).is_ok_and(|mut state| remove_owned_watch(&mut state, epoch));
+    if removed {
+        let _ = super::island::refresh(app);
+    }
+}
+fn remove_owned_watch(state: &mut State, epoch: u64) -> bool {
+    if state.watch.as_ref().is_some_and(|w| w.epoch == epoch) {
+        state.watch = None;
+        state.epoch = state.epoch.wrapping_add(1);
+        state.busy = false;
+        true
+    } else {
+        false
+    }
 }
 pub fn stop_watch(app: &AppHandle) {
     if let Ok(mut s) = state(app) {
@@ -1202,6 +1230,22 @@ mod tests {
             self.calls += 1;
             self.reply.clone()
         }
+    }
+    #[test]
+    fn releasing_hold_preserves_a_restarted_watch() {
+        let mut state = State {
+            watch: Some(Watch {
+                epoch: 8,
+                ..Watch::default()
+            }),
+            epoch: 8,
+            ..State::default()
+        };
+        assert!(!remove_owned_watch(&mut state, 7));
+        assert!(state.watch.is_some());
+        assert!(remove_owned_watch(&mut state, 8));
+        assert!(state.watch.is_none());
+        assert!(!remove_owned_watch(&mut state, 8));
     }
     #[test]
     fn completed_coach_view_survives_generic_worker_refresh_until_closed() {

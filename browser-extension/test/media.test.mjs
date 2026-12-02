@@ -139,3 +139,23 @@ test("source replacement during awaited play discards old playback acknowledgmen
   assert.equal((await pending).error, "changed");
   assert.equal(f.element.plays, 1);
 });
+
+test("MSE players rotate capabilities when track metadata changes with the same source URL", async () => {
+  const f = frame();
+  const first = await f.call({ operation: "media", documentId });
+  f.context.navigator.mediaSession.metadata.title = "A replacement track";
+  const second = await f.call({ operation: "media", documentId });
+  assert.notEqual(first.media.id, second.media.id);
+  const stale = await f.call({
+    operation: "control",
+    documentId,
+    mediaId: first.media.id,
+    action: "pause",
+  });
+  assert.equal(stale.error, "changed");
+  assert.equal(f.element.pauses, 0);
+  f.context.navigator.mediaSession.metadata.artwork = [
+    { src: "https://example.com/new-cover.jpg" },
+  ];
+  assert.notEqual((await f.call({ operation: "media", documentId })).media.id, second.media.id);
+});

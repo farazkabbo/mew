@@ -10,13 +10,13 @@ that report belongs to.
 
 - `browser-extension/src`: browser-profile connection, permission requests and a fixed media
   probe. No screenshots, entered form text, notebook credentials or API keys cross this bridge.
-- `desktop/src-tauri/src/browser_companion_protocol.rs`: bounded, versioned messages. Every
+- `desktop/src-tauri/src/browser_companion/protocol.rs`: bounded, versioned messages. Every
   reply must match a fresh request, connection, profile, sequence, generation and document.
-- `browser_companion_auth.rs`: native process and code-signature checks. A browser name or
+- `browser_companion/auth.rs`: native process and code-signature checks. A browser name or
   message by itself cannot establish trust.
-- `browser_companion_server.rs`: local Unix socket, explicit profile pairing and revocation.
+- `browser_companion/server.rs` and `transport.rs`: local Unix socket, explicit profile pairing and revocation.
   Pairings stay in the user's private application-support folder.
-- `browser_companion_install.rs`: explicit per-user Chrome, Brave, Edge, Chromium and Firefox
+- `browser_companion/install.rs`: explicit per-user Chrome, Brave, Edge, Chromium and Firefox
   native-host registration. It refuses unrelated files and symlinks.
 - `src/bin/neb-browser-host.rs`: the small helper connecting browser native messaging to Neb.
   It forwards bounded messages; it cannot call an API provider or capture a screen.
@@ -34,7 +34,7 @@ changed or disconnected evidence refuses the operation.
 1. Build the companion with `pnpm --filter @mew/browser-companion build`.
 2. Build the Mac application and run the resulting `Neb.app`. Host installation requires the
    embedded helper beside the main executable in the app bundle.
-3. In Neb's local Screen Coach settings, choose the browser and select **Install local browser
+3. In Neb Settings → More, choose the browser and select **Install local browser
    connection**. This registers only this user's native host; it does not force an extension
    into a browser or enable private access.
 4. In a Chromium browser, load `browser-extension/dist/chromium` as an unpacked extension for
@@ -56,12 +56,23 @@ notarized release from the owner's Developer ID team.
 
 ## Media boundaries
 
-The extension can read a unique top-frame HTML audio/video player on an explicitly permitted
-site and issue fixed play or pause actions. Ambiguous players, permission revocation, private
-windows, navigation and changed sources are refused. It cannot execute scripts supplied by a
-model or native request. Generic website next/previous and browser artwork are not implemented.
-Embedded cross-origin players require their own verified support; top-frame detection does not
-claim to cover them.
+The extension selects a unique HTML audio/video player across at most 32 frames, inspecting
+only exact origins the user permitted. The top-level document and selected frame each retain
+independent identity. Embedded origins appear as separate permission buttons in the popup;
+access to the outer website does not grant access to its cross-origin player.
+
+Play/pause use fixed media methods. Next/previous are enabled only when a document-start hook
+observed the website register that public MediaSession action. After granting access, reload
+the page so the hook can observe registration. Unsupported browser APIs or absent handlers
+leave these controls disabled without breaking ordinary playback. A dispatched skip that
+changes the track invalidates the old player; it is never automatically repeated.
+
+Artwork is optional. The extension fetches public image bytes without cookies or referrers,
+refuses redirects, bounds time/bytes/dimensions, then converts them into a small JPEG. Native
+code independently validates the JPEG before showing it. Artwork failure does not prevent
+play/pause. Source and metadata changes rotate media identity, including sites that reuse one
+stream URL for different tracks. Changed, private, ambiguous, disconnected or revoked evidence
+refuses controls. Native requests never contain arbitrary JavaScript or DOM selectors.
 
 Native media adapters also cover Spotify, Music, TV, VLC and QuickTime using inspected public
 interfaces. QuickTime must first expose a playing, unmodified, local movie; an unseen paused
@@ -91,6 +102,12 @@ Use a synthetic lesson and a test media page, rather than private browsing data.
   windows, process IDs, documents and controls must never inherit permission.
 - Grant one website media access, verify its unique player's play/pause, then remove access.
   Playback should become unavailable without another action being sent.
+- Grant an embedded player's origin separately; test frame navigation, removal and two competing
+  players. No old frame or player may inherit control.
+- After granting access and reloading, test a site with registered next/previous handlers, then
+  a site without them. Missing skip support must not disable ordinary play/pause.
+- Check artwork changes, blocked image access and two tracks reusing one streaming URL. Old
+  artwork/control identities must not carry onto the replacement track.
 - Test Retina and external displays, including negative screen coordinates and overlapping
   browser windows. Ambiguous native mappings must refuse rather than guess.
 - With a Circle card or keyboard drawing focused, confirm retained evidence stays tied to the
