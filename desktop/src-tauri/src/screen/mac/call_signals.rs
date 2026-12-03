@@ -107,8 +107,10 @@ fn inventory(source: &mut impl Source, guard: &Guard<'_>) -> Result<Vec<u32>, Un
         return Err(UnknownReason::MalformedAudio);
     }
     let mut ids: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|b| u32::from_ne_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_ne_bytes(*b))
         .collect();
     ids.sort_unstable();
     if ids[0] == 0 || ids.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -127,7 +129,7 @@ fn has_input(bytes: &[u8]) -> Result<bool, UnknownReason> {
         return Err(invalid);
     }
     let mut input = false;
-    for buffer in bytes[8..].chunks_exact(16) {
+    for buffer in bytes[8..].as_chunks::<16>().0 {
         // AudioHardware documents NULL data pointers for this metadata-only property.
         if buffer[8..16].iter().any(|byte| *byte != 0) {
             return Err(invalid);

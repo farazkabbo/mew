@@ -50,3 +50,14 @@ permitted active tabs in visible normal windows, not inactive/minimized/other-Sp
 sources. Native-player Automation denial/timeout can still prevent combined browser discovery.
 Safari native integration, generic system media discovery, production signing/notarization and
 signed-update acceptance remain separate. This is not exact unrestricted Windows equivalence.
+
+## CI remediation review
+
+A separate read-only review checked the later ws lockfile patch and native lint corrections.
+Both existing ws ranges accept 8.23.0; no supply-chain policy or root manifest was changed.
+Fixed-size slice chunks retain the existing validated-buffer behavior, and Watch error
+propagation remains after cancellation/engagement checks and before success-state mutation.
+The reviewer found a minimum-Rust-version incompatibility in the initially proposed atomic
+rename; it was corrected by retaining the compatible API with three statement-scoped,
+explained deprecation allowances. The Windows edits remove only unused imports/comments.
+No further actionable finding remained in that reviewed follow-up.

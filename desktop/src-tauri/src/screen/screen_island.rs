@@ -10,7 +10,7 @@ use super::circle::{self, Stage};
 use super::coach::{self, ScreenCoach};
 use super::frame::ScreenRect;
 use super::island::{
-    island_spot, music_height, Activity, IslandView, Shape, Tool, ISLAND_MENU_HEIGHT, ISLAND_SIZE,
+    island_spot, music_height, Activity, IslandView, Tool, ISLAND_MENU_HEIGHT, ISLAND_SIZE,
     ISLAND_WINDOW_HEIGHT,
 };
 use super::overlay::{self, require_surface, Surface};

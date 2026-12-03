@@ -65,6 +65,8 @@ impl Indicator {
         if !valid_bounds(rect) {
             return Err(Error::Invalid);
         }
+        // Preserve Rust 1.90 support: the renamed try_update requires Rust 1.95.
+        #[allow(deprecated)]
         let token = NEXT_TOKEN
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)

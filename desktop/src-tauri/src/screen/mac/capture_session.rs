@@ -771,6 +771,8 @@ fn sample(
         let session = app
             .try_state::<CaptureSession>()
             .ok_or("Mac capture is not initialized.")?;
+        // Preserve Rust 1.90 support: the renamed try_update requires Rust 1.95.
+        #[allow(deprecated)]
         let serial = session
             .serial
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))

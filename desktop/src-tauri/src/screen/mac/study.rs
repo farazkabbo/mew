@@ -1108,39 +1108,35 @@ fn watch_look(
     if !current(app, ticket) || externally_engaged(app) {
         return Ok(());
     }
-    match reply {
-        Ok(reply) => {
-            {
-                let mut s = state(app)?;
-                let Some(w) = s.watch.as_mut().filter(|w| w.epoch == epoch) else {
-                    return Ok(());
-                };
-                w.failures = 0;
-                w.refused = None;
-            }
-            if let crate::screen::watch::WatchReply::Mistake {
-                speech,
-                actions,
-                turn_id,
-            } = reply
-            {
-                // Quiet never speaks out or draws unsolicited working. The server receives the
-                // selected help level too, and applies its pedagogical restrictions.
-                if help == crate::screen::config::HelpLevel::Quiet {
-                    return Ok(());
-                }
-                let mut s = state(app)?;
-                let w = s.watch.as_mut().ok_or("Watch ended.")?;
-                if w.previous.as_deref() == Some(&speech) {
-                    return Ok(());
-                }
-                w.previous = Some(speech.clone());
-                drop(s);
-                say_ticket(app, &speech, ticket);
-                show_actions(app, frame, &turn_id, actions, false)?;
-            }
+    let reply = reply?;
+    {
+        let mut s = state(app)?;
+        let Some(w) = s.watch.as_mut().filter(|w| w.epoch == epoch) else {
+            return Ok(());
+        };
+        w.failures = 0;
+        w.refused = None;
+    }
+    if let crate::screen::watch::WatchReply::Mistake {
+        speech,
+        actions,
+        turn_id,
+    } = reply
+    {
+        // Quiet never speaks out or draws unsolicited working. The server receives the
+        // selected help level too, and applies its pedagogical restrictions.
+        if help == crate::screen::config::HelpLevel::Quiet {
+            return Ok(());
         }
-        Err(error) => return Err(error),
+        let mut s = state(app)?;
+        let w = s.watch.as_mut().ok_or("Watch ended.")?;
+        if w.previous.as_deref() == Some(&speech) {
+            return Ok(());
+        }
+        w.previous = Some(speech.clone());
+        drop(s);
+        say_ticket(app, &speech, ticket);
+        show_actions(app, frame, &turn_id, actions, false)?;
     }
     Ok(())
 }

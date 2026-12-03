@@ -138,6 +138,8 @@ impl SignIn {
     }
     #[cfg(target_os = "macos")]
     fn cache_connected(&self, present: bool) {
+        // Preserve Rust 1.90 support: the renamed try_update requires Rust 1.95.
+        #[allow(deprecated)]
         let _ = self.presence.fetch_update(
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,

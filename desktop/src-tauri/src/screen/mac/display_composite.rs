@@ -185,7 +185,7 @@ pub(super) fn capture(
     }
     // Set alpha once after composition; bulk blackout rows can then use a bounded memset
     // instead of visiting every channel repeatedly for overlapping unknown windows.
-    for pixel in output.data.as_mut_slice().chunks_exact_mut(4) {
+    for pixel in output.data.as_mut_slice().as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
     Ok(output)

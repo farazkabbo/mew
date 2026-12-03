@@ -46,13 +46,11 @@ use super::privacy::Focus;
 use super::screen_island;
 use super::win::input::{cursor, escape_pressed, foreground};
 use super::win::launch;
-use super::win::mouse::{self, Button, PlainKey};
+use super::win::mouse::{self, Button};
 use super::win::typing::{Typed, Typist};
 
 /// Actions for one request, at most (mirrors packages/shared/src/screen-act.ts).
 pub const MAX_STEPS: u32 = 80;
-/// How long one request may go on for.
-
 /// Neb's own memory between looks: its plan, and the notes it keeps.
 const NOTES: usize = 30;
 const HISTORY_ITEMS: usize = 20;
@@ -76,8 +74,6 @@ const REST_STEP: Duration = Duration::from_millis(100);
 /// The glide of Neb's cursor to its next spot: frames, and the time each lasts.
 const GLIDE_FRAMES: u32 = 22;
 const GLIDE_FRAME: Duration = Duration::from_millis(16);
-/// The cursor's window, in CSS pixels, and where the arrow's tip is in it.
-
 const HAND_LOOK: &str = "mew:hand-look";
 
 /// What was asked for (mirrors `ScreenActMode`).

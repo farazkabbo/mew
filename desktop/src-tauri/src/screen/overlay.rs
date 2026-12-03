@@ -751,9 +751,6 @@ pub fn require_surface<R: Runtime>(
     }
 }
 
-/// Where the pill goes: just below the ink's bottom-right corner, kept on the monitor (all in
-/// physical pixels).
-
 #[cfg(test)]
 mod tests {
     use super::*;

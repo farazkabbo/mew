@@ -215,3 +215,28 @@ other-Spaces players. A native player's Automation denial/timeout can still bloc
 browser discovery. Safari, generic system media enumeration, per-region composite provenance,
 production signing/notarization and signed-update acceptance remain separate. Manual OS/account/
 provider acceptance and Windows/Intel-native runtime are not established by these local tests.
+
+### Remote CI findings and follow-up
+
+The first published continuation run (`47176851765`, commit `21af64f`) passed native tests on
+Windows (**414 app + 8 helper tests**, 11 default-ignored), Apple Silicon and Intel Mac
+(**594 app + 10 helper tests each**, 2 default-ignored), plus Python tests/audit. The full remote
+browser suite passed **127 tests**, with **2 Windows-only visual baselines skipped**. Strict native lint and the production Node audit
+then exposed issues that local platform checks could not establish:
+
+- `ws` 8.22.0 under GenAI/Pyodide was affected by
+  [GHSA-37g9-w4hg-h9qr](https://github.com/websockets/ws/security/advisories/GHSA-37g9-w4hg-h9qr).
+  The lockfile now resolves compatible 8.23.0 for both existing dependency ranges. Frozen install
+  succeeds and the production audit reports no known vulnerabilities. Root dependency ranges,
+  release-age policy, exclusions and lifecycle permissions stay unchanged.
+- Windows-only unused imports and orphaned comments were removed; no Windows behavior changed.
+- Newer CI Rust 1.100 lint uses fixed-size slice chunks and simpler equivalent Result propagation.
+  Atomic updates retain the existing API with statement-only deprecation allowances because the
+  replacement requires Rust 1.95 while Cargo declares 1.90. Independent review caught this MSRV
+  issue before publication; no function/crate-wide lint policy was relaxed.
+
+After these corrections, full workspace checks again passed 2,257 tests, production frontend
+build and production dependency audit passed, and the native suite again passed 594 + 10 with
+strict Clippy. The final Mac app was rebuilt from the follow-up source. These local results do
+not relabel a failed historical run as successful; consult the PR's latest-head checks for the
+remote Windows/Intel/Mac results.
