@@ -107,13 +107,15 @@
                 >
                 <p>
                   When you ask with Neb's microphone, Circle &amp; Ask, or enable Watch, Neb
-                  captures the focused supported document window. It checks blocked apps, password
-                  fields and known calls; an indicator appears before capture. It redacts text
-                  locally before sending an image to your signed-in Neb server. Watch checks changed
-                  content every six seconds for up to 45 minutes. Detection cannot identify every
-                  screen share. Unknown/private browser windows are refused. Screenshots stay in
-                  memory until used, cancelled or expired. Only saving a clip stores the selected
-                  image in your notebook. You can pause or disable Screen Coach at any time.
+                  captures the focused supported document window by default. Display scope can
+                  include other verified windows only after the separate Privacy option is enabled.
+                  It checks blocked apps, password fields and known calls; an indicator appears
+                  before capture. It redacts text locally before sending an image to your signed-in
+                  Neb server. Watch checks changed content every six seconds for up to 45 minutes.
+                  Detection cannot identify every screen share. Unknown/private browser windows are
+                  refused. Screenshots stay in memory until used, cancelled or expired. Only saving
+                  a clip stores the selected image in your notebook. You can pause or disable Screen
+                  Coach at any time.
                 </p>
                 <p>
                   In macOS System Settings → Privacy &amp; Security, enable Screen &amp; System
@@ -138,9 +140,19 @@
                 <label
                   >Capture area<select id="scope">
                     <option value="window">Focused window</option>
-                    <option value="monitor">Display (other windows blacked out)</option>
+                    <option value="monitor">Display (verified windows only)</option>
                   </select></label
                 >
+                <label
+                  ><input id="multi-window" type="checkbox" /> Include other verified windows in
+                  display capture</label
+                >
+                <p>
+                  With Display selected, include up to four independently privacy-checked document
+                  windows. Private, blocked, unknown and unverified windows stay black, including
+                  overlapping areas. This stays off until you enable it and save. Focused-window
+                  capture is unchanged.
+                </p>
               </div>
               <div data-mac-page="helpers">
                 <label

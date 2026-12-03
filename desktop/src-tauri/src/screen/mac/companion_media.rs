@@ -1,12 +1,13 @@
 //! Media-panel-only browser authority. Established by an explicit panel intent, never supplied
 //! by a webview. Background controls retain the exact paired connection/window/document/player.
 use super::{Failure, Track};
+#[path = "media_discovery.rs"]
+mod discovery;
 #[path = "media_thumbnail.rs"]
 mod thumbnail;
 use crate::screen::{
     mac::{
         browser_bridge::{self, Bridge},
-        capture_session,
         pipeline::Target,
         privacy, target,
     },
@@ -44,11 +45,33 @@ fn native_current(
     frontmost: bool,
     browser: Option<wire::Window>,
 ) -> bool {
+    native_current_before(
+        app,
+        expected,
+        frontmost,
+        browser,
+        Instant::now() + Duration::from_millis(450),
+    )
+}
+fn native_current_before(
+    app: &AppHandle,
+    expected: &Target,
+    frontmost: bool,
+    browser: Option<wire::Window>,
+    deadline: Instant,
+) -> bool {
     let expected = expected.clone();
     let (tx, rx) = mpsc::sync_channel(1);
-    let deadline = Instant::now() + Duration::from_millis(450);
+    let deadline = deadline.min(Instant::now() + Duration::from_millis(450));
+    if Instant::now() >= deadline {
+        return false;
+    }
     if app
         .run_on_main_thread(move || {
+            if Instant::now() >= deadline {
+                let _ = tx.send(false);
+                return;
+            }
             let valid = privacy::accessibility_trusted()
                 && privacy::process_identity(expected.process.pid).as_ref()
                     == Some(&expected.process)
@@ -67,10 +90,6 @@ fn native_current(
                     matches.next().is_some_and(|w| w.id == expected.window_id)
                         && matches.next().is_none()
                 })
-                && capture_session::binding::focused_window_matches(
-                    expected.process.pid,
-                    expected.quartz_points,
-                )
                 && Instant::now() < deadline;
             let _ = tx.send(valid);
         })
@@ -78,7 +97,8 @@ fn native_current(
     {
         return false;
     }
-    rx.recv_timeout(Duration::from_millis(450)).unwrap_or(false)
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or(false)
 }
 fn scope(window: &wire::Window) -> broker::Target {
     broker::Target {
@@ -104,6 +124,21 @@ fn read(
     generation: u64,
     prior: Option<&Track>,
     valid: &dyn Fn() -> bool,
+) -> Result<Option<Track>, Failure> {
+    read_before(
+        app,
+        generation,
+        prior,
+        valid,
+        Instant::now() + Duration::from_secs(5),
+    )
+}
+fn read_before(
+    app: &AppHandle,
+    generation: u64,
+    prior: Option<&Track>,
+    valid: &dyn Fn() -> bool,
+    deadline: Instant,
 ) -> Result<Option<Track>, Failure> {
     if !valid() {
         return Err(Failure::Cancelled);
@@ -141,12 +176,18 @@ fn read(
             broker::Target::default(),
         )
     };
-    if !native_current(app, &target, retained.is_none(), None) || !valid() {
+    if !native_current_before(app, &target, retained.is_none(), None, deadline) || !valid() {
         return Err(Failure::Changed);
     }
     let proof = bridge
         .server
-        .request(&connection, generation, wire::Operation::Probe, probe_scope)
+        .request_before(
+            &connection,
+            generation,
+            wire::Operation::Probe,
+            probe_scope,
+            deadline,
+        )
         .map_err(|_| Failure::Unavailable)?;
     if proof.status != wire::Status::Ok {
         return if retained.is_some() {
@@ -164,11 +205,12 @@ fn read(
     }
     let reply = bridge
         .server
-        .request(
+        .request_before(
             &connection,
             generation,
             wire::Operation::Media,
             scope(&window),
+            deadline,
         )
         .map_err(|_| Failure::Unavailable)?;
     if reply.status != wire::Status::Ok {
@@ -187,7 +229,13 @@ fn read(
     }
     if !matches_bounds(&returned, &target)
         || returned.tab.url != window.tab.url
-        || !native_current(app, &target, retained.is_none(), Some(returned.clone()))
+        || !native_current_before(
+            app,
+            &target,
+            retained.is_none(),
+            Some(returned.clone()),
+            deadline,
+        )
         || !valid()
     {
         return Err(Failure::Changed);
@@ -218,6 +266,12 @@ pub(super) fn query(
     prior: Option<&Track>,
     valid: &dyn Fn() -> bool,
 ) -> Result<Option<Track>, Failure> {
+    if prior.is_none() {
+        match discovery::read(app, generation, valid)? {
+            discovery::Outcome::Supported(track) => return Ok(track.map(|track| *track)),
+            discovery::Outcome::Unsupported => {}
+        }
+    }
     read(app, generation, prior, valid)
 }
 pub(super) fn control(
@@ -323,25 +377,32 @@ pub(super) fn capabilities(track: &Track) -> Option<(bool, bool)> {
         .map(|b| (b.media.can_next, b.media.can_previous))
 }
 
-/// Keep the inspected YouTube controls (including its verified skip buttons) when both
-/// adapters independently identify the same native process and canonical video. Never merge
-/// capabilities across unrelated players or downgrade a companion target to a guessed source.
+/// Collapse adapters only when they independently identify the same native window and
+/// canonical source. Otherwise choose one playing source, never merge their capabilities.
 pub(super) fn prefer_inspected_player(
     paired: Option<Track>,
     legacy: Option<Track>,
 ) -> Result<Option<Track>, Failure> {
     match (paired, legacy) {
         (Some(p), Some(l)) => {
-            let url = p.companion.as_ref().map(|b| b.window.tab.url.as_str());
-            if p.pid == l.pid
-                && p.app == l.app
-                && p.launch == l.launch
-                && source::same_video(url, Some(&l.track))
-            {
-                Ok(Some(l))
-            } else {
-                Err(Failure::Changed)
+            if !accepts(&p) || !super::browser::accepts(&l) {
+                return Err(Failure::Changed);
             }
+            let binding = p.companion.as_ref().ok_or(Failure::Changed)?;
+            // Legacy uses NSDate reference seconds, while the companion presents Unix seconds.
+            // Compare the original native process identity instead of rounded timestamp math.
+            let same_process =
+                super::browser::retained_process_matches(&l, &binding.target.process);
+            if p.pid == l.pid && p.app == l.app && !same_process {
+                return Err(Failure::Changed);
+            }
+            if same_process && super::browser::same_native_window(&l, &binding.target) {
+                if !source::same_video(Some(&binding.window.tab.url), Some(&l.track)) {
+                    return Err(Failure::Changed);
+                }
+                return Ok(Some(l));
+            }
+            super::select(Some(p), Some(l))
         }
         (p, l) => Ok(p.or(l)),
     }
@@ -350,8 +411,7 @@ pub(super) fn prefer_inspected_player(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn browser_track_requires_native_owned_exact_player_and_process_identity() {
+    pub(super) fn companion_track() -> Track {
         let target = Target {
             window_id: 4,
             process: privacy::ProcessIdentity {
@@ -387,7 +447,7 @@ mod tests {
             },
         };
         assert!(matches_bounds(&window, &target));
-        let mut track = Track {
+        Track {
             app: target.process.bundle_id.clone(),
             pid: 42,
             launch: "978308200".into(),
@@ -404,7 +464,11 @@ mod tests {
             }),
             art: None,
             artwork_url: None,
-        };
+        }
+    }
+    #[test]
+    fn browser_track_requires_native_owned_exact_player_and_process_identity() {
+        let mut track = companion_track();
         assert!(accepts(&track));
         assert!(track.view().is_some());
         assert_eq!(capabilities(&track), Some((false, false)));
@@ -419,26 +483,93 @@ mod tests {
             assert!(!accepts(&changed));
             assert!(changed.view().is_none());
         }
-        let mut paired = track.clone();
-        paired.companion.as_mut().unwrap().window.tab.url =
-            "https://www.youtube.com/watch?v=aZ09_-bcDEF&t=9".into();
-        let mut legacy = paired.clone();
-        legacy.track = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
-        legacy.companion = None;
-        assert_eq!(
-            prefer_inspected_player(Some(paired.clone()), Some(legacy.clone()))
-                .unwrap()
-                .unwrap()
-                .track,
-            legacy.track
-        );
-        legacy.launch = "978308201".into();
-        assert_eq!(
-            prefer_inspected_player(Some(paired), Some(legacy)),
-            Err(Failure::Changed)
-        );
         track.companion = None;
         assert!(!accepts(&track));
         assert!(track.view().is_none());
+    }
+    #[test]
+    fn paired_youtube_and_legacy_player_compare_native_launch_identity_across_epochs() {
+        for app in ["com.google.Chrome", "com.brave.Browser"] {
+            let mut paired = companion_track();
+            paired.app = app.into();
+            let binding = paired.companion.as_mut().unwrap();
+            binding.target.process.bundle_id = app.into();
+            binding.window.tab.url = "https://www.youtube.com/watch?v=aZ09_-bcDEF&t=9".into();
+            // The companion uses Unix seconds; the native AX adapter uses NSDate reference
+            // seconds for the same live process. They must not be compared as raw strings.
+            assert_eq!(paired.launch, "978308200");
+            let mut legacy = paired.clone();
+            legacy.launch = "1000".into();
+            legacy.track = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
+            legacy.companion = None;
+            legacy.browser = Some(
+                serde_json::from_value(serde_json::json!({
+                    "window":4, "bounds":[-1000.,0.,800.,600.],
+                    "can_next":true, "can_previous":false
+                }))
+                .unwrap(),
+            );
+            assert!(accepts(&paired));
+            assert!(super::super::browser::accepts(&legacy));
+            assert_eq!(
+                prefer_inspected_player(Some(paired.clone()), Some(legacy.clone()))
+                    .unwrap()
+                    .unwrap()
+                    .track,
+                legacy.track
+            );
+            for mutation in 0..4 {
+                let mut replaced = legacy.clone();
+                match mutation {
+                    0 => replaced.pid += 1,
+                    1 => replaced.app = "com.google.Chrome.evil".into(),
+                    2 => replaced.launch = "1001".into(),
+                    _ => replaced.track = "https://www.youtube.com/watch?v=ZZ09_-bcDEF".into(),
+                }
+                assert!(prefer_inspected_player(Some(paired.clone()), Some(replaced)).is_err());
+            }
+        }
+    }
+    #[test]
+    fn unrelated_windows_keep_separate_players_even_for_the_same_video() {
+        let mut paired = companion_track();
+        paired.app = "com.google.Chrome".into();
+        let binding = paired.companion.as_mut().unwrap();
+        binding.target.process.bundle_id = paired.app.clone();
+        binding.window.tab.url = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
+        let mut legacy = paired.clone();
+        legacy.companion = None;
+        legacy.launch = "1000".into();
+        legacy.track = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
+        legacy.browser = Some(
+            serde_json::from_value(serde_json::json!({
+                "window":5,"bounds":[0.,0.,800.,600.],"can_next":false,"can_previous":false
+            }))
+            .unwrap(),
+        );
+        legacy.playing = false;
+        let chosen = prefer_inspected_player(Some(paired.clone()), Some(legacy.clone()))
+            .unwrap()
+            .unwrap();
+        assert!(chosen.companion.is_some());
+        legacy.playing = true;
+        assert_eq!(
+            prefer_inspected_player(Some(paired.clone()), Some(legacy.clone())),
+            Err(Failure::Ambiguous)
+        );
+        paired.playing = false;
+        paired.companion.as_mut().unwrap().media.playing = false;
+        assert!(
+            prefer_inspected_player(Some(paired.clone()), Some(legacy.clone()))
+                .unwrap()
+                .unwrap()
+                .browser
+                .is_some()
+        );
+        legacy.playing = false;
+        assert_eq!(
+            prefer_inspected_player(Some(paired), Some(legacy)),
+            Err(Failure::Ambiguous)
+        );
     }
 }

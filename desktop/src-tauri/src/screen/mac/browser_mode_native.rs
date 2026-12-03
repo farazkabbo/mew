@@ -237,19 +237,39 @@ fn bound_mode(
     }
 }
 pub(super) fn sample(request: &FocusRequest, bounds: Rect, current: &dyn Fn() -> bool) -> Mode {
-    fn checked(request: &FocusRequest, bounds: Rect, current: &dyn Fn() -> bool) -> Option<Mode> {
+    sample_before(
+        request,
+        bounds,
+        current,
+        Instant::now() + Duration::from_secs(2),
+    )
+}
+/// Same fixed read-only transaction with a caller-owned absolute deadline.
+pub(super) fn sample_before(
+    request: &FocusRequest,
+    bounds: Rect,
+    current: &dyn Fn() -> bool,
+    deadline: Instant,
+) -> Mode {
+    fn checked(
+        request: &FocusRequest,
+        bounds: Rect,
+        current: &dyn Fn() -> bool,
+        deadline: Instant,
+    ) -> Option<Mode> {
         if !super::super::app_policy::has_inspected_browser_dictionary(&request.bundle)
             || request.pid <= 0
             || request.cg_window_id == 0
             || request.generation == 0
             || !current()
+            || Instant::now() >= deadline
         {
             return None;
         }
         let q = Query {
             address: Owned::create(b"kpid", &request.pid.to_ne_bytes())?,
             current,
-            deadline: Instant::now() + Duration::from_secs(2),
+            deadline,
         };
         let id = q.text(b"ID  ")?;
         let before = q.bounds()?;
@@ -272,7 +292,7 @@ pub(super) fn sample(request: &FocusRequest, bounds: Rect, current: &dyn Fn() ->
             &after_mode,
         ))
     }
-    checked(request, bounds, current).unwrap_or(Mode::Unknown)
+    checked(request, bounds, current, deadline).unwrap_or(Mode::Unknown)
 }
 /// Read only for an explicit Save, using the same exact-window normal-mode transaction.
 pub(super) fn source(
@@ -301,6 +321,35 @@ pub(super) fn source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_or_cancelled_display_checks_return_before_constructing_native_queries() {
+        let request = FocusRequest {
+            pid: 42,
+            bundle: "com.google.Chrome".into(),
+            launch: "123".into(),
+            cg_window_id: 7,
+            generation: 1,
+        };
+        let bounds = Rect::new(0., 0., 100., 100.).unwrap();
+        assert_eq!(
+            sample_before(
+                &request,
+                bounds,
+                &|| true,
+                Instant::now() - Duration::from_millis(1)
+            ),
+            Mode::Unknown
+        );
+        assert_eq!(
+            sample_before(
+                &request,
+                bounds,
+                &|| false,
+                Instant::now() + Duration::from_millis(200)
+            ),
+            Mode::Unknown
+        );
+    }
     #[test]
     fn public_sdk_abi_and_send_flags_are_explicitly_no_prompt() {
         assert_eq!(std::mem::size_of::<Desc>(), 12);

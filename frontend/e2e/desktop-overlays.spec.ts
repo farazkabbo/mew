@@ -988,6 +988,7 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
       blockedApps: ["example.exe"],
       pauseDuringCalls: true,
       askScope: "window",
+      macMultiWindow: false,
       redaction: { cards: true, secrets: true, codes: true, emails: false, phones: false },
     },
     circle: {
@@ -1050,6 +1051,10 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
   await page.locator("#visible").check();
   await page.getByRole("tab", { name: "Talking & keys", exact: true }).click();
   await page.locator("#help").selectOption("coach");
+  await page.getByRole("tab", { name: "Privacy", exact: true }).click();
+  await expect(page.locator("#multi-window")).not.toBeChecked();
+  await page.locator("#multi-window").check();
+  await page.locator("#scope").selectOption("monitor");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await expect.poll(shell.calls).toContainEqual({
     cmd: "mac_settings_update",
@@ -1058,7 +1063,13 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
         enabled: false,
         consentVersion: 0,
         paused: false,
-        privacy: { ...config.privacy, showInCaptures: true, blockedApps: ["example"] },
+        privacy: {
+          ...config.privacy,
+          showInCaptures: true,
+          blockedApps: ["example"],
+          askScope: "monitor",
+          macMultiWindow: true,
+        },
         circle: config.circle,
         help: "coach",
         cursor: config.cursor,

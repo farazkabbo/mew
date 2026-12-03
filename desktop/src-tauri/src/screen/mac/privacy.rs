@@ -349,6 +349,12 @@ mod native {
             Err(reason) => FocusSnapshot::unknown(reason),
         }
     }
+    /// Metadata for one background display candidate. The caller must separately prove its
+    /// exact AX/CG window, current launch, blocklist and (for browsers) normal-window mode.
+    /// This does not authorize capture or treat another window in the process as ordinary.
+    pub(crate) fn display_focus(expected: &ProcessIdentity) -> FocusSnapshot {
+        checked_snapshot(expected, false, false).unwrap_or_else(FocusSnapshot::unknown)
+    }
     /// Caller supplies a fresh, authenticated and native-window-bound normal-browser proof.
     /// This only expands the producer role contract, never private/call/capture permission.
     pub(crate) fn companion_focus(expected: &ProcessIdentity, retained: bool) -> FocusSnapshot {
@@ -476,7 +482,7 @@ mod native {
 #[cfg(target_os = "macos")]
 pub use native::{accessibility_trusted, frontmost_process_identity, process_identity, snapshot};
 #[cfg(target_os = "macos")]
-pub(crate) use native::{companion_focus, retained_focus};
+pub(crate) use native::{companion_focus, display_focus, retained_focus};
 
 #[cfg(test)]
 mod tests {

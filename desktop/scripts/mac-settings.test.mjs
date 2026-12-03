@@ -58,6 +58,7 @@ test("bundled settings initializes every actual HTML control", async () => {
   assert.equal(elements.get("message").textContent, "Settings stay on this Mac.");
   assert.equal(elements.get("fields").disabled, false);
   assert.equal(elements.get("enabled").checked, false);
+  assert.equal(elements.get("multi-window").checked, false);
   assert.equal(elements.get("blocked").value, "outlook");
 });
 test("explicit save submits consent and privacy choices through native IPC", async () => {
@@ -66,6 +67,7 @@ test("explicit save submits consent and privacy choices through native IPC", asy
   elements.get("enabled").checked = true;
   elements.get("visible").checked = true;
   elements.get("scope").value = "monitor";
+  elements.get("multi-window").checked = true;
   elements.get("redact-emails").checked = true;
   elements.get("save-mode").value = "ask";
   elements.get("blocked").value = "com.apple.Mail\ncom.example.editor\n";
@@ -74,6 +76,7 @@ test("explicit save submits consent and privacy choices through native IPC", asy
   assert.equal(patch.enabled, true);
   assert.equal(patch.consentVersion, 5);
   assert.equal(patch.privacy.askScope, "monitor");
+  assert.equal(patch.privacy.macMultiWindow, true);
   assert.equal(patch.privacy.redaction.emails, true);
   assert.equal(patch.privacy.redaction.secrets, true);
   assert.equal(patch.circle.save, "ask");

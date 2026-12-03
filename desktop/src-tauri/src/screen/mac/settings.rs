@@ -175,7 +175,7 @@ fn status(app: &AppHandle) -> Result<Status, String> {
         voice_shortcut_available:crate::mac_shortcut::voice_registered(app),
         tools_shortcut_available:crate::mac_shortcut::tools_registered(app),
         capture_available: true,
-        capture_blocker: "Screen Coach captures a privacy-checked supported window. Display capture blacks out other windows. Paired companion profiles require fresh native-window-bound normal-browser evidence. Chrome and Brave can also use their inspected Automation interface. Safari and unpaired or unknown browser states are refused. Grant macOS Screen Recording and Accessibility permissions before testing.",
+        capture_blocker: "Screen Coach captures a privacy-checked supported window. Display capture includes only the foreground window unless you separately enable other verified windows. At most four individually verified sources can contribute; private, blocked and unknown windows remain black. Paired companion profiles require fresh native-window-bound normal-browser evidence. Chrome and Brave can also use their inspected Automation interface. Safari and unpaired or unknown browser states are refused. Grant macOS Screen Recording and Accessibility permissions before testing.",
     })
 }
 #[tauri::command]

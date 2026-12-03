@@ -95,11 +95,27 @@ struct Snapshot {
     button: Option<ax::Owned>,
     position_sec: Option<u32>,
 }
-fn retained_process_matches(previous: &Track, process: &privacy::ProcessIdentity) -> bool {
+pub(super) fn retained_process_matches(
+    previous: &Track,
+    process: &privacy::ProcessIdentity,
+) -> bool {
     accepts(previous)
         && process.pid == previous.pid
         && process.bundle_id == previous.app
         && f64::from_bits(process.launch_time_bits).to_string() == previous.launch
+}
+/// A shared video URL is not enough to collapse two native browser windows.
+pub(super) fn same_native_window(track: &Track, target: &super::super::pipeline::Target) -> bool {
+    track.browser.as_ref().is_some_and(|window| {
+        window.window == target.window_id
+            && window.bounds
+                == [
+                    target.quartz_points.x,
+                    target.quartz_points.y,
+                    target.quartz_points.width,
+                    target.quartz_points.height,
+                ]
+    })
 }
 fn snapshot(
     generation: u64,

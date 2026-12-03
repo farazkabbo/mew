@@ -454,6 +454,7 @@ mod transport_tests {
             status: wire::Status::Error,
             window: None,
             media: None,
+            discovered: None,
             error: Some(wire::ErrorCode::NoMedia),
         };
         wire::write_message(&mut extension, &wire::Message::Response(response)).unwrap();
@@ -488,6 +489,7 @@ mod transport_tests {
                         status: wire::Status::Error,
                         window: None,
                         media: None,
+                        discovered: None,
                         error: Some(wire::ErrorCode::NoMedia),
                     }),
                 )
@@ -528,6 +530,7 @@ mod transport_tests {
                     status: wire::Status::Error,
                     window: None,
                     media: None,
+                    discovered: None,
                     error: Some(wire::ErrorCode::Private),
                 };
                 wire::write_message(&mut extension, &wire::Message::Response(response)).unwrap();

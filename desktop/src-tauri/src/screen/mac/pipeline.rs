@@ -4,7 +4,7 @@
 //! explicitly distinguished from universal absence and from a local call-policy opt-out.
 //! A sampler is a trusted native boundary, not data accepted from a webview. No default sampler
 //! manufactures authorization. Monitor requests bind every visible-window inventory and
-//! conservatively composite only the authorized foreground window onto a black display.
+//! compose independently verified windows onto a black display. Unknown contexts stay black.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,9 @@ use crate::screen::{
     screen_text::ScreenText,
     secret::{wipe, SecretBytes},
 };
+
+#[path = "display_composite.rs"]
+mod display_composite;
 
 const MAX_RAW_BYTES: usize = 128 * 1024 * 1024;
 const MAX_JPEG_BYTES: usize = 16 * 1024 * 1024;
@@ -32,8 +35,7 @@ pub enum Intent {
 }
 
 /// One exact window and its owning process launch, in global top-left Quartz POINTS.
-/// Full display capture is not representable here: foreground policy cannot authorize the
-/// other applications and private windows visible on a display.
+/// Each source needs independent policy evidence; a foreground proof cannot authorize others.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub window_id: u32,
@@ -42,8 +44,8 @@ pub struct Target {
 }
 
 /// Every visible non-Neb window is bound into a display request. Unknown contexts are never
-/// inferred safe: the monitor policy blacks all other windows and everything outside the
-/// positively authorized foreground window, before OCR, encoding, or retention.
+/// inferred safe: the display policy binds every included native source independently, and
+/// blacks all unapproved content before OCR, encoding, or retention.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VisibleWindow {
     pub id: u32,
@@ -56,6 +58,8 @@ pub struct Monitor {
     pub id: u32,
     pub bounds: Rect,
     pub windows: Vec<VisibleWindow>,
+    /// Independently verified native windows, primary first. Others remain black.
+    pub approved: Vec<Target>,
 }
 
 #[derive(Clone)]
@@ -167,28 +171,32 @@ impl Service for NativeService {
         monitor: Option<&Monitor>,
         guard: &mut dyn FnMut() -> bool,
     ) -> Result<Pixels, capture::Error> {
-        // A raw display may reveal background through a translucent foreground window.
-        // Instead compose only the exact authorized window on a black monitor canvas. The
-        // public display capture adapter is not sufficient proof of opaque target content.
-        let pixels = capture::capture(
+        if let Some(monitor) = monitor {
+            return display_composite::capture(
+                target,
+                monitor,
+                &monitor.approved,
+                guard,
+                |source, guard| {
+                    capture::capture(
+                        capture::Target::Window {
+                            id: source.window_id,
+                            pid: source.process.pid,
+                            bounds: source.quartz_points,
+                        },
+                        guard,
+                    )
+                },
+            );
+        }
+        capture::capture(
             capture::Target::Window {
                 id: target.window_id,
                 pid: target.process.pid,
                 bounds: target.quartz_points,
             },
             guard,
-        )?;
-        if !guard() {
-            return Err(capture::Error::Cancelled);
-        }
-        let result = match monitor {
-            Some(m) => compose_monitor(pixels, target.quartz_points, m.bounds),
-            None => Ok(pixels),
-        };
-        if !guard() {
-            return Err(capture::Error::Cancelled);
-        }
-        result
+        )
     }
 
     fn recognize(&mut self, pixels: &Pixels) -> Result<Vec<OcrLine>, capture::Error> {
@@ -199,61 +207,37 @@ impl Service for NativeService {
     }
 }
 
-/// Compose no background pixels at all: transparent target pixels are premultiplied over
-/// black. Source/canvas retain separate ownership and wipe on every success or error path.
-fn compose_monitor(source: Pixels, window: Rect, monitor: Rect) -> Result<Pixels, capture::Error> {
-    if !valid_frame(&source) {
-        return Err(capture::Error::Invalid);
-    }
-    let sx = f64::from(source.width) / window.width;
-    let sy = f64::from(source.height) / window.height;
-    let width = (monitor.width * sx).ceil();
-    let height = (monitor.height * sy).ceil();
-    if !width.is_finite()
-        || !height.is_finite()
-        || width < 1.
-        || height < 1.
-        || width > 16384.
-        || height > 16384.
-    {
-        return Err(capture::Error::TooLarge);
-    }
-    let (width, height) = (width as u32, height as u32);
-    let bytes = (width as usize)
-        .checked_mul(height as usize)
-        .and_then(|n| n.checked_mul(4))
-        .filter(|n| *n <= MAX_RAW_BYTES)
-        .ok_or(capture::Error::TooLarge)?;
-    let mut data = Vec::new();
-    data.try_reserve_exact(bytes)
-        .map_err(|_| capture::Error::TooLarge)?;
-    data.resize(bytes, 0);
-    for pixel in data.chunks_exact_mut(4) {
-        pixel[3] = 255;
-    }
-    let ox = ((window.x - monitor.x) * sx).round() as i64;
-    let oy = ((window.y - monitor.y) * sy).round() as i64;
-    for y in 0..source.height {
-        let dy = oy + i64::from(y);
-        if dy < 0 || dy >= i64::from(height) {
-            continue;
-        }
-        for x in 0..source.width {
-            let dx = ox + i64::from(x);
-            if dx < 0 || dx >= i64::from(width) {
-                continue;
-            }
-            let from = ((y as usize) * (source.width as usize) + x as usize) * 4;
-            let to = ((dy as usize) * (width as usize) + dx as usize) * 4;
-            data[to..to + 3].copy_from_slice(&source.data.as_slice()[from..from + 3]);
-        }
-    }
-    Ok(Pixels {
-        width,
-        height,
-        channels: 4,
-        data: SecretBytes::from_vec(data),
-    })
+/// Single-source regression fixture uses the same production compositor.
+#[cfg(test)]
+fn compose_monitor(source: Pixels, window: Rect, bounds: Rect) -> Result<Pixels, capture::Error> {
+    let primary = Target {
+        window_id: 1,
+        process: ProcessIdentity {
+            pid: 100,
+            bundle_id: "com.apple.TextEdit".into(),
+            launch_time_bits: 1000f64.to_bits(),
+        },
+        quartz_points: window,
+    };
+    let monitor = Monitor {
+        id: 1,
+        bounds,
+        windows: vec![VisibleWindow {
+            id: 1,
+            pid: 100,
+            bounds: window,
+            layer: 0,
+        }],
+        approved: vec![primary.clone()],
+    };
+    let mut source = Some(source);
+    display_composite::capture(
+        &primary,
+        &monitor,
+        &monitor.approved,
+        &mut || true,
+        |_, _| source.take().ok_or(capture::Error::Invalid),
+    )
 }
 
 /// Coordinates are deliberately not a Windows global physical ScreenRect. Scale an image-local
@@ -419,108 +403,60 @@ where
     .check(Checkpoint::BeforeDelivery)
 }
 
-fn valid_request(request: &Request) -> bool {
-    let target = &request.target;
+fn valid_target(target: &Target) -> bool {
     let p = &target.process;
     let r = target.quartz_points;
-    request.monitor.as_ref().is_none_or(|m| m.id!=0 && Rect::new(m.bounds.x,m.bounds.y,m.bounds.width,m.bounds.height).is_some() && m.bounds.width<=16384. && m.bounds.height<=16384. && m.windows.len()<=4096 && m.windows.iter().all(|w|w.id!=0 && w.pid>0 && Rect::new(w.bounds.x,w.bounds.y,w.bounds.width,w.bounds.height).is_some()) && m.windows.iter().any(|w| w.id==target.window_id && w.pid==p.pid && w.bounds==r && w.layer==0))
-        && target.window_id != 0 && p.pid > 0 && !p.bundle_id.is_empty() && p.bundle_id.len() <= 255
-        && p.bundle_id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+    target.window_id != 0
+        && p.pid > 0
+        && !p.bundle_id.is_empty()
+        && p.bundle_id.len() <= 255
+        && p.bundle_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
         && f64::from_bits(p.launch_time_bits).is_finite()
         && Rect::new(r.x, r.y, r.width, r.height).is_some()
         && r.x.abs() <= 1_000_000.
         && r.y.abs() <= 1_000_000.
-        && r.width <= 16384. && r.height <= 16384.
-        && request.generation != 0 && !request.timeout.is_zero() && request.timeout <= MAX_REQUEST_AGE
-        // Mandatory secret/card/code protection cannot be disabled at this native boundary.
-        && request.rules.cards && request.rules.secrets && request.rules.codes
+        && r.width <= 16384.
+        && r.height <= 16384.
 }
-
-/// Conservative display privacy: only the authorized target's window rectangle survives,
-/// with every other visible context covered even where it overlaps that rectangle. Round
-/// every mask outwards, including fractional Quartz points on mixed-scale displays.
+fn valid_request(request: &Request) -> bool {
+    valid_target(&request.target)
+        && request.monitor.as_ref().is_none_or(|m| {
+            m.id != 0
+                && Rect::new(m.bounds.x, m.bounds.y, m.bounds.width, m.bounds.height).is_some()
+                && m.bounds.width <= 16384.
+                && m.bounds.height <= 16384.
+                && m.windows.len() <= 4096
+                && m.windows.iter().all(|w| {
+                    w.id != 0
+                        && w.pid > 0
+                        && Rect::new(w.bounds.x, w.bounds.y, w.bounds.width, w.bounds.height)
+                            .is_some()
+                })
+                && m.windows
+                    .iter()
+                    .enumerate()
+                    .all(|(i, w)| m.windows[..i].iter().all(|old| old.id != w.id))
+                && m.approved.first() == Some(&request.target)
+                && m.approved.iter().all(valid_target)
+                && display_composite::bound(m, &m.approved, &request.target)
+        })
+        && request.generation != 0
+        && !request.timeout.is_zero()
+        && request.timeout <= MAX_REQUEST_AGE
+        && request.rules.cards
+        && request.rules.secrets
+        && request.rules.codes
+}
 fn monitor_masks(
     request: &Request,
     width: u32,
     height: u32,
 ) -> Result<Vec<crate::screen::privacy::redact::PixelRect>, Error> {
-    use crate::screen::privacy::redact::PixelRect;
-    let Some(m) = &request.monitor else {
-        return Ok(Vec::new());
-    };
-    let area = m.bounds;
-    let safe = request.target.quartz_points;
-    let clip = |r: Rect| -> Option<PixelRect> {
-        let left = (((r.x - area.x) / area.width) * f64::from(width))
-            .floor()
-            .clamp(0., f64::from(width)) as u32;
-        let top = (((r.y - area.y) / area.height) * f64::from(height))
-            .floor()
-            .clamp(0., f64::from(height)) as u32;
-        let right = (((r.x + r.width - area.x) / area.width) * f64::from(width))
-            .ceil()
-            .clamp(0., f64::from(width)) as u32;
-        let bottom = (((r.y + r.height - area.y) / area.height) * f64::from(height))
-            .ceil()
-            .clamp(0., f64::from(height)) as u32;
-        (left < right && top < bottom).then_some(PixelRect {
-            left,
-            top,
-            right,
-            bottom,
-        })
-    };
-    // The retained area is rounded INWARDS. Fractional edge pixels may mix an unsafe
-    // background with the target and therefore belong to the surrounding blackout.
-    let left = (((safe.x - area.x) / area.width) * f64::from(width))
-        .ceil()
-        .clamp(0., f64::from(width)) as u32;
-    let top = (((safe.y - area.y) / area.height) * f64::from(height))
-        .ceil()
-        .clamp(0., f64::from(height)) as u32;
-    let right = (((safe.x + safe.width - area.x) / area.width) * f64::from(width))
-        .floor()
-        .clamp(0., f64::from(width)) as u32;
-    let bottom = (((safe.y + safe.height - area.y) / area.height) * f64::from(height))
-        .floor()
-        .clamp(0., f64::from(height)) as u32;
-    if left >= right || top >= bottom {
-        return Err(Error::InvalidFrame);
-    }
-    let mut masks = vec![
-        PixelRect {
-            left: 0,
-            top: 0,
-            right: width,
-            bottom: top,
-        },
-        PixelRect {
-            left: 0,
-            top: bottom,
-            right: width,
-            bottom: height,
-        },
-        PixelRect {
-            left: 0,
-            top,
-            right: left,
-            bottom,
-        },
-        PixelRect {
-            left: right,
-            top,
-            right: width,
-            bottom,
-        },
-    ];
-    masks.retain(|r| r.left < r.right && r.top < r.bottom);
-    masks.extend(
-        m.windows
-            .iter()
-            .take_while(|w| w.id != request.target.window_id)
-            .filter_map(|w| clip(w.bounds)),
-    );
-    Ok(masks)
+    request.monitor.as_ref().map_or(Ok(Vec::new()), |m| {
+        display_composite::masks(m, &m.approved, width, height)
+    })
 }
 
 fn valid_frame(pixels: &Pixels) -> bool {
@@ -1187,6 +1123,7 @@ mod tests {
     fn monitor_request() -> Request {
         let mut r = request();
         r.monitor = Some(Monitor {
+            approved: vec![r.target.clone()],
             id: 1,
             bounds: Rect::new(-350., 180., 100., 50.).unwrap(),
             windows: vec![
@@ -1272,6 +1209,53 @@ mod tests {
                         Ok(p)
                     },
                 );
+                assert!(
+                    matches!(result, Err(Error::StalePolicy)),
+                    "{stage:?} {change}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn every_included_background_identity_is_bound_through_delivery() {
+        for stage in [
+            Checkpoint::NativeBoundary,
+            Checkpoint::AfterCapture,
+            Checkpoint::AfterOcr,
+            Checkpoint::BeforeDelivery,
+        ] {
+            for change in 0..4 {
+                let mut request = monitor_request();
+                let m = request.monitor.as_mut().unwrap();
+                let background = Target {
+                    window_id: m.windows[2].id,
+                    process: ProcessIdentity {
+                        pid: m.windows[2].pid,
+                        bundle_id: "com.apple.Preview".into(),
+                        launch_time_bits: 2000f64.to_bits(),
+                    },
+                    quartz_points: m.windows[2].bounds,
+                };
+                m.approved.push(background);
+                let mut fake = Fake::new(&Events::default());
+                fake.must_mask = false;
+                let mut serial = 0;
+                let result = run(&mut fake, &request, &AtomicU64::new(7), &mut |r, s| {
+                    serial += 1;
+                    let mut p = proof(r, serial);
+                    if s == stage {
+                        let approved = &mut p.monitor.as_mut().unwrap().approved;
+                        match change {
+                            0 => approved[1].process.launch_time_bits = 3000f64.to_bits(),
+                            1 => approved[1].process.pid += 1,
+                            2 => approved[1].quartz_points.x += 1.,
+                            _ => {
+                                approved.pop();
+                            }
+                        }
+                    }
+                    Ok(p)
+                });
                 assert!(
                     matches!(result, Err(Error::StalePolicy)),
                     "{stage:?} {change}"

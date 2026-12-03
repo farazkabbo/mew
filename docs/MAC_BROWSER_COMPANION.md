@@ -117,3 +117,20 @@ Use a synthetic lesson and a test media page, rather than private browsing data.
 
 Automated checks are recorded in the branch's verification results. Browser installation,
 real OS focus transitions and playback remain separate manual checks.
+
+## Background discovery (2026-12-03)
+
+Opening Music can now discover a unique permitted player in a visible browser window behind
+another app. The media-only `discover_media` operation checks at most eight normal windows per
+profile, only their active tabs and explicitly granted origins. Private/minimized windows and
+internal/local-file tabs are skipped; unknown identity and changed evidence still refuse.
+Native code checks at most eight approved connections under one shared deadline and maps each
+candidate independently to the authenticated process and unique visible native geometry.
+Only a unique playing source, or a sole paused source, is selected and freshly reread.
+
+This operation never populates capture bindings or authorizes screen reading/native input.
+Capture's focused-window proof remains separate. Older companions lacking the new operation
+fall back to their original foreground behavior. Discovery does not include inactive tabs or
+initially minimized/other-Spaces windows. A denied/timed-out native player's Automation query
+can still stop the existing combined-provider discovery; grant it or quit that player for the
+browser-only test. No failed media mutation is retried automatically.

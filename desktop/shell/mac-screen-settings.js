@@ -24,6 +24,7 @@ function show(status) {
     .map((name) => name.replace(/\.exe$/, ""))
     .join("\n");
   element("scope").value = current.privacy.askScope;
+  element("multi-window").checked = current.privacy.macMultiWindow ?? false;
   element("save-mode").value = current.circle.save;
   element("pointer-show").value = current.circle.pointer ?? "always";
   element("pointer-size").value = current.circle.pointerSize ?? "medium";
@@ -109,6 +110,7 @@ element("preferences").addEventListener("submit", async (event) => {
           pauseDuringCalls: element("calls").checked,
           letNebClick: element("click").checked,
           askScope: element("scope").value,
+          macMultiWindow: element("multi-window").checked,
           blockedApps: element("blocked")
             .value.split("\n")
             .map((name) => name.trim())

@@ -141,6 +141,7 @@ pub enum Operation {
     Media,
     Control,
     Artwork,
+    DiscoverMedia,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -204,7 +205,16 @@ pub struct Response {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<Media>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered: Option<Vec<DiscoveredMedia>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorCode>,
+}
+/// Read-only media candidates. No artwork or capture authority accompanies discovery.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscoveredMedia {
+    pub window: Window,
+    pub media: Media,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -270,6 +280,14 @@ impl Request {
         let scoped =
             self.window_id.is_some() && self.tab_id.is_some() && self.document_id.is_some();
         let op = match self.operation {
+            Operation::DiscoverMedia => {
+                !scoped
+                    && self.window_id.is_none()
+                    && self.tab_id.is_none()
+                    && self.document_id.is_none()
+                    && self.media_id.is_none()
+                    && self.action.is_none()
+            }
             Operation::Probe => self.action.is_none() && self.media_id.is_none(),
             Operation::Media => scoped && self.action.is_none() && self.media_id.is_none(),
             Operation::Control => scoped && self.media_id.is_some() && self.action.is_some(),
@@ -342,8 +360,31 @@ impl Response {
         }
         match self.status {
             Status::Error
-                if self.error.is_some() && self.window.is_none() && self.media.is_none() =>
+                if self.error.is_some()
+                    && self.window.is_none()
+                    && self.media.is_none()
+                    && self.discovered.is_none() =>
             {
+                Ok(())
+            }
+            Status::Ok if self.error.is_none() && self.discovered.is_some() => {
+                let candidates = self.discovered.as_ref().ok_or(FrameError::Invalid)?;
+                if self.window.is_some() || self.media.is_some() || candidates.len() > 4 {
+                    return Err(FrameError::Invalid);
+                }
+                let mut windows = std::collections::HashSet::new();
+                let mut tabs = std::collections::HashSet::new();
+                for candidate in candidates {
+                    candidate.window.validate()?;
+                    candidate.media.validate()?;
+                    if candidate.window.incognito
+                        || candidate.media.artwork.is_some()
+                        || !windows.insert(candidate.window.id)
+                        || !tabs.insert(candidate.window.tab.id)
+                    {
+                        return Err(FrameError::Invalid);
+                    }
+                }
                 Ok(())
             }
             Status::Ok if self.error.is_none() => {
@@ -431,7 +472,17 @@ impl ReplyGuard {
         {
             return Err(FrameError::Replay);
         }
-        if response.status == Status::Ok {
+        if response.status == Status::Ok && request.operation == Operation::DiscoverMedia {
+            if response.discovered.is_none()
+                || response.window.is_some()
+                || response.media.is_some()
+            {
+                return Err(FrameError::Invalid);
+            }
+        } else if response.status == Status::Ok {
+            if response.discovered.is_some() {
+                return Err(FrameError::Invalid);
+            }
             let window = response.window.as_ref().ok_or(FrameError::Invalid)?;
             if (request.window_id.is_none() && !window.focused)
                 || request.window_id.is_some_and(|id| window.id != id)
@@ -554,7 +605,53 @@ mod validation_tests {
                 },
             }),
             media: None,
+            discovered: None,
             error: None,
+        }
+    }
+    #[test]
+    fn media_discovery_is_bounded_read_only_and_never_relaxes_capture_probe() {
+        let mut request = request();
+        request.operation = Operation::DiscoverMedia;
+        let mut reply = response();
+        let mut window = reply.window.take().unwrap();
+        window.focused = false;
+        reply.discovered = Some(vec![DiscoveredMedia {
+            window,
+            media: Media {
+                id: ID.into(),
+                title: "Synthetic".into(),
+                artist: String::new(),
+                playing: true,
+                position_sec: 0.,
+                can_next: false,
+                can_previous: false,
+                artwork: None,
+            },
+        }]);
+        assert!(ReplyGuard::new(ID)
+            .unwrap()
+            .accept(&request, &reply)
+            .is_ok());
+        let mut capture = request.clone();
+        capture.operation = Operation::Probe;
+        assert!(ReplyGuard::new(ID)
+            .unwrap()
+            .accept(&capture, &reply)
+            .is_err());
+        let mut scoped = request.clone();
+        scoped.window_id = Some(4);
+        assert!(scoped.validate().is_err());
+        for mutation in 0..4 {
+            let mut bad = reply.clone();
+            let candidates = bad.discovered.as_mut().unwrap();
+            match mutation {
+                0 => candidates[0].window.incognito = true,
+                1 => candidates[0].media.artwork = Some("data:image/jpeg;base64,abcd".into()),
+                2 => candidates.push(candidates[0].clone()),
+                _ => *candidates = vec![candidates[0].clone(); 5],
+            }
+            assert!(bad.validate().is_err());
         }
     }
     #[test]

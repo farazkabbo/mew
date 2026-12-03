@@ -171,3 +171,47 @@ The final frontend wording says “computer” and “desktop notification” fo
 Final formatting, frontend lint/types/unit tests, optimized frontend build and source secret
 scan passed. The packaged app and hosted frontend remain separate artifacts; actual account,
 permission, browser installation and physical input acceptance follows the manual guide.
+
+## Multi-window capture and background media closeout (2026-12-03)
+
+Baseline remains `origin/main` through `07bcb37`, refreshed on 2026-12-03; this continuation
+starts from published `5a1c958`. The implementation and scoped review are recorded in
+[MAC_REVIEW_2026-12-03.md](MAC_REVIEW_2026-12-03.md). Source details and explicit support limits
+are in [MAC_PARITY.md](MAC_PARITY.md); new manual cases are in
+[desktop/MAC_TESTING.md](../desktop/MAC_TESTING.md#multi-window-and-background-music-acceptance).
+
+- Added separately consented display composition for up to four independently verified windows.
+  Old settings retain foreground-only behavior. No raw monitor pixels are acquired; unknown
+  occluders and transparent backgrounds stay black before OCR/redaction. Every included source
+  and the ordered inventory remain bound through capture, delivery and retained Circle use.
+- Added media-only discovery of permitted active-tab players in visible background browser
+  windows/profiles, without changing capture grants. Fixed Chrome/Brave timestamp-epoch matching,
+  exact-window deduplication, internal/minimized neighbor handling and shared deadline checks.
+- Withheld misleading single-window URL/playback provenance from multi-source captures.
+- Independent reviews covered normal/retained capture, consent, fractional geometry, resource
+  bounds, discovery protocol, native mapping, process replacement, arbitration and cancellation.
+  Reproduced regressions preceded the launch-time, subpixel, internal/minimized discovery and
+  provenance fixes. No unresolved definite security defect remained in the reviewed paths.
+
+Verification on the frozen implementation:
+
+| Gate                             | Observed result                                                                                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full workspace `pnpm check`      | Formatting, lint, types and **2,257 tests passed**: shared514, ink194, desktop Vitest46, desktop Node50, extension59, frontend801, Supabase183, backend410 |
+| Final native Cargo suite         | **594 app + 10 helper tests passed**, zero failures; two app tests default-ignored                                                                         |
+| Strict native Clippy             | All targets passed with warnings denied                                                                                                                    |
+| Separate loopback authentication | Passed; unchanged optional cursor tuning benchmark not rerun                                                                                               |
+| Overlay Playwright               | **28/28 passed**, including explicit additional-window consent submission                                                                                  |
+| Packaged app                     | Final Apple Silicon debug `Neb.app` built with the embedded helper                                                                                         |
+
+The final native rerun includes the compositor's bulk-blackout optimization after the workspace
+and overlay checks. It changes native raster work only. Development signatures, synthetic bridge/
+peer checks and final secret/format checks are verified as part of the publication gate.
+
+Boundaries: background capture covers supported native document apps and inspected Chrome/Brave,
+with one AX-focused window per process and at most four sources. Unsupported/private/unknown
+sources stay black. Media discovery does not inspect inactive tabs or initially minimized/
+other-Spaces players. A native player's Automation denial/timeout can still block combined
+browser discovery. Safari, generic system media enumeration, per-region composite provenance,
+production signing/notarization and signed-update acceptance remain separate. Manual OS/account/
+provider acceptance and Windows/Intel-native runtime are not established by these local tests.

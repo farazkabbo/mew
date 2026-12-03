@@ -41,7 +41,7 @@ Start in TextEdit, Preview, Pages/Numbers/Keynote, Word/Excel/PowerPoint, or a v
 5. Try a blocked app, a password field, a private Chrome/Brave window and an unsupported browser. Expect refusal, not a guessed safe state.
 6. Start a known call/recording app or use another microphone source with **Pause during detected microphone use or known calls** on. Expect capture refusal. The detector is deliberately limited; it does not prove that every possible screen share is absent.
 7. Change account, pause, disable Screen Coach or press Escape while a reply is pending. No old answer, caption or native input should appear afterward.
-8. Test display scope with another window on top of the target. Non-target/occluding areas are blacked out; Mac display scope is a conservative composition of the authorized window, not permission to read every app on the display.
+8. Test display scope with another window on top of the target. With the additional-window option off, other contexts stay black. With it on, only independently verified sources can contribute; follow the multi-window section below.
 
 ## 4. Circle & Ask, saving and notebook readback
 
@@ -99,7 +99,7 @@ Real AX role/name availability and physical input delivery are OS/application ac
 
 Open Music explicitly with Spotify or Apple Music already running. Check player discovery, title/artist, play/pause/previous/next, supported artwork, and app/track changes during a command. Deny Automation once: the notice must be truthful and avoid repeated prompts until you explicitly retry.
 
-For Chrome/Brave, use a normal foreground YouTube watch page with accessible player controls. Test Play/Pause and available Next/Previous. Unsupported websites, localized/ambiguous controls, private state and background browser windows may refuse. Thumbnail URLs are fixed/validated; artwork failures must not cause repeated downloads every refresh.
+For the legacy Chrome/Brave adapter, use a normal foreground YouTube watch page with accessible player controls. Test Play/Pause and available Next/Previous. The paired companion adds discovery in visible background browser windows; follow the dedicated section below. Unsupported websites, localized/ambiguous controls and private state may refuse. Thumbnail URLs are fixed/validated; artwork failures must not cause repeated downloads every refresh.
 
 Copy a Spotify playlist/album link, choose **Pin copied Spotify link**, reopen the app and check the pin, Open and Unpin. Test an invalid link too. Pins do not require Spotify developer credentials.
 
@@ -181,3 +181,46 @@ Use a copyable report row per result:
 | Feature             | Pass / Fail / Refused | App/browser + macOS | Permissions | Steps and actual result |
 | ------------------- | --------------------- | ------------------- | ----------- | ----------------------- |
 | Example: held voice |                       |                     |             |                         |
+
+## Multi-window and background music acceptance
+
+This section covers the continuation completed on 2026-12-03. Use disposable supported apps
+and synthetic media. These are manual OS checks; unit tests use fake windows and pixels.
+
+1. Open Privacy in Neb Settings. **Include other verified windows in display capture** must
+   start unchecked for an existing configuration. Choose **Display (verified windows only)**,
+   Save, then ask about the screen: only the authorized foreground window should be included.
+2. Arrange TextEdit, Preview and a normal Chrome/Brave document side by side. Focus the intended
+   window in each app once; each background app must expose its own exact AX-focused window.
+   Enable the separate additional-window checkbox and Save. Ask about the screen: the verified
+   visible sources should appear in their correct positions, with at most four included sources.
+3. Place a private browser window, blocked app, unknown app or protected dialog above part of
+   an included source. Its rectangle must be black. Repeat with translucent windows, fractional
+   display scaling, a Retina/external display and negative desktop coordinates.
+4. Try two document windows from the same process. The unverified secondary window stays black;
+   one app's focus evidence must not authorize every window belonging to it. Paired Firefox/Edge
+   media support does not automatically grant background display-capture permission.
+5. During a delayed reply, move/close/replace an included source, switch its process/window,
+   revoke permission, disable the additional-window option, pause, or press Escape. No old
+   composite should appear afterward. Repeat while a retained Circle card owns keyboard focus.
+6. Save a multi-window selection. The clip should contain only the previewed/redacted pixels.
+   It must not claim one foreground URL/video moment for another window's content; multi-source
+   provenance is intentionally generic until exact per-region ownership is available.
+7. In each paired browser profile, grant media permission to a synthetic test site. Play it in
+   the active tab, switch to TextEdit, then open Neb Music. Its visible background browser window
+   should be discoverable without activating it. Confirm title/artwork and exact play/pause/skip
+   behavior, then change track, tab, document, profile or permissions during a request.
+8. Leave another normal browser window on a new-tab/internal page and another minimized. Neither
+   should prevent discovery of the separate permitted visible player. Initially minimized,
+   inactive-tab or other-Spaces playback is not a supported initial discovery source.
+9. Play two different sources at once: expect ambiguity/refusal. Pause one: the unique playing
+   source should win. Open the same video in two windows: their identities must remain separate.
+10. Test Chrome and Brave where both the companion and legacy YouTube adapter can see the same
+    window. It should appear once, without the old launch-time mismatch. A replaced process or
+    source must not inherit old controls.
+11. Deny Automation for a running native music app. Record the current limitation: that native
+    failure can stop combined browser discovery. Allow Automation or quit the native player and
+    retry the browser case. Do not treat this as a universal background-media implementation.
+
+Record refused/unsupported cases separately from defects. Safari, universal native media
+sessions, production signing/notarization and signed-update delivery remain separate gates.

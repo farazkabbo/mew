@@ -34,6 +34,12 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
         timestamp_sec: None,
         captured_at: super::clip::rfc3339(SystemTime::now()),
     };
+    // A composite has several source owners. Without an exact crop-to-owner proof, a
+    // foreground URL or playback moment could falsely attribute another window's content.
+    if frame.has_multiple_sources() {
+        out.app = "display.exe".into();
+        return out;
+    }
     let retained = super::circle::retained_grant(app, frame);
     if retained
         .as_ref()

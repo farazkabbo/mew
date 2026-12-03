@@ -23,7 +23,7 @@ Load the Chromium package as an unpacked extension for local testing. Firefox de
 4. To use website playback controls, open that website and choose **Enable media on this website**. This requests optional permission for that exact HTTP(S) origin directly from the toolbar gesture. A native hotkey cannot grant `activeTab` access.
 5. Revoke website permissions through the browser's extension settings. Disconnecting the profile stops its extension transport; revoke the saved pairing in Neb to remove native trust.
 
-Private/unknown-incognito windows are always refused, including browsers that allow enabling the add-on privately. Discovery requires a focused window. Explicit requests for a previously native-mapped window may use an unfocused window, while preserving its active tab and exact document/media identity. The extension rechecks window identity, navigation, connection lifetime, and website permission before and after asynchronous operations. `webNavigation` provides document identity without website access; a fixed isolated-world function is injected only after the website permission is already present. No page-to-extension or externally connectable message route exists. Popup messages must come from this extension's exact popup document.
+Private/unknown-incognito windows are always refused, including browsers that allow enabling the add-on privately. Capture probes require a focused window; the separate explicit Music discovery can inspect permitted active tabs in visible background windows. Explicit requests for a previously native-mapped window may use an unfocused window, while preserving its active tab and exact document/media identity. The extension rechecks window identity, navigation, connection lifetime, and website permission before and after asynchronous operations. `webNavigation` provides document identity without website access; a fixed isolated-world function is injected only after the website permission is already present. No page-to-extension or externally connectable message route exists. Popup messages must come from this extension's exact popup document.
 
 Media discovery checks at most 32 frames and inspects only explicitly granted origins. A
 unique playing element wins; otherwise one loaded paused element is required. Ambiguous
@@ -54,3 +54,14 @@ Browser-provided document IDs are hashed with the profile ID into a 32-character
 ## Validation boundary
 
 The Node suite runs mocked browser APIs and a synthetic isolated media document. It verifies denied/private/stale/malformed cases and fixed control behavior without querying personal browser tabs, prompting for permissions, or controlling real playback. Actual browser installation, native pairing, Safari packaging, OS-focus transitions, and live website behavior require the native/manual acceptance matrix.
+
+## Media-only background discovery
+
+`discover_media` enumerates at most eight normal windows in one approved profile, only active
+tabs with exact site permission, and returns at most four candidates without artwork. It skips
+private/minimized windows and known internal/local-file tabs; malformed identity refuses. It
+rechecks window inventory, documents, connection lifetime and permissions before replying, with
+a 1.5-second extension deadline and the existing 16 KiB frame limit. Native code independently
+maps candidates to visible process/window identities and re-reads the selected exact source.
+This grants no capture/input authority. Inactive tabs and initially minimized/other-Spaces
+windows are not initial discovery sources. Older request shapes retain their focused behavior.

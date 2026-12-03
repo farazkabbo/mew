@@ -340,7 +340,28 @@ impl Server {
         if operation == wire::Operation::Control {
             return Err(denied());
         }
-        self.request_with_gate(connection_id, generation, operation, target, None)
+        self.request_with_gate(connection_id, generation, operation, target, None, None)
+    }
+    /// Read-only work shares the caller's overall deadline across connected profiles.
+    pub fn request_before(
+        &self,
+        connection_id: &str,
+        generation: u64,
+        operation: wire::Operation,
+        target: Target,
+        deadline: Instant,
+    ) -> io::Result<wire::Response> {
+        if operation == wire::Operation::Control {
+            return Err(denied());
+        }
+        self.request_with_gate(
+            connection_id,
+            generation,
+            operation,
+            target,
+            None,
+            Some(deadline),
+        )
     }
     pub fn request_guarded(
         &self,
@@ -355,6 +376,7 @@ impl Server {
             wire::Operation::Control,
             target,
             Some(gate),
+            None,
         )
     }
     fn request_with_gate(
@@ -364,8 +386,11 @@ impl Server {
         operation: wire::Operation,
         target: Target,
         gate: Option<Gate>,
+        caller_deadline: Option<Instant>,
     ) -> io::Result<wire::Response> {
-        if gate.as_ref().is_some_and(|current| !current()) {
+        if caller_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            || gate.as_ref().is_some_and(|current| !current())
+        {
             return Err(denied());
         }
         let (tx, rx) = mpsc::sync_channel(1);
@@ -393,7 +418,9 @@ impl Server {
                 action: target.action,
             };
             request.validate().map_err(|_| invalid())?;
-            let deadline = Instant::now() + REQUEST_TIMEOUT;
+            let deadline = caller_deadline.map_or(Instant::now() + REQUEST_TIMEOUT, |deadline| {
+                deadline.min(Instant::now() + REQUEST_TIMEOUT)
+            });
             c.queue
                 .try_send(Work {
                     request: request.clone(),

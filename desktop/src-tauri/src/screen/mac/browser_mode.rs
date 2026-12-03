@@ -23,6 +23,17 @@ pub fn sample_native(
     native::sample(request, bounds, current)
 }
 
+/// Metadata-only display checks share a smaller worker deadline than foreground requests.
+#[cfg(target_os = "macos")]
+pub(crate) fn sample_native_before(
+    request: &FocusRequest,
+    bounds: super::target::Rect,
+    current: &dyn Fn() -> bool,
+    deadline: Instant,
+) -> Mode {
+    native::sample_before(request, bounds, current, deadline)
+}
+
 pub(crate) fn saved_source(
     request: &FocusRequest,
     bounds: super::target::Rect,

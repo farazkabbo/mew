@@ -197,6 +197,11 @@ fn retained_stored_current(
     } else {
         super::browser_mode::Mode::Unknown
     };
+    let mut request = owned.frame.request.clone();
+    request.issued_at = Instant::now();
+    if !background_sources_current(app, &request) {
+        return false;
+    }
     let frame = owned.frame.clone();
     let credential = owned.credential;
     let live = owned.clone();
@@ -210,6 +215,18 @@ fn retained_stored_current(
             || target::displays().as_ref() != Some(&frame.displays)
         {
             return Ok(false);
+        }
+        if let Some(expected) = frame.request.monitor.as_ref() {
+            let fresh = monitor_snapshot(
+                &frame.target,
+                &frame.displays,
+                &config,
+                Some(&expected.approved),
+                deadline,
+            )?;
+            if &fresh != expected {
+                return Ok(false);
+            }
         }
         let class = app_policy::classify_app(&frame.target.process.bundle_id);
         if app_policy::blocked_app(
@@ -266,7 +283,16 @@ impl NativeFrame {
     pub fn expires_at(&self) -> Instant {
         self.request.issued_at + crate::screen::frame::FRAME_TTL
     }
+    pub(crate) fn has_multiple_sources(&self) -> bool {
+        self.request
+            .monitor
+            .as_ref()
+            .is_some_and(|m| m.approved.len() > 1)
+    }
     pub fn player_position(&self) -> Option<u32> {
+        if self.has_multiple_sources() {
+            return None;
+        }
         self.playback
             .as_ref()
             .and_then(|snapshot| snapshot.position_sec)
@@ -277,6 +303,9 @@ impl NativeFrame {
             .is_some_and(|captured| captured.same_source(fresh))
     }
     pub fn media_source_url(&self) -> Option<&str> {
+        if self.has_multiple_sources() {
+            return None;
+        }
         self.playback
             .as_ref()
             .map(|snapshot| snapshot.source_url.as_str())
@@ -312,14 +341,22 @@ impl NativeFrame {
             } else {
                 TargetKind::Window
             },
-            app: app_policy::wire_name(&self.target.process.bundle_id).map(str::to_owned),
+            app: if self.has_multiple_sources() {
+                None
+            } else {
+                app_policy::wire_name(&self.target.process.bundle_id).map(str::to_owned)
+            },
             bounds,
             monitor: bounds,
             dpi: 96,
             width,
             height,
             timings: Timings::default(),
-            video_playing: self.playback.as_ref().map(|snapshot| snapshot.playing),
+            video_playing: if self.has_multiple_sources() {
+                None
+            } else {
+                self.playback.as_ref().map(|snapshot| snapshot.playing)
+            },
             window: None,
         }
     }
@@ -424,34 +461,32 @@ fn current_config(app: &AppHandle, generation: u64) -> Result<ScreenConfig, Stri
 fn allow_scope(_: &ScreenConfig) -> Result<(), String> {
     Ok(())
 }
-fn monitor_snapshot(target: &Target, displays: &[Display]) -> Result<pipeline::Monitor, String> {
-    let rect = target.quartz_points;
-    let display = displays
-        .iter()
-        .find(|d| {
-            d.points.contains(super::target::Point {
-                x: rect.x + rect.width / 2.,
-                y: rect.y + rect.height / 2.,
-            })
+fn monitor_snapshot(
+    target: &Target,
+    displays: &[Display],
+    config: &ScreenConfig,
+    allowed: Option<&[Target]>,
+    deadline: Instant,
+) -> Result<pipeline::Monitor, String> {
+    super::display_policy::snapshot(target, displays, config, allowed, deadline)
+}
+fn filter_monitor(
+    app: &AppHandle,
+    monitor: &mut Option<pipeline::Monitor>,
+    generation: u64,
+) -> bool {
+    monitor.as_mut().is_none_or(|m| {
+        super::display_policy::filter_browsers(m, generation, &|| {
+            current_config(app, generation).is_ok()
         })
-        .ok_or("The capture display is unavailable.")?;
-    let windows = target::visible_windows()
-        .filter(|w| w.len() <= 4096)
-        .ok_or("The visible-window privacy inventory is unavailable.")?;
-    let windows = windows
-        .into_iter()
-        .filter(|w| w.pid != std::process::id() as i32)
-        .map(|w| pipeline::VisibleWindow {
-            id: w.id,
-            pid: w.pid,
-            bounds: w.bounds,
-            layer: w.layer,
+    })
+}
+fn background_sources_current(app: &AppHandle, request: &Request) -> bool {
+    request.monitor.as_ref().is_none_or(|m| {
+        super::display_policy::browsers_current(m, &request.target, request.generation, &|| {
+            current_config(app, request.generation).is_ok()
+                && request.issued_at.elapsed() < request.timeout
         })
-        .collect();
-    Ok(pipeline::Monitor {
-        id: display.id,
-        bounds: display.points,
-        windows,
     })
 }
 
@@ -643,6 +678,9 @@ fn sample(
     displays: &[Display],
     indicator: Option<IndicatorCheck>,
 ) -> Result<PolicyProof, String> {
+    if !background_sources_current(app, request) {
+        return Err("An included browser window changed or became private.".into());
+    }
     let browser_mode = browser_mode_for_request(app, request);
     let req = request.clone();
     let expected_displays = displays.to_vec();
@@ -661,7 +699,13 @@ fn sample(
         }
         let (actual, actual_displays) = discover()?;
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
-            Some(monitor_snapshot(&actual, &actual_displays)?)
+            Some(monitor_snapshot(
+                &actual,
+                &actual_displays,
+                &config,
+                req.monitor.as_ref().map(|m| m.approved.as_slice()),
+                deadline,
+            )?)
         } else {
             None
         };
@@ -706,7 +750,14 @@ fn sample(
             Evidence::DisabledByLocalPolicy
         };
         let (after, after_displays) = discover()?;
-        if req.monitor.is_some() && Some(monitor_snapshot(&after, &after_displays)?) != req.monitor
+        if req.monitor.is_some()
+            && Some(monitor_snapshot(
+                &after,
+                &after_displays,
+                &config,
+                req.monitor.as_ref().map(|m| m.approved.as_slice()),
+                deadline,
+            )?) != req.monitor
         {
             return Err(
                 "The visible-window capture inventory changed during privacy checks.".into(),
@@ -759,7 +810,7 @@ pub fn capture_window(
     worker()?;
     let issued_at = Instant::now();
     let input_stamp = content_stamp();
-    let (config, target, displays, monitor) = on_main(app, move |app, _| {
+    let (config, target, displays, mut monitor) = on_main(app, move |app, deadline| {
         let config = current_config(app, generation)?;
         allow_scope(&config)?;
         if !capture::permission_granted() || !privacy::accessibility_trusted() {
@@ -767,12 +818,17 @@ pub fn capture_window(
         }
         let (target, displays) = discover()?;
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
-            Some(monitor_snapshot(&target, &displays)?)
+            Some(monitor_snapshot(
+                &target, &displays, &config, None, deadline,
+            )?)
         } else {
             None
         };
         Ok((config, target, displays, monitor))
     })?;
+    if !filter_monitor(app, &mut monitor, generation) {
+        return Err("The display's browser privacy check was cancelled.".into());
+    }
     let request = Request {
         target: target.clone(),
         monitor,
@@ -789,7 +845,15 @@ pub fn capture_window(
         sample(app, r, &displays, None).map_err(|_| pipeline::Error::PolicyUnavailable)
     })
     .map_err(policy_error)?;
-    let before_playback = playback_for_target(app, &target, generation);
+    let multiple_sources = request
+        .monitor
+        .as_ref()
+        .is_some_and(|m| m.approved.len() > 1);
+    let before_playback = if multiple_sources {
+        None
+    } else {
+        playback_for_target(app, &target, generation)
+    };
     let indicator = Indicator::begin(
         request
             .monitor
@@ -820,10 +884,11 @@ pub fn capture_window(
     if content_stamp() != input_stamp {
         return Err("The screen content changed during capture.".into());
     }
-    let playback = before_playback
-        .zip(playback_for_target(app, &target, generation))
-        .filter(|(before, after)| before.same_source(after))
-        .map(|(before, _)| before);
+    let playback = before_playback.and_then(|before| {
+        playback_for_target(app, &target, generation)
+            .filter(|after| before.same_source(after))
+            .map(|_| before)
+    });
     if content_stamp() != input_stamp {
         return Err("The screen content changed during capture metadata checks.".into());
     }
@@ -897,7 +962,7 @@ pub fn is_target_current(app: &AppHandle, target: &Target, generation: u64) -> b
         return false;
     }
     let expected = target.clone();
-    let Ok((config, displays, monitor)) = on_main(app, move |app, _| {
+    let Ok((config, displays, mut monitor)) = on_main(app, move |app, deadline| {
         let config = current_config(app, generation)?;
         allow_scope(&config)?;
         let (actual, displays) = discover()?;
@@ -905,7 +970,9 @@ pub fn is_target_current(app: &AppHandle, target: &Target, generation: u64) -> b
             return Err("The annotation target changed.".into());
         }
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
-            Some(monitor_snapshot(&actual, &displays)?)
+            Some(monitor_snapshot(
+                &actual, &displays, &config, None, deadline,
+            )?)
         } else {
             None
         };
@@ -913,6 +980,9 @@ pub fn is_target_current(app: &AppHandle, target: &Target, generation: u64) -> b
     }) else {
         return false;
     };
+    if !filter_monitor(app, &mut monitor, generation) {
+        return false;
+    }
     let request = Request {
         target: target.clone(),
         monitor,
@@ -985,6 +1055,22 @@ mod tests {
             playback: None,
             tutor_position: AtomicU32::new(0),
         })
+    }
+    #[test]
+    fn multi_window_frame_never_claims_only_the_foreground_app_as_its_source() {
+        let mut frame = Arc::try_unwrap(retained_fixture(Instant::now()))
+            .ok()
+            .unwrap();
+        let mut other = frame.target.clone();
+        other.window_id += 1;
+        other.process.pid += 1;
+        frame.request.monitor = Some(pipeline::Monitor {
+            id: 1,
+            bounds: frame.target.quartz_points,
+            windows: vec![],
+            approved: vec![frame.target.clone(), other],
+        });
+        assert!(frame.server_meta().app.is_none());
     }
     #[test]
     fn retained_circle_is_exact_frame_owned_and_revoked_on_owner_drop() {

@@ -14,6 +14,7 @@ pub mod clip;
 mod companion_policy;
 pub mod counts;
 pub mod cursor_runtime;
+mod display_policy;
 pub mod drawing;
 mod entry_destination;
 pub mod hand;
