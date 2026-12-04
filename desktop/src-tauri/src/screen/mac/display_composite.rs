@@ -1,0 +1,452 @@
+//! Compose separately authorized windows; never acquire a raw display or unknown window.
+use super::{capture, Monitor, Target};
+use crate::screen::image::Pixels;
+
+use super::super::target::Rect;
+use crate::screen::{privacy::redact::PixelRect, secret::SecretBytes};
+const MAX_WINDOWS: usize = 128;
+
+pub(super) fn bound(monitor: &Monitor, approved: &[Target], primary: &Target) -> bool {
+    !approved.is_empty()
+        && approved.len() <= 4
+        && approved.contains(primary)
+        && monitor.windows.len() <= 4096
+        && monitor
+            .windows
+            .iter()
+            .filter(|w| intersects(w.bounds, monitor.bounds))
+            .count()
+            <= MAX_WINDOWS
+        && approved.iter().enumerate().all(|(i, target)| {
+            approved[..i]
+                .iter()
+                .all(|old| old.window_id != target.window_id)
+                && monitor
+                    .windows
+                    .iter()
+                    .filter(|w| w.id == target.window_id)
+                    .count()
+                    == 1
+                && monitor.windows.iter().any(|w| {
+                    w.id == target.window_id
+                        && w.pid == target.process.pid
+                        && w.bounds == target.quartz_points
+                        && w.layer == 0
+                })
+        })
+}
+fn intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+}
+/// Authorized edges round inward; black edges round outward, so mixed boundary pixels
+/// cannot expose an unverified neighboring context on fractional or mixed-scale displays.
+fn region(rect: Rect, area: Rect, width: u32, height: u32, safe: bool) -> PixelRect {
+    let low = |v: f64, limit: u32| {
+        if safe { v.ceil() } else { v.floor() }.clamp(0., f64::from(limit)) as u32
+    };
+    let high = |v: f64, limit: u32| {
+        if safe { v.floor() } else { v.ceil() }.clamp(0., f64::from(limit)) as u32
+    };
+    let mut rect = PixelRect {
+        left: low((rect.x - area.x) / area.width * f64::from(width), width),
+        top: low((rect.y - area.y) / area.height * f64::from(height), height),
+        right: high(
+            (rect.x + rect.width - area.x) / area.width * f64::from(width),
+            width,
+        ),
+        bottom: high(
+            (rect.y + rect.height - area.y) / area.height * f64::from(height),
+            height,
+        ),
+    };
+    if rect.left >= rect.right || rect.top >= rect.bottom {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+    }
+    rect
+}
+fn size(
+    primary: &Target,
+    monitor: &Monitor,
+    pixels: &Pixels,
+) -> Result<(u32, u32), capture::Error> {
+    if !super::valid_frame(pixels) {
+        return Err(capture::Error::Invalid);
+    }
+    let sx = f64::from(pixels.width) / primary.quartz_points.width;
+    let sy = f64::from(pixels.height) / primary.quartz_points.height;
+    let width = (monitor.bounds.width * sx).ceil();
+    let height = (monitor.bounds.height * sy).ceil();
+    if !width.is_finite()
+        || !height.is_finite()
+        || width < 1.
+        || height < 1.
+        || width > 16384.
+        || height > 16384.
+        || width * height * 4. > super::MAX_RAW_BYTES as f64
+    {
+        return Err(capture::Error::TooLarge);
+    }
+    Ok((width as u32, height as u32))
+}
+/// Each pixel is acquired from one approved native window, never a raw monitor. Unknown
+/// windows paint black in the same z-order; failed sources discard the entire transient canvas.
+pub(super) fn capture(
+    primary: &Target,
+    monitor: &Monitor,
+    approved: &[Target],
+    guard: &mut dyn FnMut() -> bool,
+    mut acquire: impl FnMut(&Target, &mut dyn FnMut() -> bool) -> Result<Pixels, capture::Error>,
+) -> Result<Pixels, capture::Error> {
+    if !bound(monitor, approved, primary) {
+        return Err(capture::Error::Invalid);
+    }
+    if !guard() {
+        return Err(capture::Error::Cancelled);
+    }
+    let first = acquire(primary, guard)?;
+    let (width, height) = size(primary, monitor, &first)?;
+    let mut first = Some(first);
+    let mut used = 0usize;
+    let mut data = Vec::new();
+    let bytes = width as usize * height as usize * 4;
+    data.try_reserve_exact(bytes)
+        .map_err(|_| capture::Error::TooLarge)?;
+    data.resize(bytes, 0);
+    let mut output = Pixels {
+        width,
+        height,
+        channels: 4,
+        data: SecretBytes::from_vec(data),
+    };
+    for window in monitor
+        .windows
+        .iter()
+        .rev()
+        .filter(|w| intersects(w.bounds, monitor.bounds))
+    {
+        let owner = approved.iter().find(|t| t.window_id == window.id);
+        if owner.is_some() && !guard() {
+            return Err(capture::Error::Cancelled);
+        }
+        let outer = region(window.bounds, monitor.bounds, width, height, false);
+        // An opaque black backing also prevents transparent approved windows from revealing
+        // content from a different source. Only this window's independently acquired RGB follows.
+        for y in outer.top..outer.bottom {
+            let start = ((y * width + outer.left) * 4) as usize;
+            let end = ((y * width + outer.right) * 4) as usize;
+            output.data.as_mut_slice()[start..end].fill(0);
+        }
+        let Some(owner) = owner else {
+            continue;
+        };
+        let source = if owner == primary {
+            first.take().ok_or(capture::Error::Invalid)?
+        } else {
+            acquire(owner, guard)?
+        };
+        if !super::valid_frame(&source) {
+            return Err(capture::Error::Invalid);
+        }
+        used = used
+            .checked_add(source.data.len())
+            .ok_or(capture::Error::TooLarge)?;
+        if used > super::MAX_RAW_BYTES {
+            return Err(capture::Error::TooLarge);
+        }
+        let inner = region(window.bounds, monitor.bounds, width, height, true);
+        for y in inner.top..inner.bottom {
+            for x in inner.left..inner.right {
+                let qx = monitor.bounds.x
+                    + (f64::from(x) + 0.5) / f64::from(width) * monitor.bounds.width;
+                let qy = monitor.bounds.y
+                    + (f64::from(y) + 0.5) / f64::from(height) * monitor.bounds.height;
+                let sx = ((qx - window.bounds.x) / window.bounds.width * f64::from(source.width))
+                    .floor() as u32;
+                let sy = ((qy - window.bounds.y) / window.bounds.height * f64::from(source.height))
+                    .floor() as u32;
+                if sx >= source.width || sy >= source.height {
+                    return Err(capture::Error::Invalid);
+                }
+                let from = ((sy * source.width + sx) * 4) as usize;
+                let to = ((y * width + x) * 4) as usize;
+                let pixel = &source.data.as_slice()[from..from + 4];
+                for (channel, value) in pixel.iter().take(3).enumerate() {
+                    output.data.as_mut_slice()[to + channel] = (*value).min(pixel[3]);
+                }
+            }
+        }
+        if !guard() {
+            return Err(capture::Error::Cancelled);
+        }
+    }
+    if !guard() {
+        return Err(capture::Error::Cancelled);
+    }
+    // Set alpha once after composition; bulk blackout rows can then use a bounded memset
+    // instead of visiting every channel repeatedly for overlapping unknown windows.
+    for pixel in output.data.as_mut_slice().as_chunks_mut::<4>().0 {
+        pixel[3] = 255;
+    }
+    Ok(output)
+}
+
+/// Geometry-only blackout map for OCR/provenance, identical to the compositor's z-order.
+/// Merge adjacent row runs to bound metadata size rather than emit one rectangle per pixel.
+pub(super) fn masks(
+    monitor: &Monitor,
+    approved: &[Target],
+    width: u32,
+    height: u32,
+) -> Result<Vec<PixelRect>, super::Error> {
+    use std::collections::BTreeMap;
+    let count = (width as usize)
+        .checked_mul(height as usize)
+        .filter(|n| *n <= super::MAX_RAW_BYTES / 4)
+        .ok_or(super::Error::InvalidFrame)?;
+    let mut hidden = vec![true; count];
+    for window in monitor
+        .windows
+        .iter()
+        .rev()
+        .filter(|w| intersects(w.bounds, monitor.bounds))
+    {
+        let outer = region(window.bounds, monitor.bounds, width, height, false);
+        for y in outer.top..outer.bottom {
+            hidden[(y * width + outer.left) as usize..(y * width + outer.right) as usize]
+                .fill(true);
+        }
+        if approved.iter().any(|t| t.window_id == window.id) {
+            let inner = region(window.bounds, monitor.bounds, width, height, true);
+            for y in inner.top..inner.bottom {
+                hidden[(y * width + inner.left) as usize..(y * width + inner.right) as usize]
+                    .fill(false);
+            }
+        }
+    }
+    let mut result: Vec<PixelRect> = Vec::new();
+    let mut previous: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for y in 0..height {
+        let mut next = BTreeMap::new();
+        let mut x = 0;
+        while x < width {
+            if !hidden[(y * width + x) as usize] {
+                x += 1;
+                continue;
+            }
+            let left = x;
+            while x < width && hidden[(y * width + x) as usize] {
+                x += 1;
+            }
+            let index = if let Some(&index) = previous.get(&(left, x)) {
+                result[index].bottom = y + 1;
+                index
+            } else {
+                if result.len() >= 4096 {
+                    return Err(super::Error::InvalidFrame);
+                }
+                result.push(PixelRect {
+                    left,
+                    top: y,
+                    right: x,
+                    bottom: y + 1,
+                });
+                result.len() - 1
+            };
+            next.insert((left, x), index);
+        }
+        previous = next;
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::{
+        mac::{pipeline::VisibleWindow, privacy::ProcessIdentity, target::Rect},
+        secret::SecretBytes,
+    };
+    fn target(id: u32, x: f64) -> Target {
+        Target {
+            window_id: id,
+            process: ProcessIdentity {
+                pid: id as i32 + 100,
+                bundle_id: "com.apple.TextEdit".into(),
+                launch_time_bits: 1000f64.to_bits(),
+            },
+            quartz_points: Rect::new(x, 0., 4., 4.).unwrap(),
+        }
+    }
+    fn fixture() -> (Target, Target, Monitor) {
+        let primary = target(1, -6.);
+        let other = target(2, -10.);
+        let windows = vec![
+            VisibleWindow {
+                id: 9,
+                pid: 109,
+                bounds: Rect::new(-9., 1., 1., 1.).unwrap(),
+                layer: 1,
+            },
+            VisibleWindow {
+                id: 1,
+                pid: 101,
+                bounds: primary.quartz_points,
+                layer: 0,
+            },
+            VisibleWindow {
+                id: 2,
+                pid: 102,
+                bounds: other.quartz_points,
+                layer: 0,
+            },
+        ];
+        (
+            primary.clone(),
+            other.clone(),
+            Monitor {
+                id: 8,
+                bounds: Rect::new(-10., 0., 8., 4.).unwrap(),
+                windows,
+                approved: vec![primary.clone(), other.clone()],
+            },
+        )
+    }
+    fn pixels(side: u32, color: [u8; 4]) -> Pixels {
+        Pixels {
+            width: side,
+            height: side,
+            channels: 4,
+            data: SecretBytes::from_vec(color.repeat((side * side) as usize)),
+        }
+    }
+    fn rgb(image: &Pixels, x: u32, y: u32) -> &[u8] {
+        let start = ((y * image.width + x) * 4) as usize;
+        &image.data.as_slice()[start..start + 3]
+    }
+    #[test]
+    fn two_verified_windows_survive_and_unknown_front_window_stays_black() {
+        let (primary, other, monitor) = fixture();
+        let mut acquired = Vec::new();
+        let output = capture(
+            &primary,
+            &monitor,
+            &[primary.clone(), other],
+            &mut || true,
+            |target, _| {
+                acquired.push(target.window_id);
+                Ok(pixels(
+                    4,
+                    if target.window_id == 1 {
+                        [20, 40, 60, 255]
+                    } else {
+                        [80, 100, 120, 255]
+                    },
+                ))
+            },
+        )
+        .unwrap();
+        assert_eq!((output.width, output.height), (8, 4));
+        assert_eq!(rgb(&output, 0, 0), [80, 100, 120]);
+        assert_eq!(rgb(&output, 1, 1), [0, 0, 0]);
+        assert_eq!(rgb(&output, 6, 2), [20, 40, 60]);
+        let approved = vec![primary.clone(), target(2, -10.)];
+        let hidden = masks(&monitor, &approved, output.width, output.height).unwrap();
+        let masked = |x, y| {
+            hidden
+                .iter()
+                .any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        };
+        assert!(!masked(0, 0));
+        assert!(masked(1, 1));
+        assert!(!masked(6, 2));
+        acquired.sort();
+        assert_eq!(acquired, [1, 2]);
+    }
+    #[test]
+    fn source_change_or_cancellation_never_returns_a_partial_display() {
+        let (primary, other, monitor) = fixture();
+        assert!(matches!(
+            capture(
+                &primary,
+                &monitor,
+                &[primary.clone(), other.clone()],
+                &mut || true,
+                |target, _| {
+                    if target.window_id == 2 {
+                        Err(capture::Error::ChangedTarget)
+                    } else {
+                        Ok(pixels(4, [20, 40, 60, 255]))
+                    }
+                }
+            ),
+            Err(capture::Error::ChangedTarget)
+        ));
+        assert!(matches!(
+            capture(
+                &primary,
+                &monitor,
+                &[primary.clone(), other],
+                &mut || false,
+                |_, _| panic!("capture after cancellation")
+            ),
+            Err(capture::Error::Cancelled)
+        ));
+    }
+    #[test]
+    fn each_source_scale_is_mapped_into_one_display_coordinate_space() {
+        let (primary, other, monitor) = fixture();
+        let output = capture(
+            &primary,
+            &monitor,
+            &[primary.clone(), other],
+            &mut || true,
+            |target, _| {
+                Ok(pixels(
+                    if target.window_id == 1 { 4 } else { 8 },
+                    [10, 20, 30, 255],
+                ))
+            },
+        )
+        .unwrap();
+        assert_eq!((output.width, output.height), (8, 4));
+        assert_eq!(rgb(&output, 3, 3), [10, 20, 30]);
+        assert_eq!(rgb(&output, 7, 3), [10, 20, 30]);
+    }
+    #[test]
+    fn approved_identity_must_match_exact_inventory_before_any_capture() {
+        let (primary, mut other, monitor) = fixture();
+        other.process.pid = 999;
+        assert!(matches!(
+            capture(
+                &primary,
+                &monitor,
+                &[primary.clone(), other],
+                &mut || true,
+                |_, _| panic!("unbound window captured")
+            ),
+            Err(capture::Error::Invalid)
+        ));
+    }
+    #[test]
+    fn subpixel_sources_have_no_visible_pixels_and_do_not_panic() {
+        let (primary, mut other, mut monitor) = fixture();
+        other.quartz_points = Rect::new(-9.9, 0., 0.2, 4.).unwrap();
+        monitor
+            .windows
+            .iter_mut()
+            .find(|w| w.id == other.window_id)
+            .unwrap()
+            .bounds = other.quartz_points;
+        let approved = vec![primary.clone(), other];
+        let output = capture(&primary, &monitor, &approved, &mut || true, |_, _| {
+            Ok(pixels(4, [40, 50, 60, 255]))
+        })
+        .unwrap();
+        let hidden = masks(&monitor, &approved, output.width, output.height).unwrap();
+        assert_eq!(rgb(&output, 0, 0), [0, 0, 0]);
+        assert!(hidden
+            .iter()
+            .any(|r| r.left == 0 && r.top == 0 && r.bottom > 0));
+    }
+}

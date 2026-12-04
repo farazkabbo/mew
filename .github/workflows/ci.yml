@@ -91,6 +91,39 @@ jobs:
           uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.txt
           uv run --frozen pip-audit --strict -r /tmp/requirements.txt
 
+  native-desktop:
+    name: Native desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
+      - run: rustup default stable
+      - name: Build the Mac browser sidecar before Tauri resolves bundle resources
+        if: runner.os == 'macOS'
+        run: node desktop/scripts/browser-companion.mjs build --profile debug
+      - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
+      - run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Synthetic Mac native bridge checks
+        if: runner.os == 'macOS'
+        run: |
+          sh desktop/src-tauri/native/macos/tests/verify.sh
+          sh desktop/src-tauri/native/macos/tests/verify_browser_auth.sh
+
   secrets:
     runs-on: ubuntu-latest
     steps:

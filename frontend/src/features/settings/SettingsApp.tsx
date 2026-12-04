@@ -101,7 +101,7 @@ export function SettingsApp({
               onClick={() => void screenCoachForOnboarding(true)}
               className="mt-3 block rounded-lg px-3 py-2 text-left text-sm text-muted hover:bg-paper-hi hover:text-ink"
             >
-              This PC&apos;s settings →
+              This computer&apos;s settings →
             </button>
           )}
         </nav>
@@ -151,8 +151,8 @@ function OpenOnThisPc({ section }: { section: SettingsSectionId }) {
     <CourseShell back={{ href: "/notebook", label: "Notebook" }} title="Settings">
       <div className="max-w-xl space-y-4 rounded-2xl border border-line bg-paper-hi/40 p-6">
         <p>
-          Your settings are in their own window: this PC&apos;s settings and your account&apos;s,
-          side by side.
+          Your settings are in their own window: this computer&apos;s settings and your
+          account&apos;s, side by side.
         </p>
         <button
           type="button"
@@ -229,7 +229,7 @@ function TutorSection() {
         {desktop && (
           <Toggle
             label="Tell me when checks are due"
-            hint="A Windows notification, at most twice a day, when questions about things you saved are waiting. Off: they wait in Review and the Quick check."
+            hint="A desktop notification, at most twice a day, when questions about things you saved are waiting. Off: they wait in Review and the Quick check."
             checked={settings.notify_moment_checks}
             onChange={(notify_moment_checks) => void update({ notify_moment_checks })}
           />

@@ -102,6 +102,10 @@ pub struct Privacy {
     pub blocked_apps: Vec<String>,
     pub redaction: RedactionRules,
     pub ask_scope: CaptureScope,
+    /// Mac only: separately consent to including other verified windows in display scope.
+    /// Omitted while false so unchanged settings remain readable by older installed clients.
+    #[serde(skip_serializing_if = "is_false")]
+    pub mac_multi_window: bool,
     /// Don't look or listen during calls and screen recordings (on by default, brief §7.10).
     pub pause_during_calls: bool,
     /// Let screen shares and recordings see Neb's overlays (off by default: they stay out). Neb's
@@ -112,12 +116,17 @@ pub struct Privacy {
     pub let_neb_click: bool,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl Default for Privacy {
     fn default() -> Self {
         Self {
             blocked_apps: default_blocked_apps(),
             redaction: RedactionRules::default(),
             ask_scope: CaptureScope::default(),
+            mac_multi_window: false,
             pause_during_calls: true,
             show_in_captures: false,
             let_neb_click: false,
@@ -247,6 +256,23 @@ pub fn save(path: &Path, config: &ScreenConfig) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn multiple_mac_windows_require_explicit_new_consent_and_roundtrip() {
+        let old: Privacy = serde_json::from_str("{}").unwrap();
+        assert!(!old.mac_multi_window);
+        assert!(serde_json::to_value(&old)
+            .unwrap()
+            .get("macMultiWindow")
+            .is_none());
+        let mut enabled = old;
+        enabled.mac_multi_window = true;
+        let saved = serde_json::to_string(&enabled).unwrap();
+        assert!(
+            serde_json::from_str::<Privacy>(&saved)
+                .unwrap()
+                .mac_multi_window
+        );
+    }
     #[test]
     fn is_off_until_the_user_agrees_to_the_current_explanation() {
         let mut config = ScreenConfig::default();
