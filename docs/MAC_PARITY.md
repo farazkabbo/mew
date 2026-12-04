@@ -42,7 +42,7 @@ The Windows modules remain Windows-gated because they contain Win32/WinRT implem
 - Native coordinate spaces use Quartz points, display backing pixels and image-local OCR pixels explicitly. No global Windows physical-pixel coordinate assumption is reused for panel placement.
 - Positive native producer/AX-role contracts cover the implemented known document applications. Chrome/Brave mode comes from their inspected public scripting dictionaries, bound to the native window; other browsers/private/unknown states remain refusals. This is a real support boundary, not evidence that every app/browser works.
 - Known-call/microphone checks are limited evidence. They do not establish universal absence of recording/sharing. Overlay visibility in external recordings is explicitly disclosed and opt-in.
-- Display capture defaults to the foreground window. A separate default-off option includes up to four verified sources, one AX-focused window per process; supported native document apps and inspected Chrome/Brave backgrounds can contribute. Other contexts stay black. This remains narrower than unrestricted Windows monitor capture.
+- Display capture defaults to the foreground window. A separate default-off option includes up to four verified sources, one AX-focused window per process; supported native document apps and inspected Chrome/Brave backgrounds can contribute; previously foreground-mapped paired browsers also qualify after fresh account/profile/native-window checks. Other contexts stay black. This remains narrower than unrestricted Windows monitor capture.
 - Input sampling, AX names, content notifications, focus/Spaces/mixed-display behavior, microphone lifecycle and actual input delivery require installed-app testing. Unsupported notifications have a conservative visible-ink timeout.
 - Player controls depend on public scripting/AX evidence. Native Spotify, Music, TV, VLC, QuickTime and permitted website media through approved Chromium/Firefox companion profiles are implemented, alongside the legacy verified YouTube adapter. Private, ambiguous, unsupported or changed sources can refuse. Artwork can be absent.
 - Metadata that cannot be safely resolved is omitted. Public release signing/notarization, real signed updates, Windows native build/runtime and paid-provider integration are not established by the local synthetic suite.
@@ -141,12 +141,19 @@ See [the closeout review](MAC_REVIEW_2026-12-02.md) for scope and verification, 
   native window and video; otherwise only a unique playing candidate (or sole paused candidate)
   is selected. Ambiguous playback refuses, and failed controls are never automatically retried.
 
-Remaining browser/media limits are explicit: inactive tabs and initially minimized/other-Spaces
-windows are not discovered as initial sources; generic system-wide native media enumeration
-and Safari native integration remain absent. A native player's Automation denial/timeout can
-still prevent browser discovery in the current combined-provider flow; grant that permission
-or quit that player before testing the browser path. This is recorded as an availability limit,
-not a passing mixed-provider refusal test. Unsupported additional windows remain black.
+Remaining browser/media limits are explicit: initially minimized/other-Spaces windows are not discovered as initial sources; loaded inactive tabs are supported through explicit companion site permissions; generic system-wide native media enumeration
+and Safari native integration remain absent. A native player's read-only Automation denial/timeout no longer blocks browser discovery; it suspends that native provider for the panel session and displays a warning. Failed controls are never retried or converted into discovery success. Unsupported additional windows remain black.
 
 See [the continuation review](MAC_REVIEW_2026-12-03.md) and
 [manual cases](../desktop/MAC_TESTING.md#multi-window-and-background-music-acceptance).
+
+## Closeout implementation (2026-12-04)
+
+- **Independent media reads:** native read-only permission denial/timeouts suspend that provider until an explicit panel reopen. Browser discovery continues, including players opened later. The native warning stays visible. Cancelled, changed or ambiguous evidence still refuses; failed/uncertain mutations never enter fallback.
+- **Inactive media tabs:** within eight normal windows/profile, discovery inspects at most 32 tabs/window and 64 total. Only loaded, normal, explicitly permitted tabs qualify. A window contributes one unique playing source or its sole paused source. Exact retained window/tab/document/player identity is rechecked without activating the tab. Capture probes still require active tabs; media never grants capture authority.
+- **Same-video identities:** a fully scoped companion player is not replaced by an AX player merely because both tabs show the same video URL. Metadata snapshots are bounded before serialization.
+- **Paired background capture:** a distinct display-only proof can admit an exact previously foreground-mapped paired Firefox/Edge or other accepted browser window. It requires the same account, sole approved connection/profile, process launch, native window, active tab, document, ordinary AX focus, live display consent and original foreground source. Focus alone does not seed the mapping: first perform an explicit foreground Ask/media operation. Geometry/tab/document changes can require repeating it. Stored-frame metadata uses a separate path and grants no new capture authority.
+- **Installed apps:** Hand now searches system and user Applications folders plus bounded organizational subfolders. Exact bundle/display aliases are matched case-insensitively; duplicate names, unsafe tools, invalid bundles, symlinks, root escapes and cancellation refuse. Metadata enumeration uses cheap local cancellation; full native source/account authorization and metadata are rechecked before opening.
+- **Shortcut guidance:** the shared Shortcuts page now documents the Mac island, held voice, cancellation and card keys alongside native registration-failure alternatives. Windows help remains present.
+
+These changes do **not** remove the native producer allowlist, the four-source/one-focused-window-per-process display policy, or the external-recorder visibility limitation. These are separate support boundaries; the first two are implementation constraints, not macOS prohibitions. The installed Spotify/Music/TV public dictionaries expose skip commands without Windows-style dynamic enabled flags; the adapters preserve the real commands without inventing state. Generic cross-app native media enumeration remains unsupported. Safari requires a separate authenticated native transport: see [the feasibility evidence](MAC_SAFARI_FEASIBILITY.md). An unsigned Safari template was built successfully, but that is not working Neb integration.

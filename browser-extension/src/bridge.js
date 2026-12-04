@@ -89,7 +89,7 @@ function publicURL(value) {
     return null;
   }
 }
-function windowIdentity(w, requireFocus, skipInternal = false) {
+function windowIdentity(w, requireFocus, skipInternal = false, mediaTabId) {
   if (w?.incognito !== false) throw new Error("private");
   if (w.type !== "normal") throw new Error("unavailable");
   if (typeof w.focused !== "boolean") throw new Error("unavailable");
@@ -105,7 +105,20 @@ function windowIdentity(w, requireFocus, skipInternal = false) {
     throw new Error("unavailable");
   const active = w.tabs?.filter((t) => t.active === true);
   if (active?.length !== 1) throw new Error("changed");
-  const tab = active[0];
+  // Capture probes always describe the visible active tab. Only media requests may
+  // select an exact inactive tab, whose loaded state must be positively known.
+  const selected = mediaTabId === undefined ? active : w.tabs.filter((t) => t.id === mediaTabId);
+  if (selected.length !== 1) throw new Error("changed");
+  const tab = selected[0];
+  if (tab.incognito === true) throw new Error("private");
+  if (typeof tab.active !== "boolean") throw new Error("changed");
+  if (
+    tab.discarded === true ||
+    (tab.active !== true && tab.discarded !== false) ||
+    w.state === "minimized"
+  )
+    throw new Error("unavailable");
+  if (tab.windowId !== undefined && tab.windowId !== w.id) throw new Error("changed");
   if (!integer(tab.id) || typeof tab.title !== "string") throw new Error("unavailable");
   if (!publicURL(tab.url)) {
     if (skipInternal && typeof tab.url === "string") {
@@ -140,10 +153,13 @@ function windowIdentity(w, requireFocus, skipInternal = false) {
       tab: {
         id: tab.id,
         url: tab.url,
-        title: tab.title.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200),
+        title: tab.title.slice(0, 200).replace(/[\u0000-\u001f\u007f]/g, " "),
       },
     },
     origin: `${publicURL(tab.url).origin}/*`,
+    activeTabId: active[0].id,
+    tabActive: tab.active,
+    discarded: tab.discarded,
   };
 }
 export function createBridge(
@@ -175,12 +191,12 @@ export function createBridge(
     else documents.delete(tabId);
     onDocumentsChanged([...documents.entries()]);
   };
-  async function identity(windowId, skipInternal = false) {
+  async function identity(windowId, skipInternal = false, mediaTabId) {
     const w =
       windowId === undefined
         ? await api.windows.getLastFocused({ populate: true, windowTypes: ["normal"] })
         : await api.windows.get(windowId, { populate: true });
-    const result = windowIdentity(w, windowId === undefined, skipInternal);
+    const result = windowIdentity(w, windowId === undefined, skipInternal, mediaTabId);
     if (result === null) return null;
     if (windowId !== undefined && result.window.id !== windowId) fail("changed");
     const frame = await api.webNavigation.getFrame({ tabId: result.window.tab.id, frameId: 0 });
@@ -220,9 +236,13 @@ export function createBridge(
   }
   const same = (a, b) =>
     JSON.stringify(a.window) === JSON.stringify(b.window) &&
-    a.browserDocument === b.browserDocument;
+    a.browserDocument === b.browserDocument &&
+    a.activeTabId === b.activeTabId &&
+    a.tabActive === b.tabActive &&
+    a.discarded === b.discarded;
   async function readScoped(request, base, current, observedOrigins) {
-    const before = await identity(request.windowId);
+    const mediaTabId = request.operation === "probe" ? undefined : request.tabId;
+    const before = await identity(request.windowId, false, mediaTabId);
     if (!current()) fail("changed");
     if (
       (request.tabId !== undefined && request.tabId !== before.window.tab.id) ||
@@ -230,12 +250,12 @@ export function createBridge(
     )
       fail("changed");
     if (request.operation === "probe") {
-      const after = await identity(before.window.id);
+      const after = await identity(before.window.id, false, mediaTabId);
       if (!current() || !same(before, after)) fail("changed");
       return { ...base, status: "ok", window: after.window };
     }
     if (!(await api.permissions.contains({ origins: [before.origin] }))) fail("permission_denied");
-    const ready = await identity(before.window.id);
+    const ready = await identity(before.window.id, false, mediaTabId);
     if (!current() || !same(before, ready)) fail("changed");
     const skip = request.operation === "control" && ["next", "previous"].includes(request.action);
     const command = {
@@ -247,7 +267,7 @@ export function createBridge(
     const execution = await frameReader.read(before, command, { current });
     observedOrigins?.add(execution.frame.origin);
     if (!current()) fail("changed");
-    const after = await identity(before.window.id);
+    const after = await identity(before.window.id, false, mediaTabId);
     if (!current() || !same(before, after)) fail("changed");
     if (!(await api.permissions.contains({ origins: [before.origin] })) || !current())
       fail("permission_denied");
@@ -319,7 +339,7 @@ export function createBridge(
           // Never retry a failed control: its callback may already have run.
           if (skip) fail("unsupported");
         }
-        const unchanged = await identity(before.window.id);
+        const unchanged = await identity(before.window.id, false, mediaTabId);
         if (
           !current() ||
           !same(before, unchanged) ||

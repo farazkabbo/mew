@@ -200,7 +200,33 @@ export function ShortcutsSection() {
           </ul>
         </div>
 
-        {!mac && (
+        {mac ? (
+          <div>
+            <h3 className="font-medium">Screen Coach on Mac</h3>
+            <ul className="mt-2 space-y-1 text-sm">
+              <li>
+                <kbd>Control + Shift + I</kbd>: show or hide the island
+              </li>
+              <li>
+                <kbd>Control + Shift + Space</kbd>: hold to speak, then release to ask
+              </li>
+              <li>In the island, use Select to circle an area and the mic button to ask.</li>
+              <li>
+                <kbd>Escape</kbd>: stop while Neb is showing screen tools
+              </li>
+              <li>
+                In the ask bar: <kbd>Enter</kbd> ask, <kbd>Command + S</kbd> save,{" "}
+                <kbd>Command + D</kbd> choose a notebook, arrows next step and repeat,{" "}
+                <kbd>Space</kbd> pause
+              </li>
+            </ul>
+            <p className="mt-2 text-sm text-muted">
+              Neb must be running. Enable Screen Coach in the menu-bar Settings and allow the
+              requested Mac permissions. If another app owns a shortcut, use the island buttons or
+              menu-bar controls.
+            </p>
+          </div>
+        ) : (
           <div>
             <h3 className="font-medium">Screen Coach on Windows</h3>
             <ul className="mt-2 space-y-1 text-sm">

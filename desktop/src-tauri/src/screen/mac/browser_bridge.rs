@@ -12,11 +12,17 @@ struct Binding {
     connection: String,
     target: Target,
     window: wire::Window,
+    // An account-bound prior foreground mapping is needed for new display capture authority.
+    account: Option<[u8; 32]>,
 }
 pub struct Bridge {
     pub server: Arc<broker::Server>,
     bindings: Mutex<Vec<Binding>>,
 }
+#[path = "browser_display.rs"]
+mod display;
+pub(crate) use display::{display_candidates, display_capture_probe, display_stored_probe};
+
 pub fn setup(app: &AppHandle) -> Result<(), String> {
     let server = broker::start().map_err(|_| "Couldn't start the local browser companion.")?;
     if !app.manage(Bridge {
@@ -109,6 +115,7 @@ pub fn probe(
     {
         return None;
     }
+    let account_before = super::service_call::credential_stamp(app).ok();
     let bridge = app.try_state::<Bridge>()?;
     let connections = bridge.server.status();
     let connections: Vec<_> = connections
@@ -161,6 +168,8 @@ pub fn probe(
     {
         return None;
     }
+    let account = account_before
+        .filter(|stamp| super::service_call::credential_stamp(app).ok().as_ref() == Some(stamp));
     let mut bindings = bridge.bindings.lock().ok()?;
     bindings.retain(|b| {
         b.connection != connection.connection_id || b.target.window_id != expected.window_id
@@ -172,6 +181,7 @@ pub fn probe(
         connection: connection.connection_id.clone(),
         target: expected.clone(),
         window: window.clone(),
+        account,
     });
     Some(window)
 }

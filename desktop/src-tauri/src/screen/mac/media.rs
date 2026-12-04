@@ -23,6 +23,8 @@ mod apple_art;
 mod browser;
 #[path = "companion_media.rs"]
 mod companion;
+#[path = "media_read.rs"]
+mod read_policy;
 
 const SCRIPT: &str = include_str!("media.js");
 const LIMIT: u64 = 8192;
@@ -50,6 +52,13 @@ impl Failure {
         Self::Changed => "The player or track changed. Try the control again.",
         _ => "Play media in Spotify, Music, TV, VLC, QuickTime, a permitted website in a paired browser, or a normal Chrome/Brave YouTube watch page.",
     }
+    }
+    fn native_read_notice(self) -> &'static str {
+        match self {
+            Self::Denied => "Native player access was denied. Showing browser media. Allow Automation in macOS settings, then reopen Music to retry native players.",
+            Self::Timeout => "Native players did not respond. Showing browser media. Reopen Music to retry native players.",
+            _ => self.notice(),
+        }
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -259,6 +268,7 @@ struct Shared {
     generation: AtomicU64,
     target: Mutex<Option<Track>>,
     last_failure: Mutex<Option<Failure>>,
+    native_warning: Mutex<Option<(u64, Failure)>>,
 }
 impl Shared {
     // ResizeObserver also sends MusicPanel(open=true). Only an actual visibility edge
@@ -270,6 +280,10 @@ impl Shared {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         *self.target.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self.last_failure.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self
+            .native_warning
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
         Some(generation)
     }
     // A pin/status refresh is not a successful media query. Keep the last refusal until
@@ -327,6 +341,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
         generation: AtomicU64::new(0),
         target: Mutex::new(None),
         last_failure: Mutex::new(None),
+        native_warning: Mutex::new(None),
     });
     let (tx, rx) = mpsc::sync_channel(8);
     let state = shared.clone();
@@ -336,6 +351,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
         .spawn(move || {
             let mut runner = Osascript;
             let mut failed_generation = None;
+            let mut readers = read_policy::Providers::default();
             loop {
                 let work = match rx.recv_timeout(REFRESH) {
                     Ok(work) => Some(work),
@@ -381,20 +397,43 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                     }
                     _ => Ok(()),
                 };
-                let result = result.and_then(|_| {
-                    let previous = state.target.lock().unwrap_or_else(|p|p.into_inner()).clone();
-                    runner
-                        .run(&read_arguments(previous.as_ref()), &valid)
-                        .and_then(|bytes| parse(&bytes))
-                        .and_then(|native| {
-                            let retained = state.target.lock().unwrap_or_else(|p| p.into_inner()).clone().filter(|t| t.browser.is_some());
-                            let prior_companion = previous.as_ref().filter(|t| t.companion.is_some());
-                            let paired = companion::query(&worker_app, generation, prior_companion, &valid)?;
-                            let legacy = browser::query(&worker_app, generation, None, retained)?;
-                            let web = companion::prefer_inspected_player(paired, legacy)?;
-                            select(native, web)
-                        })
-                });
+                // Only a failed mutation latches the complete session. Read-only native
+                // permission/timeouts suspend that provider, while permitted browser reads continue.
+                let control_failed = result
+                    .as_ref()
+                    .err()
+                    .is_some_and(|error| error.pause_polling());
+                let previous = state
+                    .target
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let reading = readers.refresh(
+                    generation,
+                    result,
+                    || {
+                        runner
+                            .run(&read_arguments(previous.as_ref()), &valid)
+                            .and_then(|bytes| parse(&bytes))
+                    },
+                    || {
+                        let retained = previous.clone().filter(|track| track.browser.is_some());
+                        let prior_companion = previous
+                            .as_ref()
+                            .filter(|track| track.companion.is_some());
+                        let paired = companion::query(
+                            &worker_app, generation, prior_companion, &valid,
+                        )?;
+                        let legacy = browser::query(&worker_app, generation, None, retained)?;
+                        companion::prefer_inspected_player(paired, legacy)
+                    },
+                    valid,
+                );
+                let native_warning = reading
+                    .as_ref()
+                    .ok()
+                    .and_then(|reading| reading.native_warning);
+                let result = reading.map(|reading| reading.track);
                 let result = result.map(|track| track.map(|mut track| {
                     if track.companion.is_some() {
                         track.art = companion::artwork(&worker_app, generation, &track, &valid);
@@ -407,10 +446,11 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                 if !valid() {
                     continue;
                 }
-                // Permission/timeouts wait for explicit intent. Changed/ambiguous sources recover
-                // through read-only polling; failed controls are never replayed.
-                failed_generation = result.as_ref().err().filter(|e| e.pause_polling()).map(|_| generation);
-                publish(&worker_app, state.clone(), generation, Some(result));
+                // Read-only discovery never repeats the command from Work::Control.
+                failed_generation = control_failed.then_some(generation);
+                publish(
+                    &worker_app, state.clone(), generation, Some(result), native_warning,
+                );
             }
         })
         .map_err(|_| "Couldn't start music controls.".to_owned())?;
@@ -424,17 +464,36 @@ fn publish(
     state: Arc<Shared>,
     generation: u64,
     query: Option<Result<Option<Track>, Failure>>,
+    native_warning: Option<Failure>,
 ) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if !state.valid(generation) || !consent(&app_handle) {
             return;
         }
+        if query
+            .as_ref()
+            .is_some_and(|result| !matches!(result, Err(Failure::Cancelled)))
+        {
+            *state
+                .native_warning
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                native_warning.map(|warning| (generation, warning));
+        }
         let (track, notice) = match state.presentation(query) {
             Ok(track) => (track, None),
             Err(Failure::Cancelled) => return,
             Err(error) => (None, Some(error.notice().to_owned())),
         };
+        let notice = notice.or_else(|| {
+            state
+                .native_warning
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .filter(|(token, _)| *token == generation)
+                .map(|(_, failure)| failure.native_read_notice().to_owned())
+        });
         let pins = super::media_pins::snapshot(&app_handle);
         let (pin_notice, pinning) = super::media_pins::status(&app_handle);
         let view = MusicView::new(
@@ -569,7 +628,7 @@ pub fn refresh(app: &AppHandle) {
     let Some(generation) = intent_generation(app) else {
         return;
     };
-    publish(app, state.shared.clone(), generation, None);
+    publish(app, state.shared.clone(), generation, None, None);
 }
 pub fn pin(app: &AppHandle) -> Result<(), String> {
     super::media_pins::pin(app)
@@ -804,6 +863,7 @@ mod tests {
             generation: AtomicU64::new(0),
             target: Mutex::new(None),
             last_failure: Mutex::new(None),
+            native_warning: Mutex::new(None),
         };
         assert_eq!(state.transition(false), None);
         let generation = state.transition(true).unwrap();
@@ -830,6 +890,7 @@ mod tests {
             generation: AtomicU64::new(8),
             target: Mutex::new(Some(fixture())),
             last_failure: Mutex::new(None),
+            native_warning: Mutex::new(None),
         };
         for (paused, visible, allowed) in [
             (false, true, true),
@@ -850,6 +911,7 @@ mod tests {
             generation: AtomicU64::new(0),
             target: Mutex::new(None),
             last_failure: Mutex::new(None),
+            native_warning: Mutex::new(None),
         };
         state.transition(true).unwrap();
         for failure in [Failure::Denied, Failure::Timeout] {
@@ -882,6 +944,7 @@ mod tests {
             generation: AtomicU64::new(4),
             target: Mutex::new(Some(fixture())),
             last_failure: Mutex::new(None),
+            native_warning: Mutex::new(None),
         };
         assert!(state.valid(4));
         state.generation.fetch_add(1, Ordering::AcqRel);

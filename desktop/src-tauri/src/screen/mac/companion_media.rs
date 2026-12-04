@@ -108,6 +108,12 @@ fn scope(window: &wire::Window) -> broker::Target {
         ..Default::default()
     }
 }
+fn same_media_scope(before: &wire::Window, after: &wire::Window) -> bool {
+    before.id == after.id
+        && before.tab.id == after.tab.id
+        && before.tab.document_id == after.tab.document_id
+        && before.tab.url == after.tab.url
+}
 fn matches_bounds(window: &wire::Window, target: &Target) -> bool {
     let b = target.quartz_points;
     [
@@ -147,12 +153,8 @@ fn read_before(
         return Ok(None);
     };
     let retained = prior.and_then(|t| t.companion.as_ref());
-    let (target, connection, probe_scope) = if let Some(binding) = retained {
-        (
-            binding.target.clone(),
-            binding.connection.clone(),
-            scope(&binding.window),
-        )
+    let (target, connection) = if let Some(binding) = retained {
+        (binding.target.clone(), binding.connection.clone())
     } else {
         let Some(target) = browser_bridge::focused_target(app) else {
             return Ok(None);
@@ -170,33 +172,32 @@ fn read_before(
         let [candidate] = candidates.as_slice() else {
             return Ok(None);
         };
-        (
-            target,
-            candidate.connection_id.clone(),
-            broker::Target::default(),
-        )
+        (target, candidate.connection_id.clone())
     };
     if !native_current_before(app, &target, retained.is_none(), None, deadline) || !valid() {
         return Err(Failure::Changed);
     }
-    let proof = bridge
-        .server
-        .request_before(
-            &connection,
-            generation,
-            wire::Operation::Probe,
-            probe_scope,
-            deadline,
-        )
-        .map_err(|_| Failure::Unavailable)?;
-    if proof.status != wire::Status::Ok {
-        return if retained.is_some() {
-            Err(Failure::Changed)
-        } else {
-            Ok(None)
-        };
-    }
-    let window = proof.window.ok_or(Failure::Unavailable)?;
+    let window = if let Some(binding) = retained {
+        // Media discovery can retain an inactive tab. Capture's Probe intentionally
+        // describes only the visible active tab, so it must not refresh this authority.
+        // The scoped Media request below independently revalidates the retained document.
+        binding.window.clone()
+    } else {
+        let proof = bridge
+            .server
+            .request_before(
+                &connection,
+                generation,
+                wire::Operation::Probe,
+                broker::Target::default(),
+                deadline,
+            )
+            .map_err(|_| Failure::Unavailable)?;
+        if proof.status != wire::Status::Ok {
+            return Ok(None);
+        }
+        proof.window.ok_or(Failure::Unavailable)?
+    };
     if window.incognito
         || !matches_bounds(&window, &target)
         || source::sanitize_url(&window.tab.url).is_none()
@@ -228,7 +229,7 @@ fn read_before(
         media.title = returned.tab.title.clone();
     }
     if !matches_bounds(&returned, &target)
-        || returned.tab.url != window.tab.url
+        || !same_media_scope(&window, &returned)
         || !native_current_before(
             app,
             &target,
@@ -396,12 +397,18 @@ pub(super) fn prefer_inspected_player(
             if p.pid == l.pid && p.app == l.app && !same_process {
                 return Err(Failure::Changed);
             }
-            if same_process && super::browser::same_native_window(&l, &binding.target) {
-                if !source::same_video(Some(&binding.window.tab.url), Some(&l.track)) {
-                    return Err(Failure::Changed);
-                }
-                return Ok(Some(l));
+            if same_process
+                && super::browser::same_native_window(&l, &binding.target)
+                && source::same_video(Some(&binding.window.tab.url), Some(&l.track))
+            {
+                // AX proves the native window but not its tab. The same URL can be
+                // open in both an active and inactive tab, so keep the exact paired
+                // tab/player authority and never merge the AX capabilities into it.
+                return Ok(Some(p));
             }
+            // The companion can identify an inactive tab while AX sees the active one.
+            // Distinct freshly inspected sources retain their own scoped adapter; one
+            // playing source wins and competing playing sources remain ambiguous.
             super::select(Some(p), Some(l))
         }
         (p, l) => Ok(p.or(l)),
@@ -467,6 +474,26 @@ mod tests {
         }
     }
     #[test]
+    fn retained_media_scope_never_inherits_another_window_tab_or_document() {
+        let track = companion_track();
+        let original = &track.companion.as_ref().unwrap().window;
+        assert!(same_media_scope(original, original));
+        for mutation in 0..4 {
+            let mut changed = original.clone();
+            match mutation {
+                0 => changed.id += 1,
+                1 => changed.tab.id += 1,
+                2 => changed.tab.document_id = "7".repeat(32),
+                _ => changed.tab.url = "https://example.com/replacement".into(),
+            }
+            assert!(!same_media_scope(original, &changed));
+        }
+        // Focus may change while music stays in its original inactive browser tab.
+        let mut unfocused = original.clone();
+        unfocused.focused = !original.focused;
+        assert!(same_media_scope(original, &unfocused));
+    }
+    #[test]
     fn browser_track_requires_native_owned_exact_player_and_process_identity() {
         let mut track = companion_track();
         assert!(accepts(&track));
@@ -516,7 +543,7 @@ mod tests {
                     .unwrap()
                     .unwrap()
                     .track,
-                legacy.track
+                paired.track
             );
             for mutation in 0..4 {
                 let mut replaced = legacy.clone();
@@ -528,6 +555,78 @@ mod tests {
                 }
                 assert!(prefer_inspected_player(Some(paired.clone()), Some(replaced)).is_err());
             }
+        }
+    }
+    #[test]
+    fn distinct_active_and_inactive_players_in_one_window_keep_independent_authority() {
+        let mut paired = companion_track();
+        paired.app = "com.google.Chrome".into();
+        let binding = paired.companion.as_mut().unwrap();
+        binding.target.process.bundle_id = paired.app.clone();
+        binding.window.tab.url = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
+        let mut legacy = paired.clone();
+        legacy.companion = None;
+        legacy.launch = "1000".into();
+        legacy.track = "https://www.youtube.com/watch?v=ZZ09_-bcDEF".into();
+        legacy.browser = Some(
+            serde_json::from_value(serde_json::json!({
+                "window":4,"bounds":[-1000.,0.,800.,600.],
+                "can_next":false,"can_previous":false
+            }))
+            .unwrap(),
+        );
+        // The active tab is paused; the separately discovered inactive tab is playing.
+        legacy.playing = false;
+        let chosen = prefer_inspected_player(Some(paired.clone()), Some(legacy.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(chosen.track, paired.track);
+        assert!(chosen.companion.is_some());
+        // Two playing sources stay ambiguous even though their native window is shared.
+        legacy.playing = true;
+        assert_eq!(
+            prefer_inspected_player(Some(paired.clone()), Some(legacy.clone())),
+            Err(Failure::Ambiguous)
+        );
+        paired.playing = false;
+        paired.companion.as_mut().unwrap().media.playing = false;
+        let chosen = prefer_inspected_player(Some(paired), Some(legacy.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(chosen.track, legacy.track);
+        assert!(chosen.browser.is_some());
+    }
+    #[test]
+    fn same_video_url_cannot_replace_a_scoped_tab_with_an_active_tab_player() {
+        for (paired_playing, legacy_playing) in
+            [(true, false), (false, true), (true, true), (false, false)]
+        {
+            let mut paired = companion_track();
+            paired.app = "com.google.Chrome".into();
+            paired.playing = paired_playing;
+            let binding = paired.companion.as_mut().unwrap();
+            binding.target.process.bundle_id = paired.app.clone();
+            binding.window.tab.url = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
+            binding.media.playing = paired_playing;
+            let mut legacy = paired.clone();
+            legacy.companion = None;
+            legacy.playing = legacy_playing;
+            legacy.launch = "1000".into();
+            legacy.track = "https://www.youtube.com/watch?v=aZ09_-bcDEF".into();
+            legacy.browser = Some(
+                serde_json::from_value(serde_json::json!({
+                    "window":4,"bounds":[-1000.,0.,800.,600.],
+                    "can_next":true,"can_previous":false
+                }))
+                .unwrap(),
+            );
+            let chosen = prefer_inspected_player(Some(paired.clone()), Some(legacy))
+                .unwrap()
+                .unwrap();
+            assert_eq!(chosen.track, paired.track);
+            assert_eq!(chosen.playing, paired_playing);
+            assert!(chosen.companion.is_some());
+            assert_eq!(capabilities(&chosen), Some((false, false)));
         }
     }
     #[test]

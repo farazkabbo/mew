@@ -25,8 +25,20 @@ for (const registered of [true, false, null]) {
       await expect(page.getByText(/shortcut is unavailable/)).toBeVisible();
     }
     await expect(page.getByText("Ctrl+Alt", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Screen Coach on Mac" })).toBeVisible();
+    await expect(page.getByText("Control + Shift + I", { exact: true })).toBeVisible();
+    await expect(page.getByText("Control + Shift + Space", { exact: true })).toBeVisible();
+    await expect(page.getByText("Command + S", { exact: true })).toBeVisible();
   });
 }
+
+test("Windows keeps its Screen Coach shortcut instructions", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
+  await page.goto("/settings?section=shortcuts");
+  await expect(page.getByRole("heading", { name: "Screen Coach on Windows" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Screen Coach on Mac" })).toHaveCount(0);
+  await expect(page.getByText("Ctrl+Alt", { exact: true })).toHaveCount(3);
+});
 
 test("Mac Control+Option does not activate the notebook hold gesture", async ({ page }) => {
   await page.addInitScript(() => {

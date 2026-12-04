@@ -68,7 +68,12 @@ pub(super) fn escaped() -> bool {
     unsafe { CGEventSourceKeyState(1, 53) }
 }
 fn current(app: &AppHandle, t: Ticket) -> bool {
-    if escaped() || account(app) != Some(t.account) {
+    local_current(app, t) && account(app) == Some(t.account)
+}
+// Metadata-only enumeration checks local cancellation and consent without reading Keychain
+// or resampling the screen for each directory entry. Dispatch still calls full `current`.
+fn local_current(app: &AppHandle, t: Ticket) -> bool {
+    if escaped() {
         return false;
     }
     let Ok(runtime) = runtime::of(app) else {
@@ -586,33 +591,6 @@ fn open_history(requested: &str, result: Result<(), String>) -> String {
     let requested: String = requested.chars().take(100).collect();
     match result { Ok(()) => format!("Opened {requested}."), Err(_) => format!("Couldn't open {requested}: no matching installed application or safe destination was available. Try another route.") }
 }
-fn safe_app_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    ![
-        "terminal",
-        "iterm",
-        "warp",
-        "kitty",
-        "alacritty",
-        "wezterm",
-        "hyper",
-        "tabby",
-        "system settings",
-        "system preferences",
-        "installer",
-        "uninstall",
-        "script editor",
-        "automator",
-        "shortcuts",
-        "activity monitor",
-        "console",
-        "disk utility",
-        "keychain",
-        "password",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
-}
 fn open(
     app: &AppHandle,
     t: Ticket,
@@ -634,29 +612,14 @@ fn open(
                 .status()
         }
         hand::OpenWhat::App => {
-            // Resolve an installed app explicitly. Model text is never interpreted as a path,
-            // shell expression or command-line option.
-            if requested.is_empty()
-                || requested.contains(['/', '\\', ':'])
-                || requested.starts_with('-')
-            {
-                return Err("Name an installed application.".into());
-            }
-            if !safe_app_name(requested) {
-                return Err("Terminals, system tools and installers are yours to open.".into());
-            }
-            let found = [
-                "/Applications",
-                "/System/Applications",
-                "/System/Applications/Utilities",
-            ]
-            .iter()
-            .map(|root| std::path::Path::new(root).join(format!("{requested}.app")))
-            .find(|p| p.is_dir())
-            .ok_or("That application isn't installed in a standard Applications folder.")?;
+            // Enumeration only reads bundle metadata. Keep its per-entry cancellation
+            // check cheap; repeat the full native frame/privacy proof before opening.
+            let found = super::installed_apps::resolve(requested, &|| local_current(app, t))?;
+            let valid = || current(app, t) && capture_session::is_current(app, frame);
+            let path = found.checked_path(&valid)?;
             std::process::Command::new("/usr/bin/open")
                 .arg("-a")
-                .arg(found)
+                .arg(path)
                 .status()
         }
     };

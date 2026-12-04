@@ -15,6 +15,7 @@ struct Observation {
     process: privacy::ProcessIdentity,
     ordinary: bool,
     bound: bool,
+    companion: bool,
 }
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -66,7 +67,9 @@ fn select(
         if app_policy::blocked_app(&process.bundle_id, &config.privacy.blocked_apps).is_some() {
             continue;
         }
-        let browser = app_policy::has_inspected_browser_dictionary(&process.bundle_id);
+        let browser = app_policy::has_inspected_browser_dictionary(&process.bundle_id)
+            || observation.companion
+                && crate::browser_companion_auth::browser_identifier(&process.bundle_id);
         if app_policy::classify_app(&process.bundle_id) != app_policy::AppClass::SupportedNative
             && !browser
         {
@@ -99,6 +102,7 @@ pub fn snapshot(
     displays: &[Display],
     config: &ScreenConfig,
     allowed_browsers: Option<&[Target]>,
+    companion_sources: &[Target],
     deadline: Instant,
 ) -> Result<Monitor, String> {
     if unsafe { pthread_main_np() } != 1
@@ -158,16 +162,28 @@ pub fn snapshot(
                 return None;
             }
             let process = privacy::process_identity(window.pid)?;
+            let candidate = Target {
+                window_id: window.id,
+                process: process.clone(),
+                quartz_points: window.bounds,
+            };
+            let companion = companion_sources.contains(&candidate)
+                && crate::browser_companion_auth::browser_identifier(&process.bundle_id);
             let supported = app_policy::classify_app(&process.bundle_id)
                 == app_policy::AppClass::SupportedNative
-                || app_policy::has_inspected_browser_dictionary(&process.bundle_id);
+                || app_policy::has_inspected_browser_dictionary(&process.bundle_id)
+                || companion;
             if !supported
                 || app_policy::blocked_app(&process.bundle_id, &config.privacy.blocked_apps)
                     .is_some()
             {
                 return None;
             }
-            let focus = privacy::display_focus(&process);
+            let focus = if companion {
+                privacy::companion_focus(&process, true)
+            } else {
+                privacy::display_focus(&process)
+            };
             let bound =
                 super::capture_session::binding::focused_window_matches(process.pid, window.bounds);
             if Instant::now() >= deadline
@@ -179,6 +195,7 @@ pub fn snapshot(
                 process,
                 ordinary: focus.focus == Focus::Ordinary,
                 bound,
+                companion,
             })
         },
     );
@@ -196,7 +213,10 @@ fn normal_browser(
     deadline: Instant,
     current: &dyn Fn() -> bool,
 ) -> bool {
-    if Instant::now() >= deadline || !current() {
+    if Instant::now() >= deadline
+        || !current()
+        || !app_policy::has_inspected_browser_dictionary(&target.process.bundle_id)
+    {
         return false;
     }
     let request = browser_mode::FocusRequest {
@@ -217,7 +237,12 @@ fn normal_browser(
 }
 /// Filter initial browser candidates on a worker. The first approved source is the primary;
 /// its existing foreground browser proof remains independent and must pass in the sampler.
-pub fn filter_browsers(monitor: &mut Monitor, generation: u64, current: &dyn Fn() -> bool) -> bool {
+pub fn filter_browsers(
+    monitor: &mut Monitor,
+    generation: u64,
+    current: &dyn Fn() -> bool,
+    companion: &dyn Fn(&Target, Instant) -> bool,
+) -> bool {
     if monitor.approved.is_empty() || monitor.approved.len() > MAX_APPROVED || !current() {
         return false;
     }
@@ -225,8 +250,9 @@ pub fn filter_browsers(monitor: &mut Monitor, generation: u64, current: &dyn Fn(
     let primary = monitor.approved[0].clone();
     monitor.approved.retain(|target| {
         target == &primary
-            || !app_policy::has_inspected_browser_dictionary(&target.process.bundle_id)
+            || app_policy::classify_app(&target.process.bundle_id) != app_policy::AppClass::Browser
             || normal_browser(target, generation, deadline, current)
+            || companion(target, deadline)
     });
     Instant::now() < deadline && current()
 }
@@ -237,6 +263,7 @@ pub fn browsers_current(
     primary: &Target,
     generation: u64,
     current: &dyn Fn() -> bool,
+    companion: &dyn Fn(&Target, Instant) -> bool,
 ) -> bool {
     let deadline = Instant::now() + Duration::from_millis(800);
     monitor.approved.len() <= MAX_APPROVED
@@ -246,9 +273,12 @@ pub fn browsers_current(
             .iter()
             .filter(|target| {
                 *target != primary
-                    && app_policy::has_inspected_browser_dictionary(&target.process.bundle_id)
+                    && app_policy::classify_app(&target.process.bundle_id)
+                        == app_policy::AppClass::Browser
             })
-            .all(|target| normal_browser(target, generation, deadline, current))
+            .all(|target| {
+                normal_browser(target, generation, deadline, current) || companion(target, deadline)
+            })
         && Instant::now() < deadline
         && current()
 }
@@ -283,6 +313,7 @@ mod tests {
             process: t.process.clone(),
             ordinary: true,
             bound: true,
+            companion: false,
         }
     }
     fn enabled_config() -> ScreenConfig {
@@ -477,6 +508,33 @@ mod tests {
         );
         assert_eq!(result.approved.len(), 1);
     }
+    #[test]
+    fn paired_background_browser_requires_an_existing_exact_native_mapping() {
+        let primary = target(1, 1, "com.apple.TextEdit");
+        let firefox = target(2, 2, "org.mozilla.firefox");
+        let windows = vec![visible(&primary), visible(&firefox)];
+        let mut config = ScreenConfig::default();
+        config.privacy.mac_multi_window = true;
+        let missing = select(&primary, 1, area(), windows.clone(), &config, None, |_| {
+            Some(observe(&firefox))
+        });
+        assert_eq!(missing.approved, vec![primary.clone()]);
+        let paired = select(&primary, 1, area(), windows.clone(), &config, None, |_| {
+            Some(Observation {
+                companion: true,
+                ..observe(&firefox)
+            })
+        });
+        assert_eq!(paired.approved, vec![primary.clone(), firefox.clone()]);
+        let replaced = select(&primary, 1, area(), windows, &config, Some(&[]), |_| {
+            Some(Observation {
+                companion: true,
+                ..observe(&firefox)
+            })
+        });
+        assert_eq!(replaced.approved, vec![primary]);
+    }
+
     #[test]
     fn one_process_cannot_authorize_another_window_or_inherit_identity() {
         let primary = target(1, 1, "com.apple.TextEdit");

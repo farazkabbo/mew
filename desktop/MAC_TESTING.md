@@ -224,3 +224,20 @@ and synthetic media. These are manual OS checks; unit tests use fake windows and
 
 Record refused/unsupported cases separately from defects. Safari, universal native media
 sessions, production signing/notarization and signed-update delivery remain separate gates.
+
+## Closeout regression checks (2026-12-04)
+
+Reload the unpacked companion extension and any permitted test page after updating. These
+cases require the rebuilt app; automated fixtures do not establish actual OS/browser behavior.
+
+1. **Independent players:** deny Neb Automation access to an open native music player, then play synthetic media on a permitted browser site. Music should show that browser and a native-player warning. Open the browser player after opening Music too: it should appear without repeated native permission prompts. Closing/reopening Music explicitly retries native access. A failed Next/Previous/Pause must never be replayed automatically.
+2. **Inactive media tab:** keep a permitted test player playing in an inactive tab while the active tab has no media or is paused. Music should control the exact inactive player without switching tabs. Repeat with identical video URLs in both tabs: the selected scoped player must remain correct. If both permitted players play, expect refusal rather than a guess.
+3. **Invalidated tab:** navigate, discard, close or move the selected inactive tab, or revoke its site access. Old controls must refuse; another tab must not inherit them. Private/discarded tabs remain unavailable. More than 32 tabs/window or 64 total makes discovery refuse its bounded scan.
+4. **Paired background display source:** enable Display and the separate additional-window option. In a paired Firefox/Edge window, perform an explicit foreground Ask/media operation to seed its exact native mapping. Switch to a supported document app and ask about the display. The verified browser window can contribute; a private, changed or revoked source must cancel/refuse or remain black. Merely focusing a window is insufficient. Re-establish the mapping after moving/resizing or changing its active tab/document if needed. Limits remain four sources and one AX-focused window/process.
+5. **Installed app lookup:** use a disposable valid app bundle in `~/Applications` or an organizational Applications subfolder. Ask Hand to open it using its exact bundle/display name with different letter casing. Do not use a shell or fake bundle for manual launch. Duplicate aliases should refuse; system tools, symlinks and changed bundles must not be opened by guessed paths.
+6. **Shortcut guidance:** Settings → Shortcuts should show Control + Shift + I (island), Control + Shift + Space (held voice), Escape, and Command + S / Command + D on the card. Verify actual physical shortcuts from another app. If registration conflicts, use the menu-bar/island alternatives.
+
+Safari is not accepted by the native companion yet. Do not mark an unsigned template build as
+successful Safari pairing. See `docs/MAC_SAFARI_FEASIBILITY.md` for the remaining transport work.
+The native producer list, per-process display bounds, external-recorder visibility and generic
+system-media discovery remain explicit support limits.

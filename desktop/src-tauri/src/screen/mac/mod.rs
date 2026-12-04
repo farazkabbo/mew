@@ -23,6 +23,7 @@ pub mod handoff_crypto;
 pub mod handoff_runtime;
 pub mod indicator;
 pub mod input;
+mod installed_apps;
 pub mod island;
 pub mod media;
 pub mod media_pins;

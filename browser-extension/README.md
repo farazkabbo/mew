@@ -57,11 +57,14 @@ The Node suite runs mocked browser APIs and a synthetic isolated media document.
 
 ## Media-only background discovery
 
-`discover_media` enumerates at most eight normal windows in one approved profile, only active
-tabs with exact site permission, and returns at most four candidates without artwork. It skips
-private/minimized windows and known internal/local-file tabs; malformed identity refuses. It
-rechecks window inventory, documents, connection lifetime and permissions before replying, with
-a 1.5-second extension deadline and the existing 16 KiB frame limit. Native code independently
-maps candidates to visible process/window identities and re-reads the selected exact source.
-This grants no capture/input authority. Inactive tabs and initially minimized/other-Spaces
-windows are not initial discovery sources. Older request shapes retain their focused behavior.
+`discover_media` checks up to eight normal windows, 32 tabs/window and 64 total tabs per
+approved profile. Loaded inactive tabs with exact site permission can supply media. Private,
+minimized, discarded and known internal/local-file contexts are skipped. A window contributes
+one unique playing player or its sole paused player; ambiguous playback refuses. Titles and
+URLs are bounded before snapshot serialization. The operation retains the 1.5-second deadline,
+16 KiB wire frame and maximum four candidates. Native code independently verifies visible
+process/window identity and rereads the selected source.
+
+Media/Control/Artwork can address an exact loaded inactive tab; capture Probe remains
+active-tab-only. Discovery creates no native capture/input grants. Initially minimized and
+other-Spaces windows are outside initial discovery. Reload the extension after updating it.

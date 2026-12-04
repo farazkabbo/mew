@@ -118,19 +118,27 @@ Use a synthetic lesson and a test media page, rather than private browsing data.
 Automated checks are recorded in the branch's verification results. Browser installation,
 real OS focus transitions and playback remain separate manual checks.
 
-## Background discovery (2026-12-03)
+## Background and inactive-tab discovery (2026-12-04)
 
-Opening Music can now discover a unique permitted player in a visible browser window behind
-another app. The media-only `discover_media` operation checks at most eight normal windows per
-profile, only their active tabs and explicitly granted origins. Private/minimized windows and
-internal/local-file tabs are skipped; unknown identity and changed evidence still refuse.
-Native code checks at most eight approved connections under one shared deadline and maps each
-candidate independently to the authenticated process and unique visible native geometry.
-Only a unique playing source, or a sole paused source, is selected and freshly reread.
+Opening Music can discover a permitted player in a visible browser window behind another app,
+including a loaded inactive tab. The media-only `discover_media` operation checks at most eight
+normal windows per profile, 32 tabs per window and 64 total tabs, with explicit origin grants.
+Private/minimized windows and discarded/internal/local-file tabs are skipped. A window yields
+one unique playing source or its sole paused source; competing playback refuses. Titles and
+URLs are bounded before inventory serialization. Native code checks at most eight approved
+connections under one shared deadline and independently verifies each visible native window.
 
-This operation never populates capture bindings or authorizes screen reading/native input.
-Capture's focused-window proof remains separate. Older companions lacking the new operation
-fall back to their original foreground behavior. Discovery does not include inactive tabs or
-initially minimized/other-Spaces windows. A denied/timed-out native player's Automation query
-can still stop the existing combined-provider discovery; grant it or quit that player for the
-browser-only test. No failed media mutation is retried automatically.
+Media/Control/Artwork revalidate the exact window, tab, document and player without activating
+the tab. The capture Probe remains active-tab-only. Media discovery never populates capture
+bindings or authorizes screen reading/input. Initially minimized/other-Spaces windows remain
+outside initial discovery. Older companions retain their original foreground behavior.
+
+Native read-only Automation denial/timeouts no longer prevent browser discovery. The failed
+native provider is suspended for that panel session with an explicit warning; close/reopen
+Music to retry it. Failed media controls are not retried or reclassified as successful reads.
+
+For additional display capture, first establish the exact browser mapping through an explicit
+foreground Ask/media operation. A separate display proof rechecks account, sole approved
+profile, process launch, native window, active tab/document, ordinary AX focus and explicit
+Display/multi-window consent. Focus alone and inactive media tabs do not grant capture. Changed
+geometry, tabs or documents can require repeating the foreground operation.

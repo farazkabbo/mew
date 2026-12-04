@@ -199,7 +199,7 @@ fn retained_stored_current(
     };
     let mut request = owned.frame.request.clone();
     request.issued_at = Instant::now();
-    if !background_sources_current(app, &request) {
+    if !background_sources_for(app, &request, true) {
         return false;
     }
     let frame = owned.frame.clone();
@@ -218,6 +218,7 @@ fn retained_stored_current(
         }
         if let Some(expected) = frame.request.monitor.as_ref() {
             let fresh = monitor_snapshot(
+                app,
                 &frame.target,
                 &frame.displays,
                 &config,
@@ -462,13 +463,15 @@ fn allow_scope(_: &ScreenConfig) -> Result<(), String> {
     Ok(())
 }
 fn monitor_snapshot(
+    app: &AppHandle,
     target: &Target,
     displays: &[Display],
     config: &ScreenConfig,
     allowed: Option<&[Target]>,
     deadline: Instant,
 ) -> Result<pipeline::Monitor, String> {
-    super::display_policy::snapshot(target, displays, config, allowed, deadline)
+    let candidates = super::browser_bridge::display_candidates(app);
+    super::display_policy::snapshot(target, displays, config, allowed, &candidates, deadline)
 }
 fn filter_monitor(
     app: &AppHandle,
@@ -476,17 +479,55 @@ fn filter_monitor(
     generation: u64,
 ) -> bool {
     monitor.as_mut().is_none_or(|m| {
-        super::display_policy::filter_browsers(m, generation, &|| {
-            current_config(app, generation).is_ok()
+        let Some(primary) = m.approved.first().cloned() else {
+            return false;
+        };
+        let current = || current_config(app, generation).is_ok();
+        super::display_policy::filter_browsers(m, generation, &current, &|source, deadline| {
+            super::browser_bridge::display_capture_probe(
+                app, &primary, source, generation, deadline, &current,
+            )
         })
     })
 }
 fn background_sources_current(app: &AppHandle, request: &Request) -> bool {
+    background_sources_for(app, request, false)
+}
+/// Only the already-verified retained-frame path may request stored metadata evidence. The
+/// capture sampler always calls background_sources_current, which requires foreground intent.
+fn background_sources_for(app: &AppHandle, request: &Request, stored_metadata: bool) -> bool {
+    let current = || {
+        current_config(app, request.generation).is_ok()
+            && request.issued_at.elapsed() < request.timeout
+    };
     request.monitor.as_ref().is_none_or(|m| {
-        super::display_policy::browsers_current(m, &request.target, request.generation, &|| {
-            current_config(app, request.generation).is_ok()
-                && request.issued_at.elapsed() < request.timeout
-        })
+        super::display_policy::browsers_current(
+            m,
+            &request.target,
+            request.generation,
+            &current,
+            &|source, deadline| {
+                if stored_metadata {
+                    super::browser_bridge::display_stored_probe(
+                        app,
+                        &request.target,
+                        source,
+                        request.generation,
+                        deadline,
+                        &current,
+                    )
+                } else {
+                    super::browser_bridge::display_capture_probe(
+                        app,
+                        &request.target,
+                        source,
+                        request.generation,
+                        deadline,
+                        &current,
+                    )
+                }
+            },
+        )
     })
 }
 
@@ -545,6 +586,72 @@ pub(crate) fn target_is_current_main(app: &AppHandle, expected: &Target, generat
     capture::permission_granted()
         && privacy::accessibility_trusted()
         && discover().is_ok_and(|(actual, _)| actual == *expected)
+}
+
+/// New display capture authority requires the original foreground source and explicit local
+/// multi-window consent. It is separate from retained Card/Draw metadata ownership.
+pub(crate) fn display_capture_target_current_main(
+    app: &AppHandle,
+    primary: &Target,
+    source: &Target,
+    generation: u64,
+) -> bool {
+    display_source_current_main(app, primary, source, generation, target_is_current_main)
+}
+/// Metadata-only companion revalidation for an already-owned redacted Circle frame. This
+/// function cannot acquire pixels or be used by the normal capture sampler.
+pub(crate) fn display_stored_target_current_main(
+    app: &AppHandle,
+    primary: &Target,
+    source: &Target,
+    generation: u64,
+) -> bool {
+    display_source_current_main(app, primary, source, generation, stored_target_current_main)
+}
+fn display_source_current_main(
+    app: &AppHandle,
+    primary: &Target,
+    source: &Target,
+    generation: u64,
+    primary_current: fn(&AppHandle, &Target, u64) -> bool,
+) -> bool {
+    let Ok(config) = current_config(app, generation) else {
+        return false;
+    };
+    if unsafe { pthread_main_np() } == 0
+        || !config.privacy.mac_multi_window
+        || config.privacy.ask_scope != CaptureScope::Monitor
+        || primary.process.pid == source.process.pid
+        || !crate::browser_companion_auth::browser_identifier(&source.process.bundle_id)
+        || app_policy::blocked_app(&source.process.bundle_id, &config.privacy.blocked_apps)
+            .is_some()
+        || !primary_current(app, primary, generation)
+        || privacy::process_identity(source.process.pid).as_ref() != Some(&source.process)
+    {
+        return false;
+    }
+    let focus = privacy::companion_focus(&source.process, true);
+    let expected = primary.quartz_points;
+    let display = target::displays().and_then(|displays| {
+        displays.into_iter().find(|display| {
+            display.points.contains(target::Point {
+                x: expected.x + expected.width / 2.,
+                y: expected.y + expected.height / 2.,
+            })
+        })
+    });
+    let on_display = display.is_some_and(|display| {
+        let a = source.quartz_points;
+        let b = display.points;
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    });
+    on_display
+        && focus.focus == crate::screen::privacy::Focus::Ordinary
+        && binding::focused_window_matches(source.process.pid, source.quartz_points)
+        && target::visible_windows().is_some_and(|windows| unique_window(source, &windows))
+        && privacy::process_identity(source.process.pid).as_ref() == Some(&source.process)
+        && current_config(app, generation).is_ok_and(|latest| latest.privacy == config.privacy)
+        && primary_current(app, primary, generation)
 }
 
 /// Already-captured-frame grant while the student types into the exact bundled Circle card.
@@ -700,6 +807,7 @@ fn sample(
         let (actual, actual_displays) = discover()?;
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
             Some(monitor_snapshot(
+                app,
                 &actual,
                 &actual_displays,
                 &config,
@@ -752,6 +860,7 @@ fn sample(
         let (after, after_displays) = discover()?;
         if req.monitor.is_some()
             && Some(monitor_snapshot(
+                app,
                 &after,
                 &after_displays,
                 &config,
@@ -821,7 +930,7 @@ pub fn capture_window(
         let (target, displays) = discover()?;
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
             Some(monitor_snapshot(
-                &target, &displays, &config, None, deadline,
+                app, &target, &displays, &config, None, deadline,
             )?)
         } else {
             None
@@ -973,7 +1082,7 @@ pub fn is_target_current(app: &AppHandle, target: &Target, generation: u64) -> b
         }
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
             Some(monitor_snapshot(
-                &actual, &displays, &config, None, deadline,
+                app, &actual, &displays, &config, None, deadline,
             )?)
         } else {
             None
