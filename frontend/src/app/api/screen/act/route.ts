@@ -1,8 +1,10 @@
 import { ScreenActRequest } from "@mew/shared";
 import { NextResponse } from "next/server";
 
+import { reserveAgentTask } from "@/server/agent-tasks";
 import { requireDevice } from "@/server/device-auth";
 import { geminiEnv } from "@/server/env";
+import { flagOn } from "@/server/flags";
 import { handle, readJson } from "@/server/http";
 import { assertJpeg } from "@/server/jpeg";
 import { requireAllowance } from "@/server/question-gate";
@@ -30,6 +32,23 @@ export const POST = handle(async (request: Request) => {
   const body = await readJson(request, ScreenActRequest, MAX_BODY_BYTES);
   assertJpeg(body.image.jpeg);
   geminiEnv();
-  const reply = await actOnScreen(body, device.language, request.signal);
-  return NextResponse.json(reply, { headers: { "Cache-Control": "no-store" } });
+  // WS-8 (BILLING on): a run's first step reserves one agent task; refunded if it fails.
+  const first = body.history.length === 0 && !body.plan;
+  const task =
+    first && (await flagOn("billing", device.userId))
+      ? await reserveAgentTask(device.userId)
+      : null;
+  try {
+    const reply = await actOnScreen(body, device.language, request.signal);
+    await task?.finish();
+    return NextResponse.json(reply, {
+      headers: {
+        "Cache-Control": "no-store",
+        ...(task && { "X-Neb-Tasks-Left": String(task.remaining) }),
+      },
+    });
+  } catch (error) {
+    await task?.refund();
+    throw error;
+  }
 });
