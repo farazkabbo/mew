@@ -33,6 +33,10 @@ const isDeviceRoute = createRouteMatcher([
   // (cron secret). Every route checks who's asking itself: member routes need a session.
   "/api/handoff(.*)",
   "/api/handoffs/purge",
+  // PR reminders (WS-4): the desktop app (device token) or a session, checked in the route.
+  "/api/github/reviews",
+  "/api/github/walkthrough",
+  "/api/github/connection",
   // Clerk's own webhooks: signed with Svix, checked inside the route.
   "/api/webhooks/clerk",
 ]);
