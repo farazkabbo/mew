@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "@clerk/nextjs": "7.9.16",
-    "@google/genai": "2.26.0",
+    "@google/genai": "3.6.1",
     "@huggingface/transformers": "4.3.0",
     "@mew/ink": "workspace:*",
     "@mew/shared": "workspace:*",
