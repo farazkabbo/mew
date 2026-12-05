@@ -63,3 +63,7 @@ export * from "./tutor";
 export * from "./ui/tokens";
 export * from "./voice";
 export * from "./handoff";
+export * from "./agent-shell";
+export * from "./redact";
+export * from "./pr-reminders";
+export * from "./plans";
