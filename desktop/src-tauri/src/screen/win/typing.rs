@@ -97,6 +97,8 @@ pub struct Typist {
     window: isize,
     /// The state of a small random generator (the pauses vary a little, like a person's).
     roll: u32,
+    /// Where the student's mouse was: moving it stops the typing (master plan rule 1).
+    mouse: crate::screen::stop::MouseWatch,
 }
 
 impl Typist {
@@ -115,6 +117,7 @@ impl Typist {
         Ok(Self {
             window,
             roll: seed | 1,
+            mouse: crate::screen::stop::MouseWatch::from(super::input::cursor(), 96),
         })
     }
 
@@ -127,6 +130,9 @@ impl Typist {
             }
             // SAFETY: as above.
             if unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } as u16 & 0x8001 != 0 {
+                return Typed::Cancelled;
+            }
+            if self.mouse.moved(super::input::cursor()) {
                 return Typed::Cancelled;
             }
             // A shortcut of the student's own, part way through: wait for it to end.

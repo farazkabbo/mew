@@ -15,6 +15,7 @@
 //! - `settings`: the local settings (I).
 
 pub mod catch;
+pub mod copilot;
 pub mod doit;
 pub mod engine;
 pub mod euro;
@@ -28,6 +29,8 @@ pub mod recipe;
 pub mod rename;
 pub mod rename_rule;
 pub mod replay;
+pub mod routine;
+pub mod run_replay;
 pub mod scene;
 pub mod settings;
 pub mod settings_uri;

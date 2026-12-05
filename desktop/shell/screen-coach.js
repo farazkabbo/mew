@@ -294,6 +294,7 @@ function renderCursor(view) {
     radio.checked = radio.value === cursor.guidance;
   }
   $("cursor-voice").checked = cursor.voice;
+  $("cursor-step").checked = cursor.stepByStep;
   $("cursor-debug").checked = cursor.debug;
   $("cursor-record").checked = cursor.recordTraces;
   $("cursor-counts").replaceChildren(
@@ -339,6 +340,9 @@ for (const radio of document.querySelectorAll('input[name="guidance"]')) {
 }
 $("cursor-voice").addEventListener("change", (event) =>
   saveCursor({ voice: event.target.checked }),
+);
+$("cursor-step").addEventListener("change", (event) =>
+  saveCursor({ stepByStep: event.target.checked }),
 );
 $("cursor-debug").addEventListener("change", (event) =>
   saveCursor({ debug: event.target.checked }),

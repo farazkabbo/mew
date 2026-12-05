@@ -54,6 +54,7 @@
 //! `pipeline.rs` (one capture, step by step), then `ask.rs` (asking about it), then
 //! `annotate.rs` and `clip.rs`.
 
+pub mod action_log;
 pub mod base64;
 pub mod circle_protocol;
 pub mod circle_steps;
@@ -80,6 +81,8 @@ pub mod raster;
 pub mod screen_text;
 pub mod secret;
 pub mod source;
+pub mod stop;
+pub mod text_first;
 pub mod tray_badge;
 pub mod walkthrough;
 pub mod watch;
