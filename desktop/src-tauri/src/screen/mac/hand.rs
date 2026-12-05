@@ -99,16 +99,12 @@ fn settings_current(app: &AppHandle, t: Ticket) -> bool {
         return false;
     };
     let (c, reset) = runtime.snapshot();
-    if reset
-        || !c.is_on()
-        || c.paused
-        || !c.privacy.let_neb_click
-        || !c.privacy.show_in_captures
-        || runtime.generation.load(Ordering::Acquire) != t.generation
-    {
-        return false;
-    }
-    true
+    !reset
+        && c.is_on()
+        && !c.paused
+        && c.privacy.let_neb_click
+        && c.privacy.show_in_captures
+        && runtime.generation.load(Ordering::Acquire) == t.generation
 }
 fn local_current(app: &AppHandle, t: Ticket) -> bool {
     settings_current(app, t)

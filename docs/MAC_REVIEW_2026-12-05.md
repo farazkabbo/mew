@@ -60,3 +60,13 @@ Signing, notarization, final archive generation and signed updates require owner
 The current source still has the explicit native producer/display/media limits in
 [MAC_PARITY.md](MAC_PARITY.md). Unwired upstream routine/replay/Hub UIs remain unwired on both
 platforms. See [the latest main map](MAC_MAIN_SYNC_2026-12-05.md) for each incoming workstream.
+
+## CI follow-up
+
+On `b43d187`, the full browser CI suite passed (128 passed, two skipped), as did Windows
+native, Python, TypeScript and secret scanning. Both Mac architectures passed all 662 app and
+14 helper tests, then CI's Rust 1.100 Clippy flagged a needless boolean guard. The local
+Homebrew compiler is Rust 1.96.1 and did not flag that style. The guard now directly combines
+the same consent, pause and generation predicates; no check was removed or relaxed. Native
+tests and local strict Clippy were rerun after the correction. The latest-head CI outcome is
+recorded in the PR rather than assumed from this earlier run.
