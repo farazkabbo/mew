@@ -1,6 +1,7 @@
 import "server-only";
 
 import { GoogleGenAI } from "@google/genai";
+import { redact, redactedTotal } from "@mew/shared";
 import { z } from "zod";
 
 import { geminiEnv } from "./env";
@@ -175,16 +176,32 @@ function gemini(): GoogleGenAI {
  * Parameters shared by every call. Interactions are never stored by the API (`store: false`):
  * transcripts and handwriting are student data.
  */
+/**
+ * Text leaving for the model, through the one redaction choke point (master plan rule 5): keys,
+ * tokens, emails and card numbers are replaced. Counts only are logged, never the text.
+ */
+export function outbound(text: string, purpose: string): string {
+  const { text: clean, counts } = redact(text);
+  const hidden = redactedTotal(counts);
+  if (hidden > 0) {
+    console.info(
+      `[redact] ${purpose}: ${counts.secret} secret, ${counts.email} email, ${counts.card} card`,
+    );
+  }
+  return clean;
+}
+
 function params(request: StructuredRequest<unknown>) {
+  const purpose = request.purpose ?? "model";
   return {
     model: request.model,
     system_instruction: request.system,
     input:
       typeof request.input === "string"
-        ? request.input
+        ? outbound(request.input, purpose)
         : request.input.map((part) =>
             part.type === "text"
-              ? part
+              ? { ...part, text: outbound(part.text, purpose) }
               : {
                   type: "image" as const,
                   data: part.base64,

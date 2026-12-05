@@ -3,6 +3,7 @@ import "server-only";
 import {
   NEB_LANGUAGES,
   type NebLanguage,
+  redact,
   SCRIBE_REALTIME_URL,
   type SttSession,
   TTS_SAMPLE_RATE,
@@ -69,7 +70,8 @@ export async function streamSpeech(
       method: "POST",
       headers: { "xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
-        text,
+        // Through the one outbound choke point (master plan rule 5).
+        text: redact(text).text,
         model_id: NEB_LANGUAGES[language].ttsModel ?? ELEVENLABS_TTS_MODEL,
         ...(language !== "en" && { language_code: language }),
       }),

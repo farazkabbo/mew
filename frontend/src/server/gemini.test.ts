@@ -283,3 +283,13 @@ describe("fallback model when the main one is overloaded or out of quota", () =>
     expect(create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the outbound redaction choke point", () => {
+  it("hides keys, emails and cards in text sent to the model, and nothing else", async () => {
+    const { outbound } = await import("./gemini");
+    expect(
+      outbound("email ada@example.com, key ghp_abcdefghijklmnopqrstuvwxyz0123456789", "t"),
+    ).toBe("email [hidden email], key [hidden secret]");
+    expect(outbound("Solve 2x + 3 = 7", "t")).toBe("Solve 2x + 3 = 7");
+  });
+});
