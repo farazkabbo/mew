@@ -226,8 +226,15 @@ pub struct Server {
     socket_inode: u64,
     state: Mutex<State>,
     clients: AtomicUsize,
+    safari: Mutex<safari::Endpoint>,
 }
 impl Server {
+    pub fn safari_status(&self) -> safari::Status {
+        self.safari
+            .lock()
+            .map(|endpoint| endpoint.status())
+            .unwrap_or_default()
+    }
     pub fn pending(&self) -> Vec<PendingPair> {
         let Ok(state) = self.state.lock() else {
             return vec![];
@@ -577,6 +584,8 @@ mod tests {
     }
 }
 
+#[path = "safari.rs"]
+mod safari;
 #[path = "transport.rs"]
 mod transport;
 pub use transport::start;

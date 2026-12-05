@@ -53,6 +53,7 @@ unsafe extern "C" {
     fn CFDictionarySetValue(dict: Cf, key: Cf, value: Cf);
     fn CFDictionaryGetValue(dict: Cf, key: Cf) -> Cf;
     fn CFArrayGetCount(array: Cf) -> isize;
+    fn CFArrayGetTypeID() -> usize;
     fn CFArrayGetValueAtIndex(array: Cf, index: isize) -> Cf;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
@@ -68,6 +69,8 @@ unsafe extern "C" {
     fn SecCodeCopySigningInformation(code: Cf, flags: u32, out: *mut Cf) -> i32;
     fn SecRequirementCreateWithString(text: Cf, flags: u32, out: *mut Cf) -> i32;
     fn SecCertificateCopySubjectSummary(certificate: Cf) -> Cf;
+    fn SecTaskCreateFromSelf(allocator: Cf) -> Cf;
+    fn SecTaskCopyValueForEntitlement(task: Cf, entitlement: Cf, error: *mut Cf) -> Cf;
 }
 struct Owned(Cf);
 impl Drop for Owned {
@@ -145,6 +148,9 @@ struct Signature {
     signer: Option<String>,
 }
 fn signature(pid: i32, apple_anchor: bool) -> io::Result<Signature> {
+    signature_rule(pid, apple_anchor.then_some("anchor apple generic"))
+}
+fn signature_rule(pid: i32, rule: Option<&str>) -> io::Result<Signature> {
     unsafe {
         let number = Owned(CFNumberCreate(
             std::ptr::null(),
@@ -166,16 +172,16 @@ fn signature(pid: i32, apple_anchor: bool) -> io::Result<Signature> {
             return Err(denied());
         }
         let code = Owned(code);
-        let rule = "anchor apple generic";
+        let rule_text_value = rule.unwrap_or("");
         let rule_text = Owned(CFStringCreateWithBytes(
             std::ptr::null(),
-            rule.as_ptr(),
-            rule.len() as isize,
+            rule_text_value.as_ptr(),
+            rule_text_value.len() as isize,
             0x08000100,
             0,
         ));
         let mut requirement = std::ptr::null();
-        if apple_anchor && SecRequirementCreateWithString(rule_text.0, 0, &mut requirement) != 0 {
+        if rule.is_some() && SecRequirementCreateWithString(rule_text.0, 0, &mut requirement) != 0 {
             return Err(denied());
         }
         let requirement = Owned(requirement);
@@ -278,8 +284,36 @@ pub struct BrowserPeer {
     pub signer: String,
     start: [u64; 2],
     path: PathBuf,
+    relay: Process,
 }
+impl BrowserPeer {
+    #[allow(dead_code)] // Only the desktop Safari listener emits optional wake hints.
+    pub fn safari_wake_target(&self) -> Option<(i32, u64)> {
+        if !safari_browser_identifier(&self.identifier) || self.start[1] >= 1_000_000 {
+            return None;
+        }
+        let launch = self.start[0]
+            .checked_mul(1000)?
+            .checked_add(self.start[1] / 1000)?;
+        (launch > 0).then_some((self.pid, launch))
+    }
+}
+#[allow(dead_code)] // The classic helper uses only its narrower parent-browser role.
 pub fn browser_identifier(id: &str) -> bool {
+    relay_browser_identifier(id) || safari_browser_identifier(id)
+}
+fn safari_browser_identifier(id: &str) -> bool {
+    matches!(id, "com.apple.Safari" | "com.apple.SafariTechnologyPreview")
+}
+fn safari_launch_matches(start: [u64; 2], reported_ms: u64) -> bool {
+    if start[0] == 0 || start[1] >= 1_000_000 || reported_ms == 0 {
+        return false;
+    }
+    let actual_ms = u128::from(start[0]) * 1000 + u128::from(start[1]) / 1000;
+    // NSRunningApplication's floating Date may round across the adjacent millisecond.
+    actual_ms.abs_diff(u128::from(reported_ms)) <= 1
+}
+fn relay_browser_identifier(id: &str) -> bool {
     matches!(
         id,
         "com.google.Chrome"
@@ -310,7 +344,7 @@ pub fn authenticate_host(socket: &UnixStream) -> io::Result<BrowserPeer> {
     )?;
     let browser = process(helper.parent)?;
     let signed = signature(browser.pid, true)?;
-    if !browser_identifier(&signed.identifier) || process(browser.pid)? != browser {
+    if !relay_browser_identifier(&signed.identifier) || process(browser.pid)? != browser {
         return Err(denied());
     }
     Ok(BrowserPeer {
@@ -320,15 +354,179 @@ pub fn authenticate_host(socket: &UnixStream) -> io::Result<BrowserPeer> {
         signer: signed.signer.ok_or_else(denied)?,
         start: browser.start,
         path: browser.path,
+        relay: helper,
     })
+}
+/// Safari's app extension is not a browser-spawned native-messaging helper. Only this exact
+/// embedded executable, signature and publisher may use the separate App Group endpoint.
+#[allow(dead_code)] // This authentication source is also compiled into the classic helper.
+pub fn authenticate_safari_extension(socket: &UnixStream) -> io::Result<()> {
+    own_peer(
+        socket,
+        "../PlugIns/NebSafariExtension.appex/Contents/MacOS/NebSafariExtension",
+        &["app.mew.desktop.safari"],
+    )?;
+    Ok(())
+}
+#[allow(dead_code)] // The classic helper never authenticates a Safari host.
+pub fn authenticate_safari_browser(
+    socket: &UnixStream,
+    pid: i32,
+    launch_unix_ms: u64,
+) -> io::Result<BrowserPeer> {
+    let relay = own_peer(
+        socket,
+        "../PlugIns/NebSafariExtension.appex/Contents/MacOS/NebSafariExtension",
+        &["app.mew.desktop.safari"],
+    )?;
+    let browser = process(pid)?;
+    if !safari_launch_matches(browser.start, launch_unix_ms) {
+        return Err(denied());
+    }
+    // `anchor apple generic` also permits third-party Developer ID code. Safari must be
+    // Apple platform code with an exact identifier, independently of extension claims.
+    let signed = signature_rule(pid, Some("anchor apple and (identifier \"com.apple.Safari\" or identifier \"com.apple.SafariTechnologyPreview\")"))?;
+    if !safari_browser_identifier(&signed.identifier)
+        || process(pid)? != browser
+        || process(relay.pid)? != relay
+    {
+        return Err(denied());
+    }
+    Ok(BrowserPeer {
+        pid,
+        identifier: signed.identifier,
+        team: signed.team.unwrap_or_else(|| "APPLE_PLATFORM".into()),
+        signer: signed.signer.unwrap_or_else(|| "Apple platform".into()),
+        start: browser.start,
+        path: browser.path,
+        relay,
+    })
+}
+#[allow(dead_code)] // Only the main app creates a Safari App Group listener.
+pub fn require_app_group(group: &str) -> io::Result<()> {
+    let own = process(unsafe { getpid() })?;
+    let signed = signature(own.pid, !cfg!(debug_assertions))?;
+    if !matches!(
+        signed.identifier.as_str(),
+        "app.mew.desktop" | "mew-desktop"
+    ) || !group_name_allowed(group, signed.team.as_deref(), cfg!(debug_assertions))
+    {
+        return Err(denied());
+    }
+    let task = Owned(unsafe { SecTaskCreateFromSelf(std::ptr::null()) });
+    let key = b"com.apple.security.application-groups";
+    let key = Owned(unsafe {
+        CFStringCreateWithBytes(
+            std::ptr::null(),
+            key.as_ptr(),
+            key.len() as isize,
+            0x08000100,
+            0,
+        )
+    });
+    if task.0.is_null() || key.0.is_null() {
+        return Err(denied());
+    }
+    let groups =
+        Owned(unsafe { SecTaskCopyValueForEntitlement(task.0, key.0, std::ptr::null_mut()) });
+    if groups.0.is_null() || unsafe { CFGetTypeID(groups.0) != CFArrayGetTypeID() } {
+        return Err(denied());
+    }
+    let count = unsafe { CFArrayGetCount(groups.0) };
+    if !(1..=16).contains(&count)
+        || !(0..count)
+            .any(|i| text(unsafe { CFArrayGetValueAtIndex(groups.0, i) }).as_deref() == Some(group))
+        || process(own.pid)? != own
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+fn group_name_allowed(group: &str, team: Option<&str>, development: bool) -> bool {
+    if group.is_empty()
+        || group.len() > 96
+        || group
+            .bytes()
+            .any(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'.' | b'-'))
+    {
+        return false;
+    }
+    match team {
+        Some(team) if !team.is_empty() => {
+            group.starts_with(&format!("{team}.")) && group.len() > team.len() + 1
+        }
+        None => development && group.starts_with("group.app.mew.desktop."),
+        _ => false,
+    }
 }
 #[allow(dead_code)] // Shared source: each executable uses the opposite peer-verification entrypoint.
 pub fn browser_alive(peer: &BrowserPeer) -> bool {
     process(peer.pid).is_ok_and(|p| p.start == peer.start && p.path == peer.path)
+        && process(peer.relay.pid).is_ok_and(|relay| relay == peer.relay)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn safari_identity_does_not_relax_classic_browser_parent_authentication() {
+        for id in ["com.apple.Safari", "com.apple.SafariTechnologyPreview"] {
+            assert!(browser_identifier(id));
+            assert!(!relay_browser_identifier(id));
+        }
+        assert!(!safari_browser_identifier("com.apple.Safari.fake"));
+        assert!(relay_browser_identifier("com.google.Chrome"));
+    }
+    #[test]
+    fn safari_host_launch_is_integer_bounded_and_cannot_inherit_a_reused_pid() {
+        assert!(safari_launch_matches(
+            [1_800_000_000, 123_456],
+            1_800_000_000_123
+        ));
+        assert!(safari_launch_matches(
+            [1_800_000_000, 123_456],
+            1_800_000_000_122
+        ));
+        assert!(!safari_launch_matches(
+            [1_800_000_000, 123_456],
+            1_800_000_000_125
+        ));
+        assert!(!safari_launch_matches(
+            [1_800_000_001, 123_456],
+            1_800_000_000_123
+        ));
+        assert!(!safari_launch_matches([0, 0], 0));
+        assert!(!safari_launch_matches([1, 1_000_000], 1000));
+    }
+    #[test]
+    fn app_group_policy_requires_owner_team_and_never_infers_development_from_missing_team() {
+        assert!(group_name_allowed(
+            "TEAM123456.app.mew.desktop.shared",
+            Some("TEAM123456"),
+            false
+        ));
+        assert!(!group_name_allowed(
+            "OTHER12345.app.mew.desktop.shared",
+            Some("TEAM123456"),
+            true
+        ));
+        assert!(!group_name_allowed(
+            "TEAM123456.evil/../shared",
+            Some("TEAM123456"),
+            false
+        ));
+        assert!(!group_name_allowed(
+            "group.app.mew.desktop.safari.development",
+            None,
+            false
+        ));
+        assert!(group_name_allowed(
+            "group.app.mew.desktop.safari.development",
+            None,
+            true
+        ));
+        assert!(!group_name_allowed("group.some.other.app", None, true));
+        assert!(!group_name_allowed(&"x".repeat(97), None, true));
+    }
     #[test]
     fn matching_publisher_is_required_and_adhoc_is_development_only() {
         assert!(same_publisher(Some("TEAM"), Some("TEAM"), false));

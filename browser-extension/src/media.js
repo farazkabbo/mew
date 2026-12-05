@@ -58,6 +58,12 @@ export async function isolatedMedia(command) {
     state.ids.set(element, { source, sourceObject, metadataKey, id: mediaId });
   }
   if (command.operation === "control") {
+    // Safari's native broker deadline survives delayed background-script injection.
+    if (
+      command.deadlineUnixMs !== undefined &&
+      (!Number.isSafeInteger(command.deadlineUnixMs) || Date.now() >= command.deadlineUnixMs)
+    )
+      return { error: "changed" };
     if (!token(command.mediaId) || command.mediaId !== mediaId) return { error: "changed" };
     if (!["play", "pause"].includes(command.action)) return { error: "unsupported" };
     if (command.action === "play") {

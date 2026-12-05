@@ -274,6 +274,10 @@
                     <option value="corrections_only">Corrections only</option>
                   </select></label
                 >
+                <label
+                  ><input id="cursor-step" type="checkbox" /> Step by step: ask Next before each
+                  action</label
+                >
                 <label><input id="cue-voice" type="checkbox" /> Speak cursor corrections</label>
               </div>
               <div data-mac-page="more">
@@ -357,6 +361,7 @@
           <button id="browser-uninstall" type="button">Remove local browser connection</button>
           <button id="browser-refresh" type="button">Refresh browser profiles</button>
           <p id="browser-state" role="status">Refresh to inspect paired browser profiles.</p>
+          <p id="safari-state" role="status">Refresh to check the bundled Safari connection.</p>
           <div id="browser-profiles"></div>
         </section>
         <section data-mac-page="talk">

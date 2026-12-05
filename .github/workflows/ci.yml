@@ -123,6 +123,8 @@ jobs:
         run: |
           sh desktop/src-tauri/native/macos/tests/verify.sh
           sh desktop/src-tauri/native/macos/tests/verify_browser_auth.sh
+          sh desktop/src-tauri/native/macos/tests/verify_safari_auth.sh
+          node --test browser-extension/test/safari-swift.test.mjs
 
   secrets:
     runs-on: ubuntu-latest

@@ -1,5 +1,6 @@
 import { createBridge, NATIVE_HOST, randomId } from "./bridge.js";
 import { syncMediaActionHooks } from "./media-session-grants.js";
+import { safariNativeRuntime } from "./safari-native.js";
 export function installBackground(
   api,
   { target = "chromium", schedule = setTimeout, cancelSchedule = clearTimeout } = {},
@@ -8,6 +9,10 @@ export function installBackground(
     reconnectTimer = null,
     connectionEpoch = 0;
   const queues = new WeakMap();
+  const native =
+    target === "safari"
+      ? safariNativeRuntime(api.runtime, { schedule, cancel: cancelSchedule })
+      : api.runtime;
   const ready = (async () => {
     const saved = await api.storage.local.get(["profileId", "pairRequested"]);
     const profileId = /^[0-9a-f]{32}$/.test(saved.profileId ?? "") ? saved.profileId : randomId();
@@ -35,23 +40,21 @@ export function installBackground(
   }
   async function sendNative(message, selectedPort) {
     if (port !== selectedPort) return;
-    if (target === "safari") {
-      const reply = await api.runtime.sendNativeMessage(NATIVE_HOST, message);
-      if (reply?.type === "request" && selectedPort === port) enqueue(reply, selectedPort);
-    } else selectedPort.postMessage(message);
+    await selectedPort.postMessage(message);
   }
-  function enqueue(message, selectedPort) {
+  function enqueue(message, selectedPort, deadlineUnixMs) {
     // Do not execute queued controls from a disconnected connection, or overlap native actions.
     const next = (queues.get(selectedPort) ?? Promise.resolve())
       .catch(() => undefined)
       .then(async () => {
         if (port !== selectedPort || message?.type !== "request") return;
         const state = await ready;
-        const response = await state.bridge.handle(message);
+        const response = await state.bridge.handle(message, { deadlineUnixMs });
         if (port === selectedPort) await sendNative(response, selectedPort);
       })
       .catch(() => undefined);
     queues.set(selectedPort, next);
+    return next;
   }
   async function connect(explicitPair = false) {
     const state = await ready;
@@ -65,13 +68,15 @@ export function installBackground(
     state.bridge.reset();
     connectionEpoch++;
     if (
-      typeof api.runtime.connectNative !== "function" ||
+      typeof native.connectNative !== "function" ||
       (target === "safari" && typeof api.runtime.sendNativeMessage !== "function")
     )
       throw new Error("Native messaging is unavailable.");
-    const selectedPort = api.runtime.connectNative(NATIVE_HOST);
+    const selectedPort = native.connectNative(NATIVE_HOST);
     port = selectedPort;
-    selectedPort.onMessage.addListener((message) => enqueue(message, selectedPort));
+    selectedPort.onMessage.addListener((message, deadlineUnixMs) =>
+      enqueue(message, selectedPort, deadlineUnixMs),
+    );
     selectedPort.onDisconnect.addListener(() => {
       if (port !== selectedPort) return;
       port = null;

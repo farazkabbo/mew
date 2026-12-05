@@ -1,5 +1,8 @@
 # Mac continuation review — 2026-12-02
 
+This is a historical review. Safari source and the latest main sync are updated in
+[the current parity ledger](MAC_PARITY.md) and [December 5 sync map](MAC_MAIN_SYNC_2026-12-05.md).
+
 ## Scope and baseline
 
 The branch includes `origin/main` through `07bcb37` (merge `e275d69`). This review covers the

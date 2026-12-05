@@ -14,3 +14,9 @@ xcrun swiftc -target "$target" "$out/capture.o" "$out/ffi.o" -framework CoreText
 # Cross-compile the production bridge too; no test hooks/capture execution.
 xcrun swiftc -parse-as-library -O -target x86_64-apple-macosx14.0 \
   -module-cache-path "$out/modules-intel" -emit-object "$base/ScreenCapture.swift" -o "$out/intel.o"
+# Optional Safari wake guard: synthetic identity/deadline policy and bounded admission only.
+xcrun swiftc -target "$target" -module-cache-path "$out/modules" \
+  "$base/SafariWake.swift" "$base/tests/safari_wake.swift" -o "$out/safari-wake"
+"$out/safari-wake"
+xcrun swiftc -parse-as-library -target x86_64-apple-macosx14.0 \
+  -module-cache-path "$out/modules-intel" -emit-object "$base/SafariWake.swift" -o "$out/wake-intel.o"

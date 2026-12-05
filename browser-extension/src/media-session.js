@@ -102,6 +102,11 @@ export async function sessionMedia(command) {
       canNext: typeof bridge.query("nexttrack") === "function",
       canPrevious: typeof bridge.query("previoustrack") === "function",
     };
+  if (
+    command.deadlineUnixMs !== undefined &&
+    (!Number.isSafeInteger(command.deadlineUnixMs) || Date.now() >= command.deadlineUnixMs)
+  )
+    return { error: "changed" };
   const action =
     command.action === "next"
       ? "nexttrack"

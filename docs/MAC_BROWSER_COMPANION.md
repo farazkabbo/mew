@@ -82,14 +82,18 @@ not establish that every installed player version behaves identically.
 
 ## Safari boundary
 
-The Safari build is extension source, not a working Safari installation. Safari routes native
-messages through its containing app extension. The signed native Safari handler, containing-app
-packaging and transport integration still need implementation and verification. Safari release
-configuration is blocked until an Apple Developer team is available. Apple describes the
-[containing-app native messaging path](https://developer.apple.com/documentation/safariservices/messaging-between-the-app-and-javascript-in-a-safari-web-extension)
-and [Developer Program distribution requirement](https://developer.apple.com/documentation/safariservices/safari-web-extensions). A Chromium or
-Firefox native-host manifest does not provide this. Do not mark Safari parity complete because
-the JavaScript bundle builds.
+Safari has a native containing extension, an authenticated App Group socket listener, shared
+JavaScript readers and a packaging script. It uses OS-provided host/profile identity and the
+existing explicit pairing policy. Chrome/Brave/Edge and Firefox retain their own native-host path.
+See [Safari architecture and build evidence](MAC_SAFARI_FEASIBILITY.md) and
+[packaging instructions](../browser-extension/safari/README.md).
+
+The default app build leaves Safari unconfigured. Production needs the owner's Developer Team,
+matching signing identity and App Group. Development-only ad-hoc compilation is supported, but
+does not prove group access or installed Safari behavior. Pairing, profiles, suspension, private
+windows and actual media/capture still need acceptance with the final artifact. The optional
+data-free wake hint must never launch an unverified browser; nondefault/suspended Safari may
+require reopening its extension. An already dispatched website operation cannot be rolled back.
 
 ## Manual acceptance
 

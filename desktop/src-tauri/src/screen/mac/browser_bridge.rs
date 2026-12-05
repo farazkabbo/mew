@@ -337,7 +337,7 @@ pub fn mac_browser_companion(
         SettingsAction::Revoke { id } => bridge.server.revoke_pairing(&id).map_err(|_| "Couldn't revoke this browser profile.")?,
     }
     Ok(
-        serde_json::json!({ "pending": bridge.server.pending(), "connections": bridge.server.status(), "pairings": bridge.server.pairings() }),
+        serde_json::json!({ "pending": bridge.server.pending(), "connections": bridge.server.status(), "pairings": bridge.server.pairings(), "safari": bridge.server.safari_status() }),
     )
 }
 

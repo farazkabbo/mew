@@ -20,6 +20,13 @@ endpoint. The checked-in release overlay only enables artifact creation. For exa
 pnpm exec tauri build --target aarch64-apple-darwin --config src-tauri/tauri.macos.conf.json --config src-tauri/tauri.macos.release.conf.json --config /path/to/approved-updater-config.json
 ```
 
+If including Safari, build the app first, then embed and sign the companion using
+`browser-extension/safari/README.md` **before** creating the final DMG or updater archive.
+The optional packaging script modifies the app; it does not regenerate an existing DMG,
+archive or updater signature. Any artifacts created before that step must be regenerated
+from the final signed app, then notarized and verified as applicable. Never publish the old
+archive alongside a separately modified app.
+
 Repeat for `x86_64-apple-darwin` if Intel is supported. Keep the resulting archives and their
 signatures tied to the same reviewed version and rename each architecture's archive and sibling
 signature consistently before putting them in one public folder. Do not label an ARM archive as

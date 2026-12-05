@@ -29,7 +29,7 @@ function fixture(options = {}) {
   const app = {
     displayDialog(message, settings) {
       dialogs.push({ message, settings });
-      return { buttonReturned: "Rename" };
+      return { buttonReturned: options.button ?? "Rename", gaveUp: options.gaveUp };
     },
   };
   const Application = (id) => {
@@ -42,6 +42,20 @@ function fixture(options = {}) {
     Application,
     ObjC: { import() {}, unwrap: (x) => x },
     $: {
+      NSRunningApplication: {
+        runningApplicationWithProcessIdentifier(pid) {
+          assert.equal(pid, 42);
+          return {
+            bundleIdentifier: options.bundle ?? "com.example.editor",
+            launchDate: { timeIntervalSinceReferenceDate: options.launch ?? 800000001.25 },
+            isTerminated: options.terminated ?? false,
+            activateWithOptions(flags) {
+              assert.equal(flags, 2);
+              return !options.restoreRefused;
+            },
+          };
+        },
+      },
       NSURL: {
         URLWithString(raw) {
           const u = new URL(raw);
@@ -109,4 +123,48 @@ test("rename confirmation makes Cancel the default", () => {
   f.call(["confirm", "synthetic before → after"]);
   assert.equal(f.dialogs[0].settings.defaultButton, "Cancel");
   assert.equal(f.dialogs[0].settings.cancelButton, "Cancel");
+});
+
+test("Hand confirmation defaults to Cancel and requires explicit approval plus focus restoration", () => {
+  for (const button of ["Next", "Press Enter"]) {
+    const f = fixture({ button });
+    assert.equal(
+      f.call([
+        "hand_confirm",
+        "Neb",
+        "Question",
+        button,
+        "42",
+        "com.example.editor",
+        "800000001.25",
+      ]).confirmed,
+      true,
+    );
+    assert.equal(f.dialogs[0].settings.defaultButton, "Cancel");
+    assert.equal(f.dialogs[0].settings.cancelButton, "Cancel");
+    assert.equal(f.dialogs[0].settings.givingUpAfter, 120);
+    for (const options of [
+      { button: "Cancel" },
+      { button, gaveUp: true },
+      { button, restoreRefused: true },
+      { button, bundle: "com.example.replacement" },
+      { button, launch: 800000002.25 },
+      { button, terminated: true },
+    ]) {
+      assert.equal(
+        fixture(options).call([
+          "hand_confirm",
+          "Neb",
+          "Question",
+          button,
+          "42",
+          "com.example.editor",
+          "800000001.25",
+        ]).confirmed,
+        false,
+      );
+    }
+  }
+  assert.throws(() => fixture().call(["hand_confirm", "Neb", "Question", "Send", "42"]));
+  assert.throws(() => fixture().call(["hand_confirm", "Neb", "Question", "Next", "-1"]));
 });

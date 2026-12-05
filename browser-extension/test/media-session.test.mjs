@@ -211,3 +211,21 @@ test("overlapping hook refreshes finish with the latest permission snapshot", as
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
   assert.deepEqual(registered.flatMap((script) => script.matches).sort(), origins.sort());
 });
+
+test("an expired native control deadline cannot invoke a registered MAIN action", async () => {
+  const f = frame();
+  let next = 0;
+  f.session.setActionHandler("nexttrack", () => next++);
+  const key = await sourceKey(f.element.currentSrc);
+  const probe = await f.call(sessionMedia, { operation: "probe", documentId, sourceKey: key });
+  const result = await f.call(sessionMedia, {
+    operation: "control",
+    documentId,
+    sourceKey: key,
+    sessionId: probe.sessionId,
+    action: "next",
+    deadlineUnixMs: Date.now() - 1,
+  });
+  assert.equal(result.error, "changed");
+  assert.equal(next, 0);
+});

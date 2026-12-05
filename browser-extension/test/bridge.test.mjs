@@ -448,3 +448,46 @@ test("optional MAIN probe fallback still rejects a permission revoked during inj
   assert.equal(media.status, "error");
   assert.equal(media.error, "changed");
 });
+
+test("a native deadline expiring during a browser API prevents late control injection", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const proof = await f.bridge.handle(request());
+  const scope = { windowId: 7, tabId: 9, documentId: proof.window.tab.documentId };
+  const media = await f.bridge.handle(request("media", scope));
+  let release;
+  f.api.windows.get = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  const pending = f.bridge.handle(
+    request("control", { ...scope, mediaId: media.media.id, action: "pause" }),
+    { deadlineUnixMs: Date.now() + 20 },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  release(structuredClone(f.window));
+  const result = await pending;
+  assert.equal(result.error, "changed");
+  assert.equal(f.controls, 0);
+});
+
+test("a live native control deadline is carried into the exact serialized mutation", async () => {
+  const f = fixture();
+  f.bridge.setPaired(true);
+  const proof = await f.bridge.handle(request());
+  const scope = { windowId: 7, tabId: 9, documentId: proof.window.tab.documentId };
+  const media = await f.bridge.handle(request("media", scope));
+  const original = f.api.scripting.executeScript;
+  let forwarded;
+  f.api.scripting.executeScript = async (args) => {
+    if (args.args[0].operation === "control") forwarded = args.args[0].deadlineUnixMs;
+    return original(args);
+  };
+  const deadlineUnixMs = Date.now() + 1000;
+  const result = await f.bridge.handle(
+    request("control", { ...scope, mediaId: media.media.id, action: "pause" }),
+    { deadlineUnixMs },
+  );
+  assert.equal(result.status, "ok");
+  assert.equal(forwarded, deadlineUnixMs);
+});

@@ -1,6 +1,6 @@
 # Mac manual testing guide
 
-This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `07bcb37`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
+This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
 
 ## 1. Open the correct app
 
@@ -137,8 +137,8 @@ Follow [the companion installation guide](../docs/MAC_BROWSER_COMPANION.md) to i
 host, load the development extension, pair each profile and grant the intended website access.
 Test Firefox and a Chromium browser separately. Pairing, revoked permissions, private windows,
 multiple profiles, navigation, source replacement, Retina/external displays and retained Circle
-focus are separate checks. Safari's native handler is not implemented; its source package must
-not be recorded as a passing Safari integration.
+focus are separate checks. Safari has a separate native handler and packaging workflow; follow
+`browser-extension/safari/README.md` and the Safari acceptance section below.
 
 Test TV, VLC and QuickTime with synthetic media. QuickTime needs a playing, unmodified local
 movie before it can be selected; unseen paused or recording documents must remain unavailable.
@@ -211,16 +211,16 @@ and synthetic media. These are manual OS checks; unit tests use fake windows and
    should be discoverable without activating it. Confirm title/artwork and exact play/pause/skip
    behavior, then change track, tab, document, profile or permissions during a request.
 8. Leave another normal browser window on a new-tab/internal page and another minimized. Neither
-   should prevent discovery of the separate permitted visible player. Initially minimized,
-   inactive-tab or other-Spaces playback is not a supported initial discovery source.
+   should prevent discovery of the separate permitted visible player. Initially minimized or other-Spaces playback is not a supported initial discovery source;
+   loaded permitted inactive tabs are supported within the documented scan bounds.
 9. Play two different sources at once: expect ambiguity/refusal. Pause one: the unique playing
    source should win. Open the same video in two windows: their identities must remain separate.
 10. Test Chrome and Brave where both the companion and legacy YouTube adapter can see the same
     window. It should appear once, without the old launch-time mismatch. A replaced process or
     source must not inherit old controls.
-11. Deny Automation for a running native music app. Record the current limitation: that native
-    failure can stop combined browser discovery. Allow Automation or quit the native player and
-    retry the browser case. Do not treat this as a universal background-media implementation.
+11. Deny Automation for a running native music app. Browser discovery must continue with a
+    native-provider warning, including a browser player opened later. Reopening the panel
+    explicitly retries the native provider. Failed mutations must never retry automatically.
 
 Record refused/unsupported cases separately from defects. Safari, universal native media
 sessions, production signing/notarization and signed-update delivery remain separate gates.
@@ -237,7 +237,47 @@ cases require the rebuilt app; automated fixtures do not establish actual OS/bro
 5. **Installed app lookup:** use a disposable valid app bundle in `~/Applications` or an organizational Applications subfolder. Ask Hand to open it using its exact bundle/display name with different letter casing. Do not use a shell or fake bundle for manual launch. Duplicate aliases should refuse; system tools, symlinks and changed bundles must not be opened by guessed paths.
 6. **Shortcut guidance:** Settings → Shortcuts should show Control + Shift + I (island), Control + Shift + Space (held voice), Escape, and Command + S / Command + D on the card. Verify actual physical shortcuts from another app. If registration conflicts, use the menu-bar/island alternatives.
 
-Safari is not accepted by the native companion yet. Do not mark an unsigned template build as
-successful Safari pairing. See `docs/MAC_SAFARI_FEASIBILITY.md` for the remaining transport work.
+Safari now has native source, transport and packaging. Do not mark compilation or ad-hoc
+signature verification as successful installed pairing. See `docs/MAC_SAFARI_FEASIBILITY.md`.
 The native producer list, per-process display bounds, external-recorder visibility and generic
 system-media discovery remain explicit support limits.
+
+## Main safety acceptance (2026-12-05)
+
+Use a disposable local document and synthetic text. Never test sending a real message or
+payment. Native event delivery and timing are not established by automated policy tests.
+
+1. Start Hand, then physically move the mouse during model wait, typing and cursor motion.
+   Hand must stop; Escape must also stop it. Neb's own pointer movement must not stop itself.
+2. Enable **Step by step** in local settings. Each mutating action must ask for Next; Cancel
+   must leave the target untouched. Disable it and confirm ordinary approved steps resume.
+3. After typing, request Enter. The separate confirmation must default to Cancel; declining,
+   timing out or changing accounts/sources must prevent Enter. Approve only in a disposable
+   offline document, then verify original focus and exact input target.
+4. Change source, account, pause, consent or permissions while a dialog/request is pending.
+   No old result may authorize a replacement run or input in another window.
+5. Check diagnostic logs: no goal, typed text, document names or target content. The shared
+   bounded action history is memory-only; no new replay UI is claimed.
+
+## Safari installed acceptance
+
+Build a copy of Neb.app, embed/sign its Safari extension as described in the Safari README,
+then test the final signed artifact. Do not distribute an ad-hoc development build.
+
+1. Confirm the default unconfigured build explains Safari availability while other browsers
+   remain usable. Verify real App Group access and the extension's explicit site permissions.
+2. Test Safari and Technology Preview separately, multiple OS/browser profiles, explicit
+   pairing, reconnect, revoke, native-process restart and app restart. A new profile must not
+   inherit another profile's approval or controls.
+3. Repeat normal/private window and stale tab/document/source tests above. Permission changes
+   must refuse capture/input independently of extension pairing.
+4. Let the extension background suspend, then request media metadata. Check reconnect and
+   timeout behavior. When Safari is not the verified default browser, the optional wake hint
+   can be skipped; a suspended background may need reopening. Neb must not launch a browser
+   solely to wake it or send controls to a different Safari version.
+5. Delay a request past its deadline; no late media mutation may dispatch. Interrupt an
+   already dispatched control and confirm it is not retried. Cancellation cannot undo a
+   website handler already invoked.
+6. Package the extension into the app **before** generating the final DMG, updater archive
+   and updater signature. An archive made before embedding does not contain the extension.
+   Owner signing, notarization and distribution remain separate release steps.

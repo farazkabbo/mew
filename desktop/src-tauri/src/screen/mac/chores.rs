@@ -166,7 +166,17 @@ fn execute(
     if !current() {
         return Err("The chore was cancelled.".into());
     }
-    match action {
+    let kind = match &action {
+        DoAction::FindFile { .. } => "find_file",
+        DoAction::OpenSetting { .. } => "open_setting",
+        DoAction::SetTheme { .. } => "set_theme",
+        DoAction::RenameFiles { .. } => "rename_files",
+        DoAction::SaveRecipe => "save_recipe",
+        DoAction::BatchRename => "batch_rename",
+        DoAction::ShowMe => "show_me",
+    };
+    let started = Instant::now();
+    let result = match action {
         DoAction::FindFile { query, kind, since } => {
             find_file(&query, kind, since.as_deref(), current)
         }
@@ -181,7 +191,26 @@ fn execute(
             let _ = super::hand::route_words(app, &format!("show me {goal}"));
             Ok("That task needs your actions. I'll show you how.".into())
         }
-    }
+    };
+    use crate::screen::action_log::{self, Kind, Outcome, Source, Step};
+    action_log::one_step(
+        Source::DoIt,
+        goal,
+        Step {
+            kind: Kind::Chore,
+            label: kind.into(),
+            at: None,
+            announced: true,
+            outcome: match &result {
+                Ok(_) => Outcome::Done,
+                Err(message) if message.is_empty() => Outcome::Cancelled,
+                Err(_) => Outcome::Failed,
+            },
+            at_ms: started.elapsed().as_millis() as u64,
+            undoable: matches!(kind, "set_theme" | "rename_files" | "batch_rename"),
+        },
+    );
+    result
 }
 pub(super) fn native(
     argv: &[String],

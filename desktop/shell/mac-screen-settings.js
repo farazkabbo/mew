@@ -65,6 +65,7 @@ function show(status) {
   element("catch").checked = current.cursor.catchMe;
   element("guidance").value = current.cursor.guidance;
   element("cue-voice").checked = current.cursor.voice;
+  element("cursor-step").checked = current.cursor.stepByStep === true;
   element("capture").textContent = status.captureBlocker;
   element("tools").title =
     status.toolsShortcutAvailable === false
@@ -148,6 +149,7 @@ element("preferences").addEventListener("submit", async (event) => {
           catchMeConsent: element("catch").checked ? 1 : 0,
           guidance: element("guidance").value,
           voice: element("cue-voice").checked,
+          stepByStep: element("cursor-step").checked,
         },
       },
     });
@@ -308,6 +310,8 @@ async function browserProfiles(action = { action: "status" }) {
     }
     element("browser-state").textContent =
       `${(view.connections ?? []).filter((c) => c.trusted).length} connected profiles. ${(view.pending ?? []).length} waiting for approval.`;
+    element("safari-state").textContent =
+      view.safari?.message ?? "Safari companion is not configured in this build.";
   } catch {
     element("browser-state").textContent =
       "Browser companion is unavailable. Restart Neb and check the installation guide.";

@@ -9,7 +9,7 @@ function event() {
     listeners,
   };
 }
-function fixture(saved = {}) {
+function fixture(saved = {}, options = {}) {
   const ports = [],
     timers = [];
   const message = event();
@@ -45,7 +45,11 @@ function fixture(saved = {}) {
     windows: { onFocusChanged: event() },
     permissions: { onRemoved: event() },
   };
+  if (options.nativeMessage) {
+    api.runtime.sendNativeMessage = options.nativeMessage;
+  }
   const background = installBackground(api, {
+    target: options.target,
     schedule: (f) => (timers.push(f), timers.length),
     cancelSchedule: () => {},
   });
@@ -149,4 +153,28 @@ test("a disconnected deferred request cannot block the next native connection", 
   resolve(window);
   await new Promise(setImmediate);
   assert.equal(old.sent.length, 1);
+});
+
+test("Safari background opens a native wake port and pairs through its scoped native handler", async () => {
+  const calls = [];
+  const epoch = "b".repeat(32);
+  const f = fixture(
+    {},
+    {
+      target: "safari",
+      nativeMessage: async (_, message) => {
+        calls.push(message);
+        if (message.type === "nebSafariConnect") return { type: "nebSafariConnected", epoch };
+        return { type: "nebSafariIdle", epoch };
+      },
+    },
+  );
+  await f.background.ready;
+  assert.equal(calls.length, 0);
+  assert.equal((await f.send({ type: "pair" })).ok, true);
+  assert.equal(calls[0].type, "nebSafariConnect");
+  assert.equal(calls[0].message.type, "pair");
+  assert.equal((await f.send({ type: "status" })).connected, true);
+  await f.send({ type: "unpair" });
+  assert.equal(calls.at(-1).type, "nebSafariDisconnect");
 });

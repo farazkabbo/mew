@@ -81,6 +81,42 @@ function run(argv) {
     });
     return JSON.stringify({ index: choice === false ? null : items.indexOf(choice[0]) });
   }
+  if (op === "hand_confirm") {
+    if (
+      argv.length !== 7 ||
+      !["Next", "Press Enter"].includes(argv[3]) ||
+      !/^[1-9][0-9]*$/.test(argv[4]) ||
+      Number(argv[4]) > 2147483647 ||
+      typeof argv[5] !== "string" ||
+      !argv[5] ||
+      argv[5].length > 256 ||
+      /[\u0000-\u001f\u007f]/.test(argv[5]) ||
+      !/^[0-9]+(?:\.[0-9]+)?$/.test(argv[6]) ||
+      !Number.isFinite(Number(argv[6])) ||
+      Number(argv[6]) <= 0
+    )
+      throw Error("invalid Hand confirmation");
+    const result = app.displayDialog(argv[2], {
+      withTitle: argv[1],
+      buttons: ["Cancel", argv[3]],
+      defaultButton: "Cancel",
+      cancelButton: "Cancel",
+      givingUpAfter: 120,
+    });
+    const confirmed = result.buttonReturned === argv[3] && result.gaveUp !== true;
+    const original = $.NSRunningApplication.runningApplicationWithProcessIdentifier(
+      Number(argv[4]),
+    );
+    return JSON.stringify({
+      confirmed:
+        confirmed &&
+        Boolean(original) &&
+        original.isTerminated === false &&
+        ObjC.unwrap(original.bundleIdentifier) === argv[5] &&
+        Number(original.launchDate.timeIntervalSinceReferenceDate) === Number(argv[6]) &&
+        Boolean(original.activateWithOptions(2)),
+    });
+  }
   if (op === "confirm") {
     const result = app.displayDialog(argv[1], {
       withTitle: "Neb · Rename items",

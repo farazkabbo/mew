@@ -5,6 +5,19 @@ import assert from "node:assert/strict";
 const html = readFileSync(new URL("../shell/mac-screen-settings.html", import.meta.url), "utf8");
 const code = readFileSync(new URL("../shell/mac-screen-settings.js", import.meta.url), "utf8");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+test("Safari setup status is visible separately from classic host registration", async () => {
+  for (const safari of [
+    { available: true, message: "Enable Neb in Safari Settings → Extensions." },
+    { available: false, message: "Safari needs signed App Group setup." },
+  ]) {
+    const { elements } = fixture({ pending: [], connections: [], pairings: [], safari });
+    await tick();
+    assert.ok(elements.has("safari-state"), "Safari must expose its native setup status");
+    await elements.get("browser-refresh").listeners.click();
+    assert.equal(elements.get("safari-state").textContent, safari.message);
+    assert.equal(elements.get("safari-state").innerHTML, undefined);
+  }
+});
 function fixture(companion = { pending: [], connections: [], pairings: [] }) {
   function node() {
     return {
@@ -160,4 +173,14 @@ test("browser pairing shows signed publisher as text and sends only the selected
   assert.equal(actions[2].action, "revoke");
   assert.equal(actions[2].id, pairing.pairingId);
   assert.match(elements.get("browser-state").textContent, /1 connected profiles/);
+});
+test("Mac step-by-step is off by default and explicitly round trips through cursor settings", async () => {
+  const { elements, calls } = fixture();
+  await tick();
+  assert.ok(elements.has("cursor-step"));
+  assert.equal(elements.get("cursor-step").checked, false);
+  elements.get("cursor-step").checked = true;
+  await elements.get("preferences").listeners.submit({ preventDefault() {} });
+  const patch = calls.find(([command]) => command === "mac_settings_update")[1].patch;
+  assert.equal(patch.cursor.stepByStep, true);
 });

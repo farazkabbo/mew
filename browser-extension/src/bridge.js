@@ -240,7 +240,7 @@ export function createBridge(
     a.activeTabId === b.activeTabId &&
     a.tabActive === b.tabActive &&
     a.discarded === b.discarded;
-  async function readScoped(request, base, current, observedOrigins) {
+  async function readScoped(request, base, current, observedOrigins, deadlineUnixMs) {
     const mediaTabId = request.operation === "probe" ? undefined : request.tabId;
     const before = await identity(request.windowId, false, mediaTabId);
     if (!current()) fail("changed");
@@ -261,6 +261,8 @@ export function createBridge(
     const command = {
       operation: skip ? "media" : request.operation,
       documentId: request.documentId,
+      ...(request.operation === "control" &&
+        Number.isSafeInteger(deadlineUnixMs) && { deadlineUnixMs }),
       ...(["control", "artwork"].includes(request.operation) && { mediaId: request.mediaId }),
       ...(request.operation === "control" && !skip && { action: request.action }),
     };
@@ -329,6 +331,7 @@ export function createBridge(
                 ...(skip && {
                   action: request.action,
                   sessionId: actionPlayers.get(m.id)?.sessionId,
+                  ...(Number.isSafeInteger(deadlineUnixMs) && { deadlineUnixMs }),
                 }),
               },
             ],
@@ -414,7 +417,7 @@ export function createBridge(
       },
     };
   }
-  async function handle(request) {
+  async function handle(request, { deadlineUnixMs = Infinity } = {}) {
     const base = {
       type: "response",
       version: 1,
@@ -438,7 +441,7 @@ export function createBridge(
         epoch++;
       }
       const ticket = epoch;
-      const current = () => paired && ticket === epoch;
+      const current = () => paired && ticket === epoch && Date.now() < deadlineUnixMs;
       if (request.operation === "discover_media") {
         const discovered = await discoverMedia(api, {
           current,
@@ -464,7 +467,7 @@ export function createBridge(
         if (new TextEncoder().encode(JSON.stringify(response)).length > 16384) fail("unavailable");
         return response;
       }
-      return await readScoped(request, base, current);
+      return await readScoped(request, base, current, undefined, deadlineUnixMs);
     } catch (error) {
       return {
         ...base,

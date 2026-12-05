@@ -7,6 +7,8 @@ use super::{
     pipeline, runtime, service_call, target,
 };
 use crate::screen::{
+    action_log::{self, Kind as LogKind, Outcome, Source, Step},
+    cursor::copilot::{self, Gate, Level, StepKind},
     hand_protocol::{self as hand, Action, Memory, Mode},
     intent::{self, Intent},
     page, protocol,
@@ -20,6 +22,11 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+#[path = "hand_controls.rs"]
+mod controls;
+#[path = "hand_lifecycle.rs"]
+mod lifecycle;
+use controls::{approve_step, borrowing, mouse_position, record, step_policy, watch_for_stop};
 #[path = "hand_policy.rs"]
 pub(crate) mod policy;
 
@@ -28,6 +35,20 @@ struct State {
     running: bool,
     epoch: u64,
     account: Option<[u8; 32]>,
+    motion: lifecycle::Motion,
+    log: u64,
+    started: Option<Instant>,
+}
+impl State {
+    fn owns(&self, ticket: Ticket) -> bool {
+        self.running && self.epoch == ticket.epoch && self.account == Some(ticket.account)
+    }
+    fn finish(&mut self) -> u64 {
+        self.running = false;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.account = None;
+        self.epoch
+    }
 }
 #[derive(Default)]
 struct Hand(Mutex<State>);
@@ -53,6 +74,7 @@ pub fn engaged(app: &AppHandle) -> bool {
 pub fn stop_all(app: &AppHandle) {
     if let Some(h) = app.try_state::<Hand>() {
         let mut s = h.0.lock().unwrap_or_else(|p| p.into_inner());
+        action_log::global().end(s.log, Outcome::Stopped);
         s.epoch = s.epoch.wrapping_add(1);
         s.account = None;
     }
@@ -72,10 +94,7 @@ fn current(app: &AppHandle, t: Ticket) -> bool {
 }
 // Metadata-only enumeration checks local cancellation and consent without reading Keychain
 // or resampling the screen for each directory entry. Dispatch still calls full `current`.
-fn local_current(app: &AppHandle, t: Ticket) -> bool {
-    if escaped() {
-        return false;
-    }
+fn settings_current(app: &AppHandle, t: Ticket) -> bool {
     let Ok(runtime) = runtime::of(app) else {
         return false;
     };
@@ -89,12 +108,16 @@ fn local_current(app: &AppHandle, t: Ticket) -> bool {
     {
         return false;
     }
-    app.try_state::<Hand>().is_some_and(|h| {
-        let s = h.0.lock().unwrap_or_else(|p| p.into_inner());
-        s.epoch == t.epoch && s.account == Some(t.account)
-    })
+    true
 }
-fn begin(app: &AppHandle) -> Result<Ticket, String> {
+fn local_current(app: &AppHandle, t: Ticket) -> bool {
+    settings_current(app, t)
+        && app.try_state::<Hand>().is_some_and(|h| {
+            let s = h.0.lock().unwrap_or_else(|p| p.into_inner());
+            s.owns(t) && s.motion.current(escaped(), mouse_position())
+        })
+}
+fn begin(app: &AppHandle, goal: &str) -> Result<Ticket, String> {
     let runtime = runtime::of(app)?;
     let (c, reset) = runtime.snapshot();
     if reset || !c.is_on() || c.paused || !c.privacy.let_neb_click || !c.privacy.show_in_captures {
@@ -114,6 +137,9 @@ fn begin(app: &AppHandle) -> Result<Ticket, String> {
     s.epoch = s.epoch.wrapping_add(1);
     s.running = true;
     s.account = Some(owner);
+    s.motion.start(mouse_position());
+    s.log = action_log::global().begin(Source::Hand, goal);
+    s.started = Some(Instant::now());
     Ok(Ticket {
         epoch: s.epoch,
         generation: runtime.generation.load(Ordering::Acquire),
@@ -148,7 +174,8 @@ pub fn route_intent(app: &AppHandle, text: &str, requested: Intent) -> Result<bo
         Intent::Show | Intent::ShowMe => Some(Mode::Show),
         _ => return Ok(false),
     };
-    let ticket = begin(app)?;
+    let ticket = begin(app, &text)?;
+    watch_for_stop(app, ticket);
     let handle = app.clone();
     if std::thread::Builder::new()
         .name("neb-mac-hand".into())
@@ -156,25 +183,44 @@ pub fn route_intent(app: &AppHandle, text: &str, requested: Intent) -> Result<bo
             let result = if let Some(mode) = mode {
                 run(&handle, ticket, &text, mode)
             } else {
-                capture_session::capture_window(&handle, pipeline::Intent::Ask, ticket.generation)
-                    .and_then(|frame| write_document(&handle, ticket, &text, None, &frame))
+                let result = capture_session::capture_window(
+                    &handle,
+                    pipeline::Intent::Ask,
+                    ticket.generation,
+                )
+                .and_then(|frame| {
+                    approve_step(
+                        &handle,
+                        ticket,
+                        &frame,
+                        &Action::Write {
+                            request: text.clone(),
+                        },
+                        false,
+                    )?;
+                    write_document(&handle, ticket, &text, None, &frame)
+                });
+                record(
+                    &handle,
+                    ticket,
+                    LogKind::Type,
+                    "",
+                    if result.is_ok() {
+                        Outcome::Done
+                    } else {
+                        Outcome::Failed
+                    },
+                );
+                result
             };
-            if current(&handle, ticket) {
-                if let Err(error) = result {
-                    say(&handle, &error, ticket);
-                }
-            }
-            if let Some(h) = handle.try_state::<Hand>() {
-                h.0.lock().unwrap_or_else(|p| p.into_inner()).running = false;
-            }
-            if let Some(w) = handle.get_webview_window(Surface::Hand.label()) {
-                let _ = overlay::hide(&w);
-            }
+            controls::complete_run(&handle, ticket, result);
         })
         .is_err()
     {
         if let Some(h) = app.try_state::<Hand>() {
-            h.0.lock().unwrap_or_else(|p| p.into_inner()).running = false;
+            let mut state = h.0.lock().unwrap_or_else(|p| p.into_inner());
+            action_log::global().end(state.log, Outcome::Failed);
+            state.finish();
         }
         return Err("Couldn't start native Hand.".into());
     }
@@ -232,19 +278,30 @@ fn perform(
         if !active.load(Ordering::Acquire) || Instant::now() >= deadline {
             return;
         }
-        let result = actions::perform(&target, &action, |expected, action| {
-            if !active.load(Ordering::Acquire) || Instant::now() >= deadline || !current(&handle, t)
-            {
-                return Err(actions::Error::Cancelled);
-            }
-            policy::authorize(
-                &handle,
-                expected,
-                action,
-                label.as_deref(),
-                browser.as_ref(),
-            )
-        });
+        let input = || {
+            actions::perform(&target, &action, |expected, action| {
+                if !active.load(Ordering::Acquire)
+                    || Instant::now() >= deadline
+                    || !current(&handle, t)
+                {
+                    return Err(actions::Error::Cancelled);
+                }
+                policy::authorize(
+                    &handle,
+                    expected,
+                    action,
+                    label.as_deref(),
+                    browser.as_ref(),
+                )
+            })
+        };
+        let result = if controls::borrows_pointer(&action) {
+            borrowing(&handle, t, input)
+                .map_err(|_| actions::Error::Cancelled)
+                .and_then(|r| r)
+        } else {
+            input()
+        };
         let _ = tx.send(result);
     })
     .map_err(|_| "Couldn't schedule native input.")?;
@@ -424,6 +481,7 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
     let mut history = Vec::new();
     let mut plan = String::new();
     let mut notes = Vec::new();
+    let mut just_typed = false;
     let mac_goal = protocol::clean_transcript(&format!("On macOS: {goal}"));
     for step in 0..hand::MAX_STEPS {
         if !current(app, t) || !hand::within_limits(step, started.elapsed()) {
@@ -483,102 +541,132 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
         }
         say(app, &reply.speech, t);
         let target = bound(&frame);
-        let description = match reply.action {
-            Action::Done | Action::Stop => return Ok(()),
-            Action::Wait => {
-                pause(app, t, Duration::from_millis(1500))?;
-                "Waited for the app.".to_owned()
-            }
-            Action::Point { point: p, label } => {
-                glide(app, t, &target, point(&frame, p), &label)?;
-                pause(app, t, Duration::from_secs(8))?;
-                return Ok(());
-            }
-            Action::Click {
-                point: p,
-                label,
-                button,
-                double,
-            } => {
-                let p = point(&frame, p);
-                glide(app, t, &target, p, &label)?;
-                if hand::risky_label(&label) {
-                    return Err("That control needs your own click. I've pointed to it.".into());
+        approve_step(app, t, &frame, &reply.action, just_typed)?;
+        let (_, mut log_kind, log_label) = step_policy(&reply.action);
+        let mut explicit_outcome = None;
+        let typed = matches!(&reply.action, Action::Type { .. } | Action::Write { .. });
+        let result = (|| -> Result<String, String> {
+            Ok(match reply.action {
+                Action::Done | Action::Stop => return Ok(String::new()),
+                Action::Wait => {
+                    pause(app, t, Duration::from_millis(1500))?;
+                    "Waited for the app.".to_owned()
                 }
-                let action = actions::Action::Click {
+                Action::Point { point: p, label } => {
+                    glide(app, t, &target, point(&frame, p), &label)?;
+                    pause(app, t, Duration::from_secs(8))?;
+                    return Ok(String::new());
+                }
+                Action::Click {
                     point: p,
-                    click_count: 1,
-                    button: if button == hand::Button::Left {
-                        actions::Button::Primary
-                    } else {
-                        actions::Button::Secondary
-                    },
-                };
-                perform(app, t, target.clone(), action.clone(), Some(label.clone()))?;
-                if double {
-                    pause(app, t, Duration::from_millis(45))?;
-                    let second = match action {
-                        actions::Action::Click { point, button, .. } => actions::Action::Click {
-                            point,
-                            button,
-                            click_count: 2,
-                        },
-                        _ => unreachable!(),
-                    };
-                    perform(app, t, target, second, Some(label.clone()))?;
-                }
-                format!("Clicked {label}.")
-            }
-            Action::Scroll {
-                point: p,
-                direction,
-                amount,
-            } => {
-                let p = point(&frame, p);
-                glide(app, t, &target, p, "")?;
-                perform(
-                    app,
-                    t,
-                    target,
-                    actions::Action::Scroll {
+                    label,
+                    button,
+                    double,
+                } => {
+                    let p = point(&frame, p);
+                    glide(app, t, &target, p, &label)?;
+                    if hand::risky_label(&label) {
+                        log_kind = LogKind::Point;
+                        explicit_outcome = Some(Outcome::Refused);
+                        return Err("That control needs your own click. I've pointed to it.".into());
+                    }
+                    let action = actions::Action::Click {
                         point: p,
-                        vertical: if direction == hand::Direction::Up {
-                            amount * 120
+                        click_count: 1,
+                        button: if button == hand::Button::Left {
+                            actions::Button::Primary
                         } else {
-                            -amount * 120
+                            actions::Button::Secondary
                         },
-                        horizontal: 0,
-                    },
-                    None,
-                )?;
-                "Scrolled.".into()
-            }
-            Action::Type { text } => {
-                type_text(app, t, &target, &text)?;
-                "Typed a short line.".into()
-            }
-            Action::Key { key: k } => {
-                perform(app, t, target, key(k)?, None)?;
-                format!("Pressed {}.", k.name())
-            }
-            Action::Write { request } => {
-                write_document(app, t, &request, Some(&notes.join("\n")), &frame)?;
-                "Wrote the requested text.".into()
-            }
-            Action::Open {
-                what,
-                target: requested,
-            } => {
-                let opened = open(app, t, &frame, what, &requested);
-                // Cancellation/target invalidation must stop; a safe unresolved destination
-                // is feedback for the next bounded planner step, as on Windows.
-                if !current(app, t) || !capture_session::is_current(app, &frame) && opened.is_err()
-                {
-                    return Err("Stopped before trying another destination.".into());
+                    };
+                    perform(app, t, target.clone(), action.clone(), Some(label.clone()))?;
+                    if double {
+                        pause(app, t, Duration::from_millis(45))?;
+                        let second = match action {
+                            actions::Action::Click { point, button, .. } => {
+                                actions::Action::Click {
+                                    point,
+                                    button,
+                                    click_count: 2,
+                                }
+                            }
+                            _ => unreachable!(),
+                        };
+                        perform(app, t, target, second, Some(label.clone()))?;
+                    }
+                    format!("Clicked {label}.")
                 }
-                open_history(&requested, opened)
-            }
-        };
+                Action::Scroll {
+                    point: p,
+                    direction,
+                    amount,
+                } => {
+                    let p = point(&frame, p);
+                    glide(app, t, &target, p, "")?;
+                    perform(
+                        app,
+                        t,
+                        target,
+                        actions::Action::Scroll {
+                            point: p,
+                            vertical: if direction == hand::Direction::Up {
+                                amount * 120
+                            } else {
+                                -amount * 120
+                            },
+                            horizontal: 0,
+                        },
+                        None,
+                    )?;
+                    "Scrolled.".into()
+                }
+                Action::Type { text } => {
+                    type_text(app, t, &target, &text)?;
+                    "Typed a short line.".into()
+                }
+                Action::Key { key: k } => {
+                    perform(app, t, target, key(k)?, None)?;
+                    format!("Pressed {}.", k.name())
+                }
+                Action::Write { request } => {
+                    write_document(app, t, &request, Some(&notes.join("\n")), &frame)?;
+                    "Wrote the requested text.".into()
+                }
+                Action::Open {
+                    what,
+                    target: requested,
+                } => {
+                    let opened = open(app, t, &frame, what, &requested);
+                    if opened.is_err() {
+                        explicit_outcome = Some(Outcome::Failed);
+                    }
+                    // Cancellation/target invalidation must stop; a safe unresolved destination
+                    // is feedback for the next bounded planner step, as on Windows.
+                    if !current(app, t)
+                        || !capture_session::is_current(app, &frame) && opened.is_err()
+                    {
+                        return Err("Stopped before trying another destination.".into());
+                    }
+                    open_history(&requested, opened)
+                }
+            })
+        })();
+        record(
+            app,
+            t,
+            log_kind,
+            &log_label,
+            explicit_outcome.unwrap_or(if result.is_ok() {
+                Outcome::Done
+            } else {
+                Outcome::Failed
+            }),
+        );
+        let description = result?;
+        just_typed = typed;
+        if description.is_empty() {
+            return Ok(());
+        }
         history.push(description);
         if history.len() > 20 {
             history.remove(0);
@@ -824,6 +912,87 @@ fn partial_write_message(message: &str, typed: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completed_run_tickets_cannot_authorize_queued_callbacks_or_replacement_runs() {
+        let ticket = Ticket {
+            epoch: 7,
+            generation: 1,
+            account: [1; 32],
+        };
+        let mut state = State {
+            running: true,
+            epoch: 7,
+            account: Some(ticket.account),
+            ..State::default()
+        };
+        assert!(state.owns(ticket));
+        state.running = false;
+        assert!(
+            !state.owns(ticket),
+            "completion must revoke queued callback authority"
+        );
+        let completed = state.finish();
+        assert!(!state.owns(ticket));
+        assert_eq!(completed, 8);
+        state.running = true;
+        state.epoch += 1;
+        state.account = Some(ticket.account);
+        assert!(
+            !state.owns(ticket),
+            "a replacement run cannot inherit an old ticket"
+        );
+    }
+    #[test]
+    fn streamed_text_keeps_the_physical_mouse_watch_live() {
+        assert!(!controls::borrows_pointer(&actions::Action::Text(
+            "hello".into()
+        )));
+        assert!(!controls::borrows_pointer(&actions::Action::Key(
+            actions::PlainKey::Enter
+        )));
+        assert!(controls::borrows_pointer(&actions::Action::Key(
+            actions::PlainKey::Escape
+        )));
+        assert!(controls::borrows_pointer(&actions::Action::Move(
+            target::Point { x: 10., y: 20. }
+        )));
+    }
+    #[test]
+    fn step_confirmations_and_logs_never_use_typed_text() {
+        for action in [
+            Action::Type {
+                text: "secret ada@example.com".into(),
+            },
+            Action::Write {
+                request: "private material".into(),
+            },
+        ] {
+            let (kind, log_kind, label) = step_policy(&action);
+            assert_eq!(kind, StepKind::Type);
+            assert_eq!(log_kind, LogKind::Type);
+            assert!(label.is_empty());
+            assert_eq!(
+                copilot::gate(Level::CoPilot, kind, &label, false),
+                Gate::AskNext("Next: type into the box".into())
+            );
+        }
+        let (kind, _, label) = step_policy(&Action::Key {
+            key: hand::PlainKey::Enter,
+        });
+        assert!(matches!(
+            copilot::gate(
+                Level::DoIt,
+                kind,
+                &label,
+                hand::enter_needs_confirming(hand::PlainKey::Enter, true)
+            ),
+            Gate::Confirm(_)
+        ));
+        assert_eq!(
+            copilot::gate(Level::CoPilot, StepKind::Wait, "", false),
+            Gate::Go
+        );
+    }
     #[test]
     fn writing_delivers_validated_pieces_before_done_and_reports_later_failure() {
         let mut writing = Writing::default();

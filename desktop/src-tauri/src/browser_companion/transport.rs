@@ -104,14 +104,30 @@ fn exchange(
     request: wire::Request,
     guard: &mut wire::ReplyGuard,
     deadline: Instant,
+    kind: ListenerKind,
+    wake: Option<(i32, u64)>,
 ) -> io::Result<wire::Response> {
     let mut stream = DeadlineIo::new(socket, deadline)?;
-    wire::write_message(&mut stream, &wire::Message::Request(request.clone())).map_err(|e| {
+    let mut wake_expiry = None;
+    let write = match kind {
+        ListenerKind::Classic => {
+            wire::write_message(&mut stream, &wire::Message::Request(request.clone()))
+        }
+        ListenerKind::Safari => {
+            let (frame, expires) = safari::request_frame(&request, deadline)?;
+            wake_expiry = Some(expires);
+            wire::write_frame(&mut stream, &frame)
+        }
+    };
+    write.map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Browser request framing failed: {e:?}"),
         )
     })?;
+    if let Some(expires) = wake_expiry {
+        safari::wake_background(wake, expires);
+    }
     let Some(wire::Message::Response(response)) = wire::read_message(&mut stream).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -140,11 +156,13 @@ fn exchange_job(
     sequence: u64,
     guard: &mut wire::ReplyGuard,
     deadline: Instant,
+    kind: ListenerKind,
+    wake: Option<(i32, u64)>,
 ) -> io::Result<wire::Response> {
     let caller_generation = request.generation;
     request.sequence = sequence;
     request.generation = sequence;
-    let mut response = exchange(socket, request, guard, deadline)?;
+    let mut response = exchange(socket, request, guard, deadline, kind, wake)?;
     response.generation = caller_generation;
     Ok(response)
 }
@@ -178,24 +196,48 @@ fn configured_origin(origin: &str) -> bool {
                 .iter()
                 .any(|id| origin == format!("chrome-extension://{id}/")))
 }
-fn serve(server: &Arc<Server>, mut socket: UnixStream) -> io::Result<()> {
-    let peer = auth::authenticate_host(&socket)?;
+#[derive(Clone, Copy)]
+pub(super) enum ListenerKind {
+    Classic,
+    Safari,
+}
+fn serve(server: &Arc<Server>, mut socket: UnixStream, kind: ListenerKind) -> io::Result<()> {
+    let classic_peer = match kind {
+        ListenerKind::Classic => Some(auth::authenticate_host(&socket)?),
+        ListenerKind::Safari => {
+            auth::authenticate_safari_extension(&socket)?;
+            None
+        }
+    };
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut stream = DeadlineIo::new(&mut socket, deadline)?;
-    let Some(wire::Message::HostHello(host)) =
-        wire::read_message(&mut stream).map_err(|_| invalid())?
-    else {
-        return Err(invalid());
-    };
-    if !configured_origin(&host.origin) {
-        return Err(denied());
-    }
     let first = wire::read_message(&mut stream).map_err(|_| invalid())?;
-    let (hello, pair_requested) = match first {
-        Some(wire::Message::Hello(h)) => (h, false),
-        Some(wire::Message::Pair(h)) => (h, true),
+    let (peer, origin, hello, pair_requested) = match (kind, first) {
+        (ListenerKind::Classic, Some(wire::Message::HostHello(host))) => {
+            if !configured_origin(&host.origin) {
+                return Err(denied());
+            }
+            let (hello, pair) = match wire::read_message(&mut stream).map_err(|_| invalid())? {
+                Some(wire::Message::Hello(hello)) => (hello, false),
+                Some(wire::Message::Pair(hello)) => (hello, true),
+                _ => return Err(invalid()),
+            };
+            (classic_peer.ok_or_else(denied)?, host.origin, hello, pair)
+        }
+        (ListenerKind::Safari, Some(wire::Message::SafariHostHello(host))) => {
+            let peer = auth::authenticate_safari_browser(
+                &socket,
+                host.host_pid,
+                host.host_launch_unix_ms,
+            )?;
+            let (hello, origin) = safari::identity(&host)?;
+            // The socket is still owned by the exact extension after host validation.
+            auth::authenticate_safari_extension(&socket)?;
+            (peer, origin, hello, host.pair_requested)
+        }
         _ => return Err(invalid()),
     };
+    let wake = peer.safari_wake_target();
     let id = random_id();
     let pairing_id = random_id();
     if !wire::is_id(&id) || !wire::is_id(&pairing_id) || !auth::browser_alive(&peer) {
@@ -205,7 +247,7 @@ fn serve(server: &Arc<Server>, mut socket: UnixStream) -> io::Result<()> {
         pairing_id,
         browser_identifier: peer.identifier.clone(),
         team: peer.team.clone(),
-        origin: host.origin,
+        origin,
         profile_id: hello.profile_id.clone(),
     };
     let (tx, rx) = mpsc::sync_channel(1);
@@ -235,7 +277,7 @@ fn serve(server: &Arc<Server>, mut socket: UnixStream) -> io::Result<()> {
             },
         );
     }
-    let result = connection_loop(server, &id, &hello.profile_id, &mut socket, rx);
+    let result = connection_loop(server, &id, &hello.profile_id, &mut socket, rx, kind, wake);
     let _ = socket.shutdown(Shutdown::Both);
     if let Ok(mut state) = server.state.lock() {
         state.connections.remove(&id);
@@ -248,6 +290,8 @@ fn connection_loop(
     profile: &str,
     socket: &mut UnixStream,
     rx: mpsc::Receiver<Work>,
+    kind: ListenerKind,
+    wake: Option<(i32, u64)>,
 ) -> io::Result<()> {
     let mut guard = wire::ReplyGuard::new(profile).map_err(|_| invalid())?;
     let mut sequence = 0u64;
@@ -287,6 +331,8 @@ fn connection_loop(
                 request,
                 &mut guard,
                 Instant::now() + REQUEST_TIMEOUT,
+                kind,
+                wake,
             )?;
             warmed = true;
         }
@@ -297,8 +343,15 @@ fn connection_loop(
                     continue;
                 }
                 sequence = sequence.checked_add(1).ok_or_else(invalid)?;
-                let result =
-                    exchange_job(socket, work.request, sequence, &mut guard, work.deadline);
+                let result = exchange_job(
+                    socket,
+                    work.request,
+                    sequence,
+                    &mut guard,
+                    work.deadline,
+                    kind,
+                    wake,
+                );
                 let fatal = result.is_err();
                 let _ = work.reply.send(result);
                 if fatal {
@@ -326,7 +379,7 @@ fn prepare_directory(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     secure_metadata(path, true)
 }
-fn bind_socket(path: &Path) -> io::Result<UnixListener> {
+pub(super) fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     if let Ok(before) = fs::symlink_metadata(path) {
         if !before.file_type().is_socket() || before.uid() != unsafe { geteuid() } {
             return Err(denied());
@@ -387,8 +440,19 @@ pub fn start() -> io::Result<Arc<Server>> {
             connections: HashMap::new(),
         }),
         clients: AtomicUsize::new(0),
+        safari: Mutex::new(safari::Endpoint::default()),
     });
-    let weak = Arc::downgrade(&server);
+    spawn_listener(&server, listener, ListenerKind::Classic)?;
+    // Safari is optional: missing App Group setup must not disable the existing browsers.
+    safari::start(&server);
+    Ok(server)
+}
+pub(super) fn spawn_listener(
+    server: &Arc<Server>,
+    listener: UnixListener,
+    kind: ListenerKind,
+) -> io::Result<()> {
+    let weak = Arc::downgrade(server);
     std::thread::Builder::new()
         .name("neb-browser-listener".into())
         .spawn(move || loop {
@@ -405,7 +469,7 @@ pub fn start() -> io::Result<Arc<Server>> {
                     if std::thread::Builder::new()
                         .name("neb-browser-profile".into())
                         .spawn(move || {
-                            let _ = serve(&handle, socket);
+                            let _ = serve(&handle, socket, kind);
                             handle.clients.fetch_sub(1, Ordering::AcqRel);
                         })
                         .is_err()
@@ -420,7 +484,7 @@ pub fn start() -> io::Result<Arc<Server>> {
                 Err(_) => break,
             }
         })?;
-    Ok(server)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -506,10 +570,58 @@ mod transport_tests {
                 sequence,
                 &mut guard,
                 Instant::now() + Duration::from_secs(2),
+                ListenerKind::Classic,
+                None,
             )
             .unwrap();
             assert_eq!(response.generation, generation);
         }
+        worker.join().unwrap();
+    }
+    #[test]
+    fn safari_exchange_wraps_the_actual_deadline_and_keeps_reply_guard_identity() {
+        let (mut app, mut extension) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            let bytes = wire::read_frame(&mut extension).unwrap().unwrap();
+            let envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(envelope["type"], "safariRequest");
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis();
+            assert!(envelope["deadlineUnixMs"].as_u64().unwrap() as u128 >= now);
+            let mut r: wire::Request = serde_json::from_value(envelope["request"].clone()).unwrap();
+            r.validate().unwrap();
+            // A signed transport is still not permission to substitute another request's reply.
+            r.nonce = "9".repeat(32);
+            wire::write_message(
+                &mut extension,
+                &wire::Message::Response(wire::Response {
+                    version: 1,
+                    nonce: r.nonce,
+                    generation: r.generation,
+                    sequence: r.sequence,
+                    profile_id: r.profile_id,
+                    status: wire::Status::Error,
+                    window: None,
+                    media: None,
+                    discovered: None,
+                    error: Some(wire::ErrorCode::NoMedia),
+                }),
+            )
+            .unwrap();
+        });
+        let mut guard = wire::ReplyGuard::new(&"2".repeat(32)).unwrap();
+        assert!(exchange_job(
+            &mut app,
+            request(1),
+            1,
+            &mut guard,
+            Instant::now() + Duration::from_secs(2),
+            ListenerKind::Safari,
+            None
+        )
+        .is_err());
         worker.join().unwrap();
     }
     #[test]
@@ -542,6 +654,8 @@ mod transport_tests {
             request(1),
             &mut guard,
             Instant::now() + Duration::from_secs(1),
+            ListenerKind::Classic,
+            None,
         )
         .unwrap();
         assert_eq!(response.status, wire::Status::Error);
@@ -550,7 +664,9 @@ mod transport_tests {
             &mut app,
             request(1),
             &mut guard,
-            Instant::now() + Duration::from_secs(1)
+            Instant::now() + Duration::from_secs(1),
+            ListenerKind::Classic,
+            None,
         )
         .is_err());
         worker.join().unwrap();
@@ -569,7 +685,9 @@ mod transport_tests {
             &mut app,
             request(1),
             &mut guard,
-            start + Duration::from_millis(30)
+            start + Duration::from_millis(30),
+            ListenerKind::Classic,
+            None,
         )
         .is_err());
         assert!(start.elapsed() < Duration::from_millis(130));

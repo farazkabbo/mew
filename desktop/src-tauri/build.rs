@@ -160,6 +160,25 @@ fn build_mac_capture() {
         status.success(),
         "Mac Handoff crypto bridge failed to compile"
     );
+    println!("cargo:rerun-if-changed=native/macos/SafariWake.swift");
+    let safari_wake = out.join("neb_safari_wake.o");
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-O",
+            "-target",
+            &target,
+            "-emit-object",
+            "native/macos/SafariWake.swift",
+            "-o",
+        ])
+        .arg(&safari_wake)
+        .arg("-module-cache-path")
+        .arg(&modules)
+        .status()
+        .expect("Apple Swift compiler");
+    assert!(status.success(), "Mac Safari wake bridge failed to compile");
     let signals = out.join("neb_call_signals.o");
     let status = Command::new("xcrun")
         .args([
@@ -184,6 +203,7 @@ fn build_mac_capture() {
         .arg(&object)
         .arg(&indicator)
         .arg(&handoff)
+        .arg(&safari_wake)
         .arg(&signals)
         .status()
         .expect("Apple libtool is required");
@@ -220,6 +240,7 @@ fn build_mac_capture() {
         "ImageIO",
         "UniformTypeIdentifiers",
         "CryptoKit",
+        "SafariServices",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

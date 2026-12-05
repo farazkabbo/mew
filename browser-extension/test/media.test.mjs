@@ -159,3 +159,17 @@ test("MSE players rotate capabilities when track metadata changes with the same 
   ];
   assert.notEqual((await f.call({ operation: "media", documentId })).media.id, second.media.id);
 });
+
+test("an expired native control deadline refuses a queued isolated mutation", async () => {
+  const f = frame();
+  const observed = await f.call({ operation: "media", documentId });
+  const result = await f.call({
+    operation: "control",
+    documentId,
+    mediaId: observed.media.id,
+    action: "pause",
+    deadlineUnixMs: Date.now() - 1,
+  });
+  assert.equal(result.error, "changed");
+  assert.equal(f.element.pauses, 0);
+});

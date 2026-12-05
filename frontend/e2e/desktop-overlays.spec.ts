@@ -1072,7 +1072,8 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
         },
         circle: config.circle,
         help: "coach",
-        cursor: config.cursor,
+        // Existing saved settings omit the new option; the UI writes its safe default.
+        cursor: { ...config.cursor, stepByStep: false },
         handoff: config.handoff,
       },
     },

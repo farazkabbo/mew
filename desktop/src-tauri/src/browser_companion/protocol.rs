@@ -117,6 +117,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Message {
     HostHello(HostHello),
+    SafariHostHello(SafariHostHello),
     Hello(Hello),
     Pair(Hello),
     Request(Request),
@@ -127,6 +128,18 @@ pub enum Message {
 pub struct HostHello {
     pub version: u8,
     pub origin: String,
+}
+/// Native Safari extension identity, accepted only by the separate authenticated listener.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SafariHostHello {
+    pub version: u8,
+    pub host_pid: i32,
+    pub host_launch_unix_ms: u64,
+    pub os_profile: String,
+    pub profile_id: String,
+    pub epoch: String,
+    pub pair_requested: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -255,6 +268,33 @@ pub fn is_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+/// The OS supplies either its default-profile context or a canonical lowercase UUID.
+pub fn is_safari_profile(value: &str) -> bool {
+    value == "default"
+        || value.len() == 36
+            && value.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                }
+            })
+}
+impl SafariHostHello {
+    pub fn validate(&self) -> Result<(), FrameError> {
+        if self.version == VERSION
+            && self.host_pid > 0
+            && (1..=253_402_300_799_999).contains(&self.host_launch_unix_ms)
+            && is_safari_profile(&self.os_profile)
+            && is_id(&self.profile_id)
+            && is_id(&self.epoch)
+        {
+            Ok(())
+        } else {
+            Err(FrameError::Invalid)
+        }
+    }
 }
 fn text(value: &str, max: usize) -> bool {
     value.chars().count() <= max && !value.chars().any(char::is_control)
@@ -407,6 +447,7 @@ impl Response {
 impl Message {
     pub fn validate(&self) -> Result<(), FrameError> {
         match self {
+            Self::SafariHostHello(h) => h.validate(),
             Self::HostHello(h) => {
                 if h.version == VERSION && text(&h.origin, 512) && !h.origin.is_empty() {
                     Ok(())
@@ -566,6 +607,73 @@ impl HostConfig {
 mod validation_tests {
     use super::*;
     const ID: &str = "11111111111111111111111111111111";
+    #[test]
+    fn safari_host_hello_has_a_separate_strict_native_identity() {
+        let valid = serde_json::json!({
+            "type": "safariHostHello", "version": 1, "hostPid": 42,
+            "hostLaunchUnixMs": 1_800_000_000_000u64, "osProfile": "default",
+            "profileId": ID, "epoch": ID, "pairRequested": false
+        });
+        let bytes = serde_json::to_vec(&valid).unwrap();
+        assert!(
+            decode(&bytes).is_ok(),
+            "native Safari handshake must decode"
+        );
+        for (key, value) in [
+            ("version", serde_json::json!(2)),
+            ("hostPid", serde_json::json!(0)),
+            ("hostPid", serde_json::json!(-1)),
+            ("hostPid", serde_json::json!(2_147_483_648u64)),
+            ("hostLaunchUnixMs", serde_json::json!(0)),
+            (
+                "hostLaunchUnixMs",
+                serde_json::json!(253_402_300_800_000u64),
+            ),
+            ("hostLaunchUnixMs", serde_json::json!(1.5)),
+            ("osProfile", serde_json::json!("DEFAULT")),
+            (
+                "osProfile",
+                serde_json::json!("12345678-ABCD-0000-0000-123456789abc"),
+            ),
+            (
+                "osProfile",
+                serde_json::json!("12345678abcd00000000123456789abc"),
+            ),
+            (
+                "profileId",
+                serde_json::json!("1111111111111111111111111111111G"),
+            ),
+            ("epoch", serde_json::json!("short")),
+            ("pairRequested", serde_json::json!("false")),
+            ("extra", serde_json::json!(true)),
+        ] {
+            let mut changed = valid.clone();
+            changed[key] = value;
+            assert!(
+                decode(&serde_json::to_vec(&changed).unwrap()).is_err(),
+                "accepted {key}"
+            );
+        }
+        for key in [
+            "hostPid",
+            "hostLaunchUnixMs",
+            "osProfile",
+            "profileId",
+            "epoch",
+            "pairRequested",
+        ] {
+            let mut changed = valid.clone();
+            changed.as_object_mut().unwrap().remove(key);
+            assert!(
+                decode(&serde_json::to_vec(&changed).unwrap()).is_err(),
+                "missing {key}"
+            );
+        }
+        let mut uuid = valid;
+        uuid["osProfile"] = serde_json::json!("00000000-0000-0000-0000-000000000000");
+        uuid["hostLaunchUnixMs"] = serde_json::json!(253_402_300_799_999u64);
+        assert!(decode(&serde_json::to_vec(&uuid).unwrap()).is_ok());
+    }
     fn request() -> Request {
         Request {
             version: 1,

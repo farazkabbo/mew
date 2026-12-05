@@ -71,7 +71,7 @@ The initial feature-family map was insufficient to claim exact parity. A second 
 | Incremental writing and native cursor glide                                  | `mac/hand.rs`; bounded validated network queue, per-scalar native authorization, Windows typing cadence and overall deadline; failed safe opens become planner feedback       |
 | Background browser music and capture metadata                                | Previously verified player retained only while exact process/window/normal source remains valid; one-second polling and named position/source snapshot                        |
 
-Known platform support gaps remain **implementation boundaries**, not merely unchecked manual tests: the Mac has no generic public system-wide media-session adapter equivalent to Windows GSMTC; browser privacy/source adapters include the inspected Chrome/Brave contract and an explicitly installed, approved Chromium/Firefox companion profile, with fresh native window binding; Safari native messaging remains unimplemented; unsupported websites/player layouts are not implemented as arbitrary browser automation. Public Spotify/Music dictionaries expose commands but not Windows-style dynamic skip-capability flags. Full browser/player equivalence must not be reported as completed. No private Apple APIs or privacy bypasses were introduced to conceal these limits.
+Known platform support gaps remain **implementation boundaries**, not merely unchecked manual tests: the Mac has no generic public system-wide media-session adapter equivalent to Windows GSMTC; browser privacy/source adapters include the inspected Chrome/Brave contract and an explicitly installed, approved Chromium/Firefox companion profile, with fresh native window binding; Safari native messaging is implemented through a separate authenticated app-group transport, with signed installed-runtime acceptance pending; unsupported websites/player layouts are not implemented as arbitrary browser automation. Public Spotify/Music dictionaries expose commands but not Windows-style dynamic skip-capability flags. Full browser/player equivalence must not be reported as completed. No private Apple APIs or privacy bypasses were introduced to conceal these limits.
 
 Active Circle snapshots now use an explicit native-owned retention lease, separate from the unchanged 60-second unused-capture lifetime. Only weak exact-frame grants reach annotation and Clip consumers; dropping the session revokes them. Fresh source/account/permission/privacy checks still precede use. Marking inactivity follows the Windows 20-second card / 80-second session policy; active explanations and follow-ups are not cut off at the pending-capture deadline. Local previews retain their own bounded lifetime.
 
@@ -92,8 +92,9 @@ recording controls are never called. Website media selects a unique player acros
 permitted frames, supports bounded artwork, and exposes next/previous only when the website
 registered the corresponding public MediaSession handler. Embedded origins require their own
 permission. Granting access can require reloading the page for document-start handler tracking.
-Safari's native containing extension and a generic system-wide Mac media-session adapter remain
-unimplemented. Mocked checks establish neither live website compatibility nor OS acceptance.
+Safari's native containing extension, broker and packaging are implemented; final signed Safari
+loading and runtime acceptance remain pending. A generic system-wide Mac media-session adapter
+remains unimplemented. Mocked checks establish neither live website compatibility nor OS acceptance.
 
 ## Latest main sync and review fixes (2026-12-02)
 
@@ -142,7 +143,8 @@ See [the closeout review](MAC_REVIEW_2026-12-02.md) for scope and verification, 
   is selected. Ambiguous playback refuses, and failed controls are never automatically retried.
 
 Remaining browser/media limits are explicit: initially minimized/other-Spaces windows are not discovered as initial sources; loaded inactive tabs are supported through explicit companion site permissions; generic system-wide native media enumeration
-and Safari native integration remain absent. A native player's read-only Automation denial/timeout no longer blocks browser discovery; it suspends that native provider for the panel session and displays a warning. Failed controls are never retried or converted into discovery success. Unsupported additional windows remain black.
+remains absent. Safari native integration now has source/build and synthetic protocol coverage;
+installed signed-runtime acceptance is pending. A native player's read-only Automation denial/timeout no longer blocks browser discovery; it suspends that native provider for the panel session and displays a warning. Failed controls are never retried or converted into discovery success. Unsupported additional windows remain black.
 
 See [the continuation review](MAC_REVIEW_2026-12-03.md) and
 [manual cases](../desktop/MAC_TESTING.md#multi-window-and-background-music-acceptance).
@@ -156,4 +158,16 @@ See [the continuation review](MAC_REVIEW_2026-12-03.md) and
 - **Installed apps:** Hand now searches system and user Applications folders plus bounded organizational subfolders. Exact bundle/display aliases are matched case-insensitively; duplicate names, unsafe tools, invalid bundles, symlinks, root escapes and cancellation refuse. Metadata enumeration uses cheap local cancellation; full native source/account authorization and metadata are rechecked before opening.
 - **Shortcut guidance:** the shared Shortcuts page now documents the Mac island, held voice, cancellation and card keys alongside native registration-failure alternatives. Windows help remains present.
 
-These changes do **not** remove the native producer allowlist, the four-source/one-focused-window-per-process display policy, or the external-recorder visibility limitation. These are separate support boundaries; the first two are implementation constraints, not macOS prohibitions. The installed Spotify/Music/TV public dictionaries expose skip commands without Windows-style dynamic enabled flags; the adapters preserve the real commands without inventing state. Generic cross-app native media enumeration remains unsupported. Safari requires a separate authenticated native transport: see [the feasibility evidence](MAC_SAFARI_FEASIBILITY.md). An unsigned Safari template was built successfully, but that is not working Neb integration.
+These changes do **not** remove the native producer allowlist, the four-source/one-focused-window-per-process display policy, or the external-recorder visibility limitation. These are separate support boundaries; the first two are implementation constraints, not macOS prohibitions. The installed Spotify/Music/TV public dictionaries expose skip commands without Windows-style dynamic enabled flags; the adapters preserve the real commands without inventing state. Generic cross-app native media enumeration remains unsupported. Safari now has a separate authenticated native transport and real containing-extension packaging: see [the implementation and acceptance evidence](MAC_SAFARI_FEASIBILITY.md). Compilation and synthetic tests do not establish installed Safari acceptance.
+
+## Main safety sync (2026-12-05)
+
+The Windows runtime additions through `52c6e66` are merged. Mac Hand now uses the shared
+mouse-stop, Enter-after-typing confirmation, step-by-step gate and redacted memory-only action
+log policies. The Mac settings expose the default-off step-by-step option. The new shared/web
+workstreams, flags and migration are present in the same repository; their upstream unfinished
+UIs are still unfinished on both platforms. See [the commit map](MAC_MAIN_SYNC_2026-12-05.md).
+
+These additions do not eliminate the supported-producer, display-source or public media API
+boundaries listed above. Physical mouse cancellation, native dialogs and final signed Safari
+installation remain manual acceptance cases in [the test guide](../desktop/MAC_TESTING.md).
