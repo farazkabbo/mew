@@ -53,6 +53,9 @@ pub struct CursorSettings {
     pub record_traces: bool,
     /// The predictor's and trigger's thresholds (defaults when absent).
     pub tuning: Option<TriggerParams>,
+    /// Co-pilot (master plan WS-3, behind the COPILOT flag): Neb's hand asks "next?" before
+    /// each step. Off by default.
+    pub step_by_step: bool,
 }
 
 impl Default for CursorSettings {
@@ -68,6 +71,7 @@ impl Default for CursorSettings {
             debug: false,
             record_traces: false,
             tuning: None,
+            step_by_step: false,
         }
     }
 }

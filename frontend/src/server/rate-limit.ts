@@ -171,6 +171,10 @@ export const RATE_RULES = {
   handoffAskDaily: { limit: 200, windowMs: DAY },
   handoffReply: { limit: 20, windowMs: MINUTE },
   /** The cursor modes' plans (SHOW ME, DO IT): words and control names only, one question each. */
+  /** WS-4: the review list (the desktop app polls every 5 minutes) and a PR's walkthrough. */
+  githubReviews: { limit: 6, windowMs: MINUTE },
+  githubWalkthrough: { limit: 6, windowMs: MINUTE },
+  githubWalkthroughDaily: { limit: 30, windowMs: DAY },
   screenPlan: { limit: 10, windowMs: MINUTE },
   screenPlanDaily: { limit: 200, windowMs: DAY },
   /** DO IT's recipe fallback: a page's text structured into a recipe (one question each). */

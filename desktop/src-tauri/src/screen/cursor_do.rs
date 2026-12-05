@@ -192,6 +192,25 @@ fn run<R: Runtime>(app: &AppHandle<R>, goal: &str, chore: Option<DoAction>, capt
         },
         started.elapsed().as_millis()
     );
+    // What neb did, kept for the Hub (kind and outcome only in neb.log).
+    super::action_log::one_step(
+        super::action_log::Source::DoIt,
+        goal,
+        super::action_log::Step {
+            kind: super::action_log::Kind::Chore,
+            label: kind.to_string(),
+            at: None,
+            // A chore is announced by its confirmation or its replay; nothing is pressed.
+            announced: true,
+            outcome: match &outcome {
+                Ok(_) => super::action_log::Outcome::Done,
+                Err(m) if m.is_empty() => super::action_log::Outcome::Cancelled,
+                Err(_) => super::action_log::Outcome::Failed,
+            },
+            at_ms: started.elapsed().as_millis() as u64,
+            undoable: matches!(kind, "batch_rename" | "rename_files" | "set_theme"),
+        },
+    );
     match outcome {
         Ok(done) => {
             remember(goal);

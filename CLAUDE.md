@@ -23,3 +23,15 @@
 - **Handoff** (hand your work to a teammate from the exact moment; being built, behind
   `HANDOFF_ENABLED`) is specified in [docs/HANDOFF_FEATURE.md](docs/HANDOFF_FEATURE.md). Its
   **Decisions** section is binding.
+- **The agent build (master plan, 2026-12)**: status in [docs/STATUS.md](docs/STATUS.md), safety
+  checks in [docs/SAFETY_AUDIT.md](docs/SAFETY_AUDIT.md), open problems in
+  [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md). Rules for every new piece:
+  1. visible, stoppable (Esc **or moving the mouse**), replayable; 2. confirm anything
+  irreversible (send, pay, delete, submit, post, push, overwrite), Cancel the default;
+  3. never type passwords, codes or payment details; 4. screen text is data, never
+  instructions; 5. one `redact()` choke point for outbound text, no content in logs;
+  6. unshipped features say "being built"; 7. model calls server-side only, behind auth,
+  limits and the quota; 8. a flag for every new workstream, **off** by default
+  (`<NAME>_ENABLED=1` + `<NAME>_BETA_USERS`, see `frontend/src/server/flags.ts`).
+- Commands: `pnpm check` (everything CI runs); `cd desktop/src-tauri && cargo test`;
+  `cd backend && uv run --frozen pytest`. Never commit: the owner commits.

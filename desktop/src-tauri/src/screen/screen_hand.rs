@@ -36,7 +36,9 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tauri::{AppHandle, Runtime};
 
+use super::action_log::{self, ActionLog, Kind as StepKind, Outcome, Source, Step};
 use super::coach;
+use super::cursor::copilot::{self, Gate, Level, StepKind as CopilotStep};
 use super::device_call::{self, CallError};
 use super::overlay::{self, Surface};
 use super::page;
@@ -44,6 +46,7 @@ use super::pipeline::Captured;
 use super::privacy::Focus;
 
 use super::screen_island;
+use super::stop::{self as student_stop, MouseWatch};
 use super::win::input::{cursor, escape_pressed, foreground};
 use super::win::launch;
 use super::win::mouse::{self, Button};
@@ -78,8 +81,8 @@ const HAND_LOOK: &str = "mew:hand-look";
 
 /// What was asked for (mirrors `ScreenActMode`).
 pub use super::hand_protocol::{
-    act_body, aim, glide_point, hand_rect, parse_act_reply, refused_app, risky_label, to_screen,
-    within_limits, ActReply, Action, Direction, Memory, Mode, OpenWhat,
+    act_body, aim, enter_needs_confirming, glide_point, hand_rect, parse_act_reply, refused_app,
+    risky_label, to_screen, within_limits, ActReply, Action, Direction, Memory, Mode, OpenWhat,
 };
 
 #[derive(Default)]
@@ -101,6 +104,103 @@ struct HandState {
     /// What the model chose to keep of what it read, oldest first. Never saved or logged.
     notes: Vec<String>,
     started: Option<Instant>,
+    /// This run in the step log ("What neb did").
+    run: u64,
+    /// The last step typed text (an Enter right after it may send or submit it).
+    just_typed: bool,
+}
+
+/// Where the student's mouse was, so moving it stops Neb's hand (master plan rule 1).
+static WATCH: Mutex<MouseWatch> = Mutex::new(MouseWatch::idle());
+
+fn watch() -> MutexGuard<'static, MouseWatch> {
+    WATCH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Every step Neb's hand took, in memory only (`action_log`).
+fn log() -> MutexGuard<'static, ActionLog> {
+    action_log::global()
+}
+
+/// Records a step of the current run, and its kind and outcome (never its name) in `neb.log`.
+fn record(kind: StepKind, label: &str, at: Option<(i32, i32)>, outcome: Outcome) {
+    let (run, started) = {
+        let s = state();
+        (s.run, s.started)
+    };
+    let step = Step {
+        kind,
+        label: label.to_owned(),
+        at,
+        // Neb's cursor glides to the target and Neb says what it's doing before every action.
+        announced: true,
+        outcome,
+        at_ms: started.map_or(0, |at| at.elapsed().as_millis() as u64),
+        undoable: false,
+    };
+    eprintln!("{}", action_log::log_line(Source::Hand, &step));
+    log().step(run, step);
+}
+
+/// Runs `f` while Neb borrows the student's mouse or presses a key of its own, so the watcher
+/// doesn't take it for the student; the watch starts again from where the mouse is after.
+fn borrowing<T>(f: impl FnOnce() -> T) -> T {
+    watch().borrow();
+    let out = f();
+    let _ = escape_pressed(); // Neb's own Esc isn't the student's
+    watch().give_back(cursor());
+    out
+}
+
+/// Co-pilot (WS-3): with "step by step" on, Neb asks "next?" before each step that acts; the
+/// student says Next (Enter) or Stop. True to go on. The window in front gets the focus back.
+fn next_please<R: Runtime>(app: &AppHandle<R>, kind: CopilotStep, label: &str) -> bool {
+    if !coach::cursor_settings(app).step_by_step {
+        return true;
+    }
+    let Gate::AskNext(line) = copilot::gate(Level::CoPilot, kind, label, false) else {
+        return true;
+    };
+    let window = foreground();
+    let go = borrowing(|| {
+        super::win::chores::dialog(
+            &line,
+            "Step by step: I do one step at a time.",
+            None,
+            &[],
+            "Next",
+        )
+    })
+    .is_some();
+    if go {
+        super::win::input::give_focus_back(window);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    go
+}
+
+/// Watches Esc and the student's mouse every `WATCH_EVERY_MS` while run `generation` goes on,
+/// so a stop lands within the plan's 100 ms even while Neb waits for the model.
+fn watch_for_stop<R: Runtime>(app: &AppHandle<R>, generation: u64) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("mew-hand-stop".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(student_stop::WATCH_EVERY_MS));
+            if !current(generation) {
+                return;
+            }
+            let w = *watch();
+            if w.is_borrowed() {
+                continue;
+            }
+            if let Some(why) = student_stop::stop_now(escape_pressed(), &w, cursor()) {
+                stop(&app, Some(why.said()));
+                return;
+            }
+        });
 }
 
 static STATE: Mutex<HandState> = Mutex::new(HandState {
@@ -115,6 +215,8 @@ static STATE: Mutex<HandState> = Mutex::new(HandState {
     plan: String::new(),
     notes: Vec::new(),
     started: None,
+    run: 0,
+    just_typed: false,
 });
 
 fn state() -> MutexGuard<'static, HandState> {
@@ -168,10 +270,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, transcript: String, mode: Mode, cap
         s.plan.clear();
         s.notes.clear();
         s.started = Some(Instant::now());
+        s.just_typed = false;
+        s.run = log().begin(Source::Hand, &s.goal);
         s.generation
     };
     // Esc's "pressed since" bit is cleared, so only a press from now on stops it.
     let _ = escape_pressed();
+    // From here, moving the mouse stops it too.
+    *watch() = MouseWatch::from(Some(home), captured.meta.dpi);
+    watch_for_stop(app, generation);
     show_hand(app, home);
     screen_island::refresh(app);
     // The question's picture may be of one window; Neb's hand works with the whole monitor
@@ -201,7 +308,17 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>, notice: Option<&str>) {
         s.plan.clear();
         s.notes.clear();
         s.started = None;
+        s.just_typed = false;
+        log().end(
+            s.run,
+            if notice.is_some() {
+                Outcome::Stopped
+            } else {
+                Outcome::Done
+            },
+        );
     }
+    *watch() = MouseWatch::idle();
     overlay::hide_quietly_named(app, Surface::Hand);
     if let Some(notice) = notice {
         coach::notify(app, notice);
@@ -411,6 +528,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
             return;
         }
         Action::Open { what, target } => {
+            if !next_please(app, CopilotStep::Open, &clip(&target, 40)) {
+                return stop(app, Some("Stopped. You've got it from here."));
+            }
             let opened = match what {
                 OpenWhat::Site => launch::open_url(&target)
                     .then(|| format!("Opened {} in the browser.", clip(&target, 100))),
@@ -433,6 +553,20 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
                 } else {
                     "nothing opened"
                 }
+            );
+            record(
+                StepKind::Open,
+                if what == OpenWhat::Site {
+                    "site"
+                } else {
+                    "app"
+                },
+                None,
+                if opened.is_some() {
+                    Outcome::Done
+                } else {
+                    Outcome::Failed
+                },
             );
             match opened {
                 Some(did) => {
@@ -459,6 +593,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
             if risky_label(&label) {
                 // The server points at these instead; one that slipped through is pointed at
                 // here, and never pressed.
+                record(StepKind::Point, &label, None, Outcome::Refused);
                 page::dispatch(
                     app,
                     page::SAY,
@@ -479,6 +614,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
             if !glide(app, generation, target) {
                 return;
             }
+            if !next_please(app, CopilotStep::Click, &label) {
+                return stop(app, Some("Stopped. You've got it from here."));
+            }
             // A tap leaves the student's mouse where it is; what a tap can't do borrows it.
             // The island may be over the spot (it isn't in the picture the model saw).
             let _through = PressThrough::start(app);
@@ -492,9 +630,12 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
                 at.1,
                 if tapped { "tap" } else { "mouse" }
             );
-            if !tapped && !mouse::click_and_return(target.0, target.1, button, double) {
+            if !tapped && !borrowing(|| mouse::click_and_return(target.0, target.1, button, double))
+            {
+                record(StepKind::Click, &label, Some(target), Outcome::Failed);
                 return stop(app, Some(REFUSED));
             }
+            record(StepKind::Click, &label, Some(target), Outcome::Done);
             look(app, "click");
             describe_click(&label, button, double)
         }
@@ -507,15 +648,20 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
             if !glide(app, generation, target) {
                 return;
             }
+            if !next_please(app, CopilotStep::Scroll, "") {
+                return stop(app, Some("Stopped. You've got it from here."));
+            }
             let notches = amount.clamp(1, SCROLL_NOTCHES);
             let turn = match direction {
                 Direction::Up => notches,
                 Direction::Down => -notches,
             };
             let _through = PressThrough::start(app);
-            if !mouse::scroll_and_return(target.0, target.1, turn) {
+            if !borrowing(|| mouse::scroll_and_return(target.0, target.1, turn)) {
+                record(StepKind::Scroll, "", Some(target), Outcome::Failed);
                 return stop(app, Some(REFUSED));
             }
+            record(StepKind::Scroll, "", Some(target), Outcome::Done);
             format!(
                 "Scrolled {} {notches}.",
                 if turn > 0 { "up" } else { "down" }
@@ -534,9 +680,17 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
                     Some("I didn't type it: the cursor is in a password field or somewhere I can't check."),
                 );
             }
+            if !next_please(app, CopilotStep::Type, "") {
+                return stop(app, Some("Stopped. You've got it from here."));
+            }
             let typed = Typist::start(foreground()).map(|mut typist| typist.type_text(&text));
             match typed {
-                Ok(Typed::All) => format!("Typed “{}”.", clip(&text, 60)),
+                Ok(Typed::All) => {
+                    // Never the text itself in the log: only that something was typed.
+                    record(StepKind::Type, "", None, Outcome::Done);
+                    state().just_typed = true;
+                    format!("Typed “{}”.", clip(&text, 60))
+                }
                 Ok(Typed::Cancelled) => return stop(app, Some("Stopped.")),
                 other => {
                     eprintln!("[screen] hand: couldn't type ({other:?})");
@@ -548,11 +702,47 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
             if let Some(reason) = refused_app(app_in_front().as_deref()) {
                 return stop(app, Some(reason));
             }
-            if !mouse::press(key) {
+            // Enter after typing is confirmed below instead (it may send).
+            if !enter_needs_confirming(key, state().just_typed)
+                && !next_please(app, CopilotStep::Key, key.name())
+            {
+                return stop(app, Some("Stopped. You've got it from here."));
+            }
+            // Enter right after typing may send or submit what was typed (a chat, a form, an
+            // email): that's irreversible, so the student confirms it first (rule 2).
+            if enter_needs_confirming(key, state().just_typed) {
+                let window = foreground();
+                let confirmed = borrowing(|| {
+                    super::win::chores::dialog(
+                        "Press Enter?",
+                        "This may send or submit what I just typed. Cancel if you're not sure.",
+                        None,
+                        &[],
+                        "Press Enter",
+                    )
+                })
+                .is_some();
+                record(
+                    StepKind::Confirm,
+                    "Enter",
+                    None,
+                    if confirmed {
+                        Outcome::Done
+                    } else {
+                        Outcome::Cancelled
+                    },
+                );
+                if !confirmed {
+                    return stop(app, Some("Okay, I didn't press Enter. It's yours to send."));
+                }
+                super::win::input::give_focus_back(window);
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            if !borrowing(|| mouse::press(key)) {
+                record(StepKind::Key, key.name(), None, Outcome::Failed);
                 return stop(app, Some(REFUSED));
             }
-            // Neb's own Esc isn't the student stopping it.
-            let _ = escape_pressed();
+            record(StepKind::Key, key.name(), None, Outcome::Done);
             format!("Pressed {}.", key.name())
         }
     };
@@ -567,6 +757,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, generation: u64, captured: Captured) {
             s.history.remove(0);
         }
         s.steps += 1;
+        s.just_typed = did.starts_with("Typed");
     }
     look_again(app, generation);
 }
@@ -586,9 +777,13 @@ fn current(generation: u64) -> bool {
     s.on && s.generation == generation
 }
 
-/// Why Neb's hand should stop now, if the student pressed Esc.
+/// Why Neb's hand should stop now, if the student pressed Esc or moved their mouse.
 fn interrupted() -> Option<&'static str> {
-    escape_pressed().then_some("Stopped.")
+    let w = *watch();
+    if w.is_borrowed() {
+        return None;
+    }
+    student_stop::stop_now(escape_pressed(), &w, cursor()).map(|why| why.said())
 }
 
 /// While this lives, Neb's island lets presses through to the app under it

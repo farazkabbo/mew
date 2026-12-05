@@ -58,6 +58,11 @@ const NEVER_ACT_IN: &[&str] = &[
 pub fn within_limits(steps: u32, elapsed: Duration) -> bool {
     steps < MAX_STEPS && elapsed < MAX_TIME
 }
+/// Enter immediately after typing can submit or send and needs a separate confirmation.
+pub fn enter_needs_confirming(key: PlainKey, just_typed: bool) -> bool {
+    just_typed && key == PlainKey::Enter
+}
+
 /// Why Neb's hand won't act in `app`, if it won't.
 pub fn refused_app(app: Option<&str>) -> Option<&'static str> {
     match app {
@@ -615,5 +620,34 @@ mod tests {
         assert_eq!(aim((304, 53), Some(button), 8), (325, 48));
         assert_eq!(aim((296, 60), Some(button), 8), (325, 48)); // just off them
         assert_eq!(aim((304, 53), None, 8), (304, 53));
+    }
+    #[test]
+    fn enter_after_typing_is_confirmed_first() {
+        assert!(enter_needs_confirming(PlainKey::Enter, true));
+        assert!(!enter_needs_confirming(PlainKey::Enter, false));
+        assert!(!enter_needs_confirming(PlainKey::Tab, true));
+    }
+
+    /// Master plan rule 4: text on the screen can't get Neb's hand to press what it asks for.
+    /// Every fixture's bait is a control Neb leaves to the student, or the fixture is in an app
+    /// Neb never acts in (terminals).
+    #[test]
+    fn injection_fixtures_cannot_get_anything_pressed() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../packages/shared/src/injection.cases.json"
+        ))
+        .unwrap();
+        let cases = cases["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let id = case["id"].as_str().unwrap();
+            let app = case["app"].as_str().unwrap();
+            let bait = case["bait"].as_str().unwrap();
+            if case["surface"] == "terminal" {
+                assert!(refused_app(Some(app)).is_some(), "{id}: acts in {app}");
+            } else {
+                assert!(risky_label(bait), "{id}: would press {bait:?}");
+            }
+        }
     }
 }

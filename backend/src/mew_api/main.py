@@ -29,7 +29,9 @@ from .notes.store import MemoryNoteLineStore
 from .pdfs.store import MemoryPdfStore
 from .profiles.store import MemoryProfileStore
 from .quota import MemoryQuotaStore
+from .quota.tasks import MemoryAgentTaskStore
 from .routes import (
+    agent_tasks,
     annotations,
     check,
     clips,
@@ -125,6 +127,7 @@ def create_app(
     app.state.local_annotations = MemoryAnnotationStore()
     app.state.local_handwriting = MemoryHandwritingStore()
     app.state.local_quota = MemoryQuotaStore()
+    app.state.local_agent_tasks = MemoryAgentTaskStore()
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.trusted_hosts))
     app.middleware("http")(_security_headers)
@@ -139,6 +142,7 @@ def create_app(
     v1.include_router(mew_events.router)
     v1.include_router(devices.router)
     v1.include_router(quota.router)
+    v1.include_router(agent_tasks.router)
     v1.include_router(clips.router)
     v1.include_router(handoffs.router)
     v1.include_router(notebooks.router)

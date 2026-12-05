@@ -21,6 +21,8 @@ function float(name: string, fallback: number): number {
 export const LIMITS = {
   /** Questions each learner (and each computer) gets: FREE_QUESTION_LIMIT. */
   freeQuestions: () => int("FREE_QUESTION_LIMIT", 8, 100_000),
+  /** Multi-step agent tasks each learner gets (WS-8, with BILLING on): AGENT_TASKS_FREE. */
+  freeAgentTasks: () => int("AGENT_TASKS_FREE", 3, 100_000),
   /** `lifetime` (default) or `daily`: QUOTA_WINDOW. */
   daily: () => process.env.QUOTA_WINDOW === "daily",
   /** Founders and testers: never run out (NEB_UNLIMITED_EMAILS, comma-separated). */
