@@ -23,6 +23,7 @@
     "eval:notes": "pnpm --filter @mew/frontend eval:notes",
     "eval:solution": "pnpm --filter @mew/frontend eval:solution",
     "eval:handwriting": "pnpm --filter @mew/frontend eval:handwriting",
+    "eval:handoff": "pnpm --filter @mew/frontend eval:handoff",
     "build:tokens": "tsx scripts/build-tokens.ts",
     "scan:secrets": "node scripts/scan-secrets.mjs"
   },
