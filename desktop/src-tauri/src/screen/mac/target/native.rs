@@ -174,13 +174,24 @@ unsafe fn number(dict: Cf, key: Cf) -> Option<f64> {
 /// is safe. Window titles are intentionally omitted; private-window detection needs its own
 /// permission-aware adapter. This call does not request permissions or capture any pixels.
 pub fn visible_windows() -> Option<Vec<WindowSnapshot>> {
-    // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements.
-    let windows = Owned::new(unsafe { CGWindowListCopyWindowInfo(1 | 16, 0) })?;
+    window_inventory(1 | 16)
+}
+/// Media discovery metadata only, including off-screen windows in this user session.
+/// Callers must not use this inventory as capture or input authority.
+pub fn all_windows() -> Option<Vec<WindowSnapshot>> {
+    window_inventory(16)
+}
+fn window_inventory(options: u32) -> Option<Vec<WindowSnapshot>> {
+    let windows = Owned::new(unsafe { CGWindowListCopyWindowInfo(options, 0) })?;
     if unsafe { CFGetTypeID(windows.0) != CFArrayGetTypeID() } {
         return None;
     }
+    let count = unsafe { CFArrayGetCount(windows.0) };
+    if !(0..=4096).contains(&count) {
+        return None;
+    }
     let mut result = Vec::new();
-    for index in 0..unsafe { CFArrayGetCount(windows.0) } {
+    for index in 0..count {
         let dict = unsafe { CFArrayGetValueAtIndex(windows.0, index) };
         if dict.is_null() || unsafe { CFGetTypeID(dict) != CFDictionaryGetTypeID() } {
             return None;

@@ -186,7 +186,7 @@ test("internal and local-file active tabs are skipped without blocking a permitt
   }
 });
 
-test("minimized windows do not hide a visible permitted player, and state changes invalidate discovery", async () => {
+test("minimized and visible permitted players are discovered, and state changes invalidate discovery", async () => {
   const f = fixture();
   f.windows[0].state = "minimized";
   f.windows[1].state = "normal";
@@ -194,9 +194,9 @@ test("minimized windows do not hide a visible permitted player, and state change
   assert.equal(result.status, "ok");
   assert.deepEqual(
     result.discovered.map((c) => c.window.id),
-    [8],
+    [7, 8],
   );
-  assert.equal(f.count, 1);
+  assert.equal(f.count, 2);
   const changing = fixture();
   changing.windows[0].state = "normal";
   const execute = changing.api.scripting.executeScript;
@@ -379,5 +379,48 @@ test("large inactive-tab metadata is bounded and overlong URLs are never injecte
   assert.deepEqual(
     bounded.discovered.map((candidate) => candidate.window.tab.id),
     [9],
+  );
+});
+
+test("minimized media stays scoped and never becomes a capture probe", async () => {
+  const f = fixture();
+  f.windows[0].state = "minimized";
+  const found = await f.bridge.handle(request());
+  assert.equal(found.status, "ok");
+  assert.equal(found.discovered.length, 2);
+  const selected = found.discovered.find((c) => c.window.id === 7);
+  assert.ok(selected);
+  const media = await f.bridge.handle(
+    request(2, "media", {
+      windowId: 7,
+      tabId: selected.window.tab.id,
+      documentId: selected.window.tab.documentId,
+    }),
+  );
+  assert.equal(media.status, "ok");
+  const controlled = await f.bridge.handle(
+    request(3, "control", {
+      windowId: 7,
+      tabId: selected.window.tab.id,
+      documentId: selected.window.tab.documentId,
+      mediaId: media.media.id,
+      action: "pause",
+    }),
+  );
+  assert.equal(controlled.status, "ok");
+  const probe = await f.bridge.handle(request(4, "probe", { windowId: 7 }));
+  assert.equal(probe.error, "unavailable");
+  f.windows[0].incognito = true;
+  assert.equal(
+    (
+      await f.bridge.handle(
+        request(5, "media", {
+          windowId: 7,
+          tabId: selected.window.tab.id,
+          documentId: selected.window.tab.documentId,
+        }),
+      )
+    ).error,
+    "private",
   );
 });

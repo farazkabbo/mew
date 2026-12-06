@@ -229,13 +229,12 @@ fn retained_stored_current(
                 return Ok(false);
             }
         }
-        let class = app_policy::classify_app(&frame.target.process.bundle_id);
         if app_policy::blocked_app(
             &frame.target.process.bundle_id,
             &config.privacy.blocked_apps,
         )
         .is_some()
-            || !(class == app_policy::AppClass::SupportedNative
+            || !(app_policy::is_capture_native(&frame.target.process.bundle_id)
                 || browser && browser_mode == super::browser_mode::Mode::Normal)
         {
             return Ok(false);
@@ -834,7 +833,7 @@ fn sample(
                 .is_some()
         {
             Evidence::Present
-        } else if class == app_policy::AppClass::SupportedNative
+        } else if app_policy::is_capture_native(&req.target.process.bundle_id)
             || (class == app_policy::AppClass::Browser
                 && browser_mode == super::browser_mode::Mode::Normal)
         {

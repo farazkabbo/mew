@@ -77,7 +77,12 @@ fn native_current_before(
                     == Some(&expected.process)
                 && (!frontmost
                     || privacy::frontmost_process_identity().as_ref() == Some(&expected.process))
-                && target::visible_windows().is_some_and(|windows| {
+                && (if frontmost {
+                    target::visible_windows()
+                } else {
+                    target::all_windows()
+                })
+                .is_some_and(|windows| {
                     if let Some(window) = browser.as_ref() {
                         return browser_bridge::unique_mapping(window, &expected, &windows);
                     }

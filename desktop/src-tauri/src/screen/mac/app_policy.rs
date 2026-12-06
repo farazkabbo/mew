@@ -5,6 +5,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppClass {
     SupportedNative,
+    /// Known editor capture contract; embedded shells do not inherit input permission.
+    CaptureNative,
     Browser,
     Blocked,
     Unknown,
@@ -28,6 +30,10 @@ pub fn classify_app(bundle_id: &str) -> AppClass {
         | "com.microsoft.word"
         | "com.microsoft.excel"
         | "com.microsoft.powerpoint" => AppClass::SupportedNative,
+        "com.microsoft.vscode"
+        | "com.todesktop.230313mzl4w4u92"
+        | "com.jetbrains.intellij.ce"
+        | "com.apple.dt.xcode" => AppClass::CaptureNative,
         "com.apple.safari"
         | "com.apple.safaritechnologypreview"
         | "com.google.chrome"
@@ -57,9 +63,19 @@ pub fn has_inspected_browser_dictionary(bundle: &str) -> bool {
     matches!(bundle, "com.google.Chrome" | "com.brave.Browser")
 }
 
+/// Capture-source support is deliberately separate from native input authorization.
+pub fn is_capture_native(bundle: &str) -> bool {
+    matches!(
+        classify_app(bundle),
+        AppClass::SupportedNative | AppClass::CaptureNative
+    )
+}
+
 pub fn private_state(bundle_id: &str) -> PrivateState {
     match classify_app(bundle_id) {
-        AppClass::SupportedNative => PrivateState::NotApplicableSupportedNative,
+        AppClass::SupportedNative | AppClass::CaptureNative => {
+            PrivateState::NotApplicableSupportedNative
+        }
         AppClass::Browser => PrivateState::RequiresBrowserEvidence,
         AppClass::Blocked | AppClass::Unknown => PrivateState::Unknown,
     }
@@ -110,6 +126,10 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
     let custom = format!("{bundle}.exe");
     let aliases: &[&str] = match bundle.as_str() {
         "com.apple.textedit" => &["notepad.exe"],
+        "com.microsoft.vscode" => &["code.exe"],
+        "com.todesktop.230313mzl4w4u92" => &["cursor.exe"],
+        "com.jetbrains.intellij.ce" => &["idea64.exe"],
+        "com.apple.dt.xcode" => &["xcode.exe"],
         "com.apple.preview" => &["preview.exe"],
         "com.apple.iwork.pages" => &["pages.exe"],
         "com.apple.iwork.numbers" => &["numbers.exe"],
@@ -139,6 +159,10 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
 pub fn wire_name(bundle: &str) -> Option<&'static str> {
     match bundle.to_ascii_lowercase().as_str() {
         "com.apple.textedit" => Some("textedit.exe"),
+        "com.microsoft.vscode" => Some("code.exe"),
+        "com.todesktop.230313mzl4w4u92" => Some("cursor.exe"),
+        "com.jetbrains.intellij.ce" => Some("idea64.exe"),
+        "com.apple.dt.xcode" => Some("xcode.exe"),
         "com.google.chrome" | "com.google.chrome.beta" | "com.google.chrome.canary" => {
             Some("chrome.exe")
         }
@@ -168,6 +192,35 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_capture_is_explicit_and_never_grants_native_input() {
+        for bundle in [
+            "com.microsoft.VSCode",
+            "com.todesktop.230313mzl4w4u92",
+            "com.jetbrains.intellij.ce",
+            "com.apple.dt.Xcode",
+        ] {
+            assert_ne!(classify_app(bundle), AppClass::Unknown, "{bundle}");
+            assert_ne!(
+                classify_app(bundle),
+                AppClass::SupportedNative,
+                "editor terminal input needs separate proof"
+            );
+            assert_eq!(
+                private_state(bundle),
+                PrivateState::NotApplicableSupportedNative
+            );
+        }
+        for bundle in [
+            "com.microsoft.VSCode.evil",
+            "com.jetbrains.unknown",
+            "org.example.Editor",
+            "com.apple.dt.Xcode.unknown",
+        ] {
+            assert_eq!(classify_app(bundle), AppClass::Unknown);
+        }
+    }
 
     #[test]
     fn companion_browser_provenance_has_explicit_display_names_without_new_authority() {

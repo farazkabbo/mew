@@ -13,7 +13,7 @@ export async function discoverMedia(api, { current, identify, read }) {
     if (!Array.isArray(all) || all.length > 8) fail("ambiguous");
     if (!valid()) fail("changed");
     if (all.some((w) => w.incognito !== true && w.incognito !== false)) fail("private");
-    const normal = all.filter((w) => w.incognito === false && w.state !== "minimized");
+    const normal = all.filter((w) => w.incognito === false);
     if (
       normal.some((w) => w.type !== "normal" || !Number.isSafeInteger(w.id) || w.id < 0) ||
       new Set(normal.map((w) => w.id)).size !== normal.length

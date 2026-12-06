@@ -3,7 +3,7 @@
 //! AppKit identity discovery and `snapshot` must run on the main thread. AX requests are
 //! limited to two focused-element reads and two attribute reads, with per-object timeouts.
 
-use super::app_policy::{self, AppClass, PrivateState};
+use super::app_policy::{self, PrivateState};
 use crate::screen::privacy::Focus;
 
 /// LaunchServices identity. A PID alone is insufficient because macOS can reuse it.
@@ -107,12 +107,12 @@ fn classify_with_companion(
             _ => Focus::Unknown,
         };
     }
-    if app_policy::classify_app(bundle_id) != AppClass::SupportedNative {
+    if !app_policy::is_capture_native(bundle_id) {
         return Focus::Unknown;
     }
     match (role, subrole) {
-        (Some("AXTextArea"), Subrole::Unsupported)
-        | (Some("AXTextField"), Subrole::Value("AXSearchField"))
+        (Some(role), Subrole::Unsupported) if ordinary_control_role(role) => Focus::Ordinary,
+        (Some("AXTextField"), Subrole::Value("AXSearchField"))
         | (
             Some("AXButton"),
             Subrole::Value(
@@ -122,6 +122,26 @@ fn classify_with_companion(
         ) => Focus::Ordinary,
         _ => Focus::Unknown,
     }
+}
+
+/// Standard focused controls in identified native producers. Unknown containers still refuse.
+fn ordinary_control_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXTextArea"
+            | "AXTextField"
+            | "AXButton"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXPopUpButton"
+            | "AXStaticText"
+            | "AXScrollArea"
+            | "AXTable"
+            | "AXOutline"
+            | "AXRow"
+            | "AXCell"
+            | "AXSlider"
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -451,10 +471,8 @@ mod native {
         if focus == Focus::Unknown {
             return Err(UnknownReason::UnsupportedRole);
         }
-        let role = matches!(
-            role.as_str(),
-            "AXTextField" | "AXTextArea" | "AXSecureTextField" | "AXButton" | "AXWebArea"
-        )
+        let role = (ordinary_control_role(&role)
+            || matches!(role.as_str(), "AXSecureTextField" | "AXWebArea"))
         .then_some(role);
         let subrole = subrole_text.filter(|subrole| {
             matches!(
@@ -488,6 +506,60 @@ pub(crate) use native::{companion_focus, display_focus, retained_focus};
 mod tests {
     use super::*;
     const TEXTEDIT: &str = "com.apple.TextEdit";
+
+    #[test]
+    fn known_native_controls_and_editor_capture_have_ordinary_focus() {
+        for bundle in [
+            TEXTEDIT,
+            "com.apple.Preview",
+            "com.microsoft.VSCode",
+            "com.todesktop.230313mzl4w4u92",
+            "com.jetbrains.intellij.ce",
+            "com.apple.dt.Xcode",
+        ] {
+            for role in [
+                "AXTextArea",
+                "AXTextField",
+                "AXButton",
+                "AXCheckBox",
+                "AXRadioButton",
+                "AXPopUpButton",
+                "AXStaticText",
+                "AXScrollArea",
+                "AXTable",
+                "AXOutline",
+                "AXRow",
+                "AXCell",
+                "AXSlider",
+            ] {
+                assert_eq!(
+                    classify(bundle, 42, 42, Some(role), Subrole::Unsupported),
+                    Focus::Ordinary,
+                    "{bundle}: {role}"
+                );
+                assert_eq!(
+                    classify(
+                        bundle,
+                        42,
+                        42,
+                        Some(role),
+                        Subrole::Value("AXSecureTextField")
+                    ),
+                    Focus::Password
+                );
+                assert_eq!(
+                    classify(
+                        bundle,
+                        42,
+                        42,
+                        Some(role),
+                        Subrole::Failed(UnknownReason::Deadline)
+                    ),
+                    Focus::Unknown
+                );
+            }
+        }
+    }
 
     #[test]
     fn companion_producer_contract_is_explicit_and_never_overrides_secure_focus() {
@@ -598,14 +670,7 @@ mod tests {
 
     #[test]
     fn unreadable_custom_container_and_unproven_producer_roles_fail_closed() {
-        for role in [
-            None,
-            Some("AXTextField"),
-            Some("Custom"),
-            Some("AXWindow"),
-            Some("AXRow"),
-            Some("AXGroup"),
-        ] {
+        for role in [None, Some("Custom"), Some("AXWindow"), Some("AXGroup")] {
             assert_eq!(
                 classify(TEXTEDIT, 42, 42, role, Subrole::Unsupported),
                 Focus::Unknown

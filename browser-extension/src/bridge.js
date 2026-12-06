@@ -115,7 +115,7 @@ function windowIdentity(w, requireFocus, skipInternal = false, mediaTabId) {
   if (
     tab.discarded === true ||
     (tab.active !== true && tab.discarded !== false) ||
-    w.state === "minimized"
+    (w.state === "minimized" && mediaTabId === undefined)
   )
     throw new Error("unavailable");
   if (tab.windowId !== undefined && tab.windowId !== w.id) throw new Error("changed");

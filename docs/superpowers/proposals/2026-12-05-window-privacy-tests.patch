@@ -1,0 +1,85 @@
+diff --git a/desktop/src-tauri/src/screen/mac/display_policy.rs b/desktop/src-tauri/src/screen/mac/display_policy.rs
+index 31a2850..41aca10 100644
+--- a/desktop/src-tauri/src/screen/mac/display_policy.rs
++++ b/desktop/src-tauri/src/screen/mac/display_policy.rs
+@@ -8,6 +8,8 @@ use super::{
+ };
+ use crate::screen::{config::ScreenConfig, privacy::Focus};
+ use std::time::{Duration, Instant};
++#[path = "window_privacy.rs"]
++mod window_privacy;
+ const MAX_APPROVED: usize = 4;
+ const MAX_CANDIDATES: usize = 32;
+ const MAX_WINDOWS: usize = 4096;
+@@ -321,6 +323,15 @@ mod tests {
+         config.privacy.mac_multi_window = true;
+         config
+     }
++    #[test]
++    fn independently_verified_windows_include_more_than_four_and_the_same_app() {
++        let primary = target(1, 42, "com.apple.TextEdit");
++        let targets = (1..=8).map(|id| target(id, 42, "com.apple.TextEdit")).collect::<Vec<_>>();
++        let result = select(&primary, 1, area(), targets.iter().map(visible).collect(), &enabled_config(), None,
++            |w| targets.iter().find(|t| t.window_id==w.id).map(observe));
++        assert_eq!(result.approved.len(), 8);
++    }
++
+     #[test]
+     fn existing_display_scope_never_expands_without_explicit_opt_in() {
+         let primary = target(1, 1, "com.apple.TextEdit");
+diff --git a/desktop/src-tauri/src/screen/mac/hand_policy_ax.rs b/desktop/src-tauri/src/screen/mac/hand_policy_ax.rs
+index b7a6cc6..b1493d3 100644
+--- a/desktop/src-tauri/src/screen/mac/hand_policy_ax.rs
++++ b/desktop/src-tauri/src/screen/mac/hand_policy_ax.rs
+@@ -89,32 +89,30 @@ pub(crate) fn attr(value: Cf, name: &str, deadline: Instant) -> Option<Owned> {
+ }
+ /// Explicit optional-subrole absence is distinct from a failed or late AX read.
+ fn optional_subrole(value: Cf, deadline: Instant) -> Option<Option<String>> {
+-    if Instant::now() >= deadline {
+-        return None;
++    match optional_attr(value, "AXSubrole", deadline)? {
++        Some(value) => Some(Some(string(value.0)?)),
++        None => Some(None),
+     }
+-    let name = b"AXSubrole";
+-    let key = Owned::new(unsafe {
+-        CFStringCreateWithBytes(
+-            std::ptr::null(),
+-            name.as_ptr(),
+-            name.len() as isize,
+-            0x08000100,
+-            0,
+-        )
+-    })?;
++}
++// Keep explicit unsupported distinct from malformed, missing and timed-out metadata.
++pub(crate) fn optional_attr(value: Cf, name: &str, deadline: Instant) -> Option<Option<Owned>> {
++    if Instant::now() >= deadline { return None; }
++    let key = Owned::new(unsafe { CFStringCreateWithBytes(std::ptr::null(), name.as_ptr(), name.len() as isize, 0x08000100, 0) })?;
+     let mut out = std::ptr::null();
+     let status = unsafe { AXUIElementCopyAttributeValue(value, key.0, &mut out) };
+     let owned = Owned::new(out);
+-    if Instant::now() >= deadline {
+-        return None;
++    if Instant::now() >= deadline { return None; }
++    match status {
++        0 => owned.map(Some),
++        -25205 if owned.is_none() => Some(None),
++        _ => None,
+     }
+-    if status == -25205 && owned.is_none() {
+-        return Some(None);
+-    }
+-    if status != 0 {
+-        return None;
+-    }
+-    Some(Some(string(owned?.0)?))
++}
++pub(crate) fn array(value: Cf, max: usize) -> Option<Vec<Owned>> {
++    if value.is_null() || unsafe { CFGetTypeID(value) != CFArrayGetTypeID() } { return None; }
++    let n = usize::try_from(unsafe { CFArrayGetCount(value) }).ok()?;
++    if n > max { return None; }
++    (0..n).map(|i| Owned::new(unsafe { CFRetain(CFArrayGetValueAtIndex(value, i as isize)) })).collect()
+ }
+ pub(crate) fn string(value: Cf) -> Option<String> {
+     string_bounded(value, 256)

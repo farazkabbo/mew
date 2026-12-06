@@ -1,6 +1,6 @@
 # Windows and Mac desktop feature ledger
 
-Updated 2026-12-03. The Windows baseline is `origin/main` through `07bcb37`, merged into `feature/macbook` at `e275d69`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
+Updated 2026-12-05. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
 
 This ledger records reachable implementation, not a claim that synthetic tests establish real macOS acceptance. Follow [the manual testing guide](../desktop/MAC_TESTING.md) on the packaged build. Historical foundation-only audits are available in Git history; their “unavailable” statuses do not describe the new implementation.
 
@@ -142,7 +142,7 @@ See [the closeout review](MAC_REVIEW_2026-12-02.md) for scope and verification, 
   native window and video; otherwise only a unique playing candidate (or sole paused candidate)
   is selected. Ambiguous playback refuses, and failed controls are never automatically retried.
 
-Remaining browser/media limits are explicit: initially minimized/other-Spaces windows are not discovered as initial sources; loaded inactive tabs are supported through explicit companion site permissions; generic system-wide native media enumeration
+Remaining browser/media limits are explicit: media-only discovery can use on-screen and off-screen native window metadata, including minimized windows when uniquely bound geometry is available; loaded inactive tabs are supported through explicit companion site permissions; generic system-wide native media enumeration
 remains absent. Safari native integration now has source/build and synthetic protocol coverage;
 installed signed-runtime acceptance is pending. A native player's read-only Automation denial/timeout no longer blocks browser discovery; it suspends that native provider for the panel session and displays a warning. Failed controls are never retried or converted into discovery success. Unsupported additional windows remain black.
 
@@ -171,3 +171,26 @@ UIs are still unfinished on both platforms. See [the commit map](MAC_MAIN_SYNC_2
 These additions do not eliminate the supported-producer, display-source or public media API
 boundaries listed above. Physical mouse cancellation, native dialogs and final signed Safari
 installation remain manual acceptance cases in [the test guide](../desktop/MAC_TESTING.md).
+
+## Remaining-feature follow-up (2026-12-05)
+
+- Browser media discovery and retained controls now use a separate bounded all-window metadata
+  inventory. Minimized/off-screen normal profiles can contribute an exact permitted player when
+  the OS supplies unique usable geometry. Missing/ambiguous geometry still refuses. Capture and
+  input keep their on-screen inventories; media does not create capture grants.
+- Ordinary native control roles now include normal text fields, buttons, tables and outlines
+  in the positively identified native producers. Secure roles/subroles, unknown custom
+  containers, unreadable subroles and stale process identity still refuse.
+- VS Code, Cursor, IntelliJ IDEA CE and Xcode have explicit **capture-only** producer contracts.
+  Their native input remains restricted because an IDE's embedded terminal must not inherit
+  document typing authority. Existing blocked-app settings also honor their platform aliases.
+- The four-source/one-window-per-app display expansion is **not applied**. Automatic approval
+  review rejected the proposed 128-window authorization broadening. The metadata-only proof
+  draft and three passing synthetic tree tests are preserved under `superpowers/proposals`;
+  explicit owner approval is pending. Existing production display limits remain.
+- No public Windows-style foreign native-media-session adapter was established by Apple's
+  documented Now Playing API. Native players keep explicit public adapters; private MediaRemote
+  APIs and invented dynamic skip flags are not used.
+
+See [the implementation/review record](MAC_REMAINING_2026-12-05.md) for the exact validation and
+approval boundary. Manual testing and Apple team setup are excluded from this workstream.

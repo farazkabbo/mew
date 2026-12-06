@@ -1,0 +1,298 @@
+//! Metadata-only privacy proof for one AX window, independent of the app's focused window.
+//! No text, titles, labels, values, URLs, capture APIs or native input are read here.
+use std::{collections::HashSet, time::Instant};
+const MAX_NODES: usize = 2048;
+const MAX_DEPTH: usize = 32;
+struct Node {
+    role: String,
+    subrole: Option<String>,
+    children: Vec<usize>,
+    belongs: bool,
+}
+fn scan(deadline: Instant, mut read: impl FnMut(usize) -> Option<Node>) -> bool {
+    let mut pending = vec![(0, 0)];
+    let mut seen = HashSet::new();
+    while let Some((id, depth)) = pending.pop() {
+        if Instant::now() >= deadline
+            || depth > MAX_DEPTH
+            || seen.len() >= MAX_NODES
+            || !seen.insert(id)
+        {
+            return false;
+        }
+        let Some(node) = read(id) else {
+            return false;
+        };
+        if !node.belongs
+            || node.role == "AXSecureTextField"
+            || node.subrole.as_deref() == Some("AXSecureTextField")
+        {
+            return false;
+        }
+        let ordinary = if depth == 0 {
+            node.role == "AXWindow" && node.subrole.as_deref() == Some("AXStandardWindow")
+        } else {
+            ordinary_role(&node.role)
+                && node.subrole.as_deref().is_none_or(|s| {
+                    matches!(
+                        s,
+                        "AXSearchField"
+                            | "AXCloseButton"
+                            | "AXMinimizeButton"
+                            | "AXZoomButton"
+                            | "AXToolbarButton"
+                            | "AXFullScreenButton"
+                            | "AXTableRow"
+                            | "AXOutlineRow"
+                    )
+                })
+        };
+        if !ordinary || pending.len() + seen.len() + node.children.len() > MAX_NODES {
+            return false;
+        }
+        pending.extend(node.children.into_iter().map(|child| (child, depth + 1)));
+    }
+    Instant::now() < deadline
+}
+fn ordinary_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXGroup"
+            | "AXSplitGroup"
+            | "AXScrollArea"
+            | "AXWebArea"
+            | "AXTextArea"
+            | "AXTextField"
+            | "AXStaticText"
+            | "AXButton"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXPopUpButton"
+            | "AXComboBox"
+            | "AXSlider"
+            | "AXTable"
+            | "AXOutline"
+            | "AXRow"
+            | "AXColumn"
+            | "AXCell"
+            | "AXImage"
+            | "AXToolbar"
+            | "AXTabGroup"
+            | "AXSplitter"
+            | "AXMenuButton"
+            | "AXDisclosureTriangle"
+            | "AXProgressIndicator"
+            | "AXValueIndicator"
+    )
+}
+fn container(role: &str) -> bool {
+    matches!(
+        role,
+        "AXWindow"
+            | "AXGroup"
+            | "AXSplitGroup"
+            | "AXScrollArea"
+            | "AXWebArea"
+            | "AXTable"
+            | "AXOutline"
+            | "AXRow"
+            | "AXColumn"
+            | "AXCell"
+            | "AXToolbar"
+            | "AXTabGroup"
+    )
+}
+use crate::screen::mac::{hand_policy_ax as ax, pipeline::Target, privacy, target::Rect};
+fn bounds(window: &ax::Owned, deadline: Instant) -> Option<Rect> {
+    let pos = ax::pair(ax::attr(window.0, "AXPosition", deadline)?.0, 1)?;
+    let size = ax::pair(ax::attr(window.0, "AXSize", deadline)?.0, 2)?;
+    Rect::new(pos.a, pos.b, size.a, size.b)
+}
+fn select_window(app: &ax::Owned, target: &Target, deadline: Instant) -> Option<ax::Owned> {
+    let windows = ax::array(ax::attr(app.0, "AXWindows", deadline)?.0, 128)?;
+    let mut matched = None;
+    for window in windows {
+        if !ax::element(window.0, target.process.pid) {
+            return None;
+        }
+        if bounds(&window, deadline)? == target.quartz_points {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(window);
+        }
+    }
+    matched
+}
+/// Only called on the native main queue, with a separately verified producer/browser mode.
+pub(super) fn current(target: &Target, deadline: Instant) -> bool {
+    checked(target, deadline).unwrap_or(false)
+}
+fn checked(target: &Target, deadline: Instant) -> Option<bool> {
+    if objc2::MainThreadMarker::new().is_none()
+        || Instant::now() >= deadline
+        || !privacy::accessibility_trusted()
+        || privacy::process_identity(target.process.pid).as_ref() != Some(&target.process)
+    {
+        return None;
+    }
+    let app = ax::application(target.process.pid)?;
+    if !ax::element(app.0, target.process.pid) {
+        return None;
+    }
+    let root = select_window(&app, target, deadline)?;
+    let mut nodes = vec![root];
+    let ordinary = scan(deadline, |id| {
+        let element = nodes.get(id)?;
+        if !ax::element(element.0, target.process.pid) {
+            return None;
+        }
+        let role = ax::string(ax::attr(element.0, "AXRole", deadline)?.0)?;
+        let subrole = match ax::optional_attr(element.0, "AXSubrole", deadline)? {
+            Some(v) => Some(ax::string(v.0)?),
+            None => None,
+        };
+        if role == "AXSecureTextField" || subrole.as_deref() == Some("AXSecureTextField") {
+            return Some(Node {
+                role,
+                subrole,
+                children: vec![],
+                belongs: true,
+            });
+        }
+        let belongs = if id == 0 {
+            true
+        } else {
+            ax::equal(&ax::attr(element.0, "AXWindow", deadline)?, &nodes[0])
+        };
+        if !belongs {
+            return None;
+        }
+        let children = match ax::optional_attr(element.0, "AXChildren", deadline)? {
+            Some(v) => ax::array(v.0, MAX_NODES)?,
+            None if !container(&role) => vec![],
+            None => return None,
+        };
+        let mut ids = Vec::new();
+        for child in children {
+            if Instant::now() >= deadline || !ax::element(child.0, target.process.pid) {
+                return None;
+            }
+            if let Some(old) = nodes.iter().position(|old| ax::equal(old, &child)) {
+                ids.push(old);
+            } else {
+                if nodes.len() >= MAX_NODES {
+                    return None;
+                }
+                ids.push(nodes.len());
+                nodes.push(child);
+            }
+        }
+        Some(Node {
+            role,
+            subrole,
+            children: ids,
+            belongs,
+        })
+    });
+    if !ordinary {
+        return Some(false);
+    }
+    let fresh = select_window(&app, target, deadline)?;
+    Some(
+        ax::equal(&fresh, &nodes[0])
+            && bounds(&fresh, deadline)? == target.quartz_points
+            && ax::string(ax::attr(fresh.0, "AXRole", deadline)?.0)? == "AXWindow"
+            && ax::string(ax::attr(fresh.0, "AXSubrole", deadline)?.0)? == "AXStandardWindow"
+            && privacy::process_identity(target.process.pid).as_ref() == Some(&target.process)
+            && privacy::accessibility_trusted()
+            && Instant::now() < deadline,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    fn node(role: &str, children: &[usize]) -> Node {
+        Node {
+            role: role.into(),
+            subrole: None,
+            children: children.to_vec(),
+            belongs: true,
+        }
+    }
+    #[test]
+    fn independently_checks_each_window_and_every_descendant() {
+        assert!(scan(Instant::now() + Duration::from_secs(1), |id| Some(
+            match id {
+                0 => Node {
+                    subrole: Some("AXStandardWindow".into()),
+                    ..node("AXWindow", &[1, 2])
+                },
+                1 => node("AXTextArea", &[]),
+                _ => node("AXButton", &[]),
+            }
+        )));
+        for bad in ["AXSecureTextField", "AXUnknown", "custom"] {
+            assert!(!scan(Instant::now() + Duration::from_secs(1), |id| Some(
+                match id {
+                    0 => Node {
+                        subrole: Some("AXStandardWindow".into()),
+                        ..node("AXWindow", &[1, 2])
+                    },
+                    1 => node("AXTextArea", &[]),
+                    _ => node(bad, &[]),
+                }
+            )));
+        }
+    }
+    #[test]
+    fn refuses_unreadable_wrong_window_cycles_depth_and_timeout() {
+        let future = || Instant::now() + Duration::from_secs(1);
+        assert!(!scan(future(), |_| None));
+        assert!(!scan(future(), |_| Node {
+            belongs: false,
+            ..node("AXWindow", &[])
+        }
+        .into()));
+        assert!(!scan(future(), |_| Node {
+            subrole: Some("AXStandardWindow".into()),
+            ..node("AXWindow", &[0])
+        }
+        .into()));
+        assert!(!scan(future(), |id| Some(if id == 0 {
+            Node {
+                subrole: Some("AXStandardWindow".into()),
+                ..node("AXWindow", &[1])
+            }
+        } else {
+            node("AXGroup", &[id + 1])
+        })));
+        assert!(!scan(
+            Instant::now() - Duration::from_millis(1),
+            |_| panic!("expired scan read metadata")
+        ));
+    }
+    #[test]
+    fn refuses_secure_subroles_dialogs_and_oversized_trees() {
+        for subrole in ["AXDialog", "AXSecureTextField", "custom"] {
+            assert!(!scan(Instant::now() + Duration::from_secs(1), |_| Some(
+                Node {
+                    subrole: Some(subrole.into()),
+                    ..node("AXWindow", &[])
+                }
+            )));
+        }
+        assert!(!scan(Instant::now() + Duration::from_secs(1), |id| Some(
+            if id == 0 {
+                Node {
+                    subrole: Some("AXStandardWindow".into()),
+                    ..node("AXWindow", &(1..=MAX_NODES).collect::<Vec<_>>())
+                }
+            } else {
+                node("AXStaticText", &[])
+            }
+        )));
+    }
+}

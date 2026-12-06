@@ -146,3 +146,11 @@ foreground Ask/media operation. A separate display proof rechecks account, sole 
 profile, process launch, native window, active tab/document, ordinary AX focus and explicit
 Display/multi-window consent. Focus alone and inactive media tabs do not grant capture. Changed
 geometry, tabs or documents can require repeating the foreground operation.
+
+## Minimized and off-screen media
+
+Media discovery may inspect loaded permitted tabs in minimized normal browser windows. Native
+media identity uses a separate all-window metadata inventory, with exact process launch and
+unique geometry matching before publication and controls. A discarded/private/changed tab or
+missing/ambiguous native window refuses. Capture probes still require an on-screen active tab;
+media playback does not seed display-capture or input permission.

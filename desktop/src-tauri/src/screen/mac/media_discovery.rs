@@ -55,7 +55,7 @@ fn native_target(
             if process.bundle_id != connection.browser_identifier {
                 return None;
             }
-            let windows = target::visible_windows()?;
+            let windows = target::all_windows()?;
             let target = mapping(&process, &window, &windows)?;
             if privacy::process_identity(process.pid).as_ref() != Some(&process)
                 || Instant::now() >= native_deadline
@@ -234,6 +234,42 @@ mod tests {
         };
         assert!(mapping(process, window, &[wrong]).is_none());
     }
+    #[test]
+    fn offscreen_media_requires_unique_native_geometry_and_normal_profile() {
+        let track = super::super::tests::companion_track();
+        let binding = track.companion.as_ref().unwrap();
+        let process = &binding.target.process;
+        let mut window = binding.window.clone();
+        window.left = -9000.;
+        window.top = 4000.;
+        let candidate = target::WindowSnapshot {
+            id: 999,
+            pid: process.pid,
+            bounds: target::Rect::new(window.left, window.top, window.width, window.height)
+                .unwrap(),
+            layer: 0,
+            alpha: Some(1.),
+        };
+        let matched = mapping(process, &window, std::slice::from_ref(&candidate)).unwrap();
+        assert_eq!(matched.window_id, 999);
+        assert_eq!(matched.process, *process);
+        assert!(mapping(process, &window, &[]).is_none());
+        assert!(mapping(
+            process,
+            &window,
+            &[
+                candidate.clone(),
+                target::WindowSnapshot {
+                    id: 1000,
+                    ..candidate.clone()
+                }
+            ]
+        )
+        .is_none());
+        window.incognito = true;
+        assert!(mapping(process, &window, &[candidate]).is_none());
+    }
+
     #[test]
     fn discovery_selects_one_playing_source_and_refuses_ambiguous_players() {
         let playing = super::super::tests::companion_track();
