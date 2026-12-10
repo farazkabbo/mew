@@ -72,6 +72,7 @@ pub fn engaged(app: &AppHandle) -> bool {
         .is_some_and(|h| h.0.lock().unwrap_or_else(|p| p.into_inner()).running)
 }
 pub fn stop_all(app: &AppHandle) {
+    crate::ide_companion::cancel(app);
     if let Some(h) = app.try_state::<Hand>() {
         let mut s = h.0.lock().unwrap_or_else(|p| p.into_inner());
         action_log::global().end(s.log, Outcome::Stopped);
@@ -130,6 +131,7 @@ fn begin(app: &AppHandle, goal: &str) -> Result<Ticket, String> {
     if s.running {
         return Err("Neb is still working. Press Esc to stop it first.".into());
     }
+    crate::ide_companion::cancel(app);
     s.epoch = s.epoch.wrapping_add(1);
     s.running = true;
     s.account = Some(owner);
@@ -199,7 +201,12 @@ pub fn route_intent(app: &AppHandle, text: &str, requested: Intent) -> Result<bo
                 record(
                     &handle,
                     ticket,
-                    LogKind::Type,
+                    if crate::ide_companion::has_pending(&handle, ticket.generation, ticket.account)
+                    {
+                        LogKind::Wait
+                    } else {
+                        LogKind::Type
+                    },
                     "",
                     if result.is_ok() {
                         Outcome::Done
@@ -538,6 +545,27 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
         say(app, &reply.speech, t);
         let target = bound(&frame);
         approve_step(app, t, &frame, &reply.action, just_typed)?;
+        if crate::ide_companion::supports(&frame.target.process.bundle_id) {
+            match &reply.action {
+                Action::Type { text } => {
+                    if mode == Mode::Show {
+                        return Err("Show mode does not prepare source edits.".into());
+                    }
+                    prepare_source(app, t, &frame, text.clone())?;
+                    record(app, t, LogKind::Wait, "Source edit prepared", Outcome::Done);
+                    return Ok(());
+                }
+                Action::Write { request } => {
+                    if mode == Mode::Show {
+                        return Err("Show mode does not prepare source edits.".into());
+                    }
+                    write_document(app, t, request, Some(&notes.join("\n")), &frame)?;
+                    record(app, t, LogKind::Wait, "Source edit prepared", Outcome::Done);
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         let (_, mut log_kind, log_label) = step_policy(&reply.action);
         let mut explicit_outcome = None;
         let typed = matches!(&reply.action, Action::Type { .. } | Action::Write { .. });
@@ -768,6 +796,29 @@ impl Writing {
         }
         Ok(())
     }
+    // A source companion receives only the complete validated result, never stream pieces.
+    fn feed_for_source(
+        &mut self,
+        line: &str,
+        deferred: bool,
+        deliver: &mut impl FnMut(Option<&str>, Option<&str>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !deferred {
+            return self.feed_live(line, deliver);
+        }
+        self.feed(line);
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        if let Some(speech) = self.speech.take() {
+            deliver(Some(&speech), None)?;
+        }
+        Ok(())
+    }
+    fn take_prepared(&mut self) -> Result<String, String> {
+        self.validate()?;
+        Ok(std::mem::take(&mut self.text))
+    }
     fn validate(&self) -> Result<(), String> {
         if let Some(error) = &self.error {
             Err(error.clone())
@@ -860,6 +911,7 @@ fn write_document(
         })
         .map_err(|_| "Couldn't start the writing stream.".to_owned())?;
     let mut writing = Writing::default();
+    let deferred = crate::ide_companion::supports(&frame.target.process.bundle_id);
     let mut typed = 0usize;
     let target = bound(frame);
     let deadline = Instant::now() + Duration::from_secs(15 * 60);
@@ -882,7 +934,7 @@ fn write_document(
         }
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(WriteDelivery::Line(line)) => {
-                if let Err(error) = writing.feed_live(&line, &mut deliver) {
+                if let Err(error) = writing.feed_for_source(&line, deferred, &mut deliver) {
                     break Err(error);
                 }
             }
@@ -894,9 +946,29 @@ fn write_document(
         }
     };
     stopped.store(true, Ordering::Release);
-    result.map_err(|message| partial_write_message(&message, typed))
+    result.map_err(|message| partial_write_message(&message, typed))?;
+    if deferred {
+        prepare_source(app, t, frame, writing.take_prepared()?)?;
+    }
+    Ok(())
 }
 
+fn prepare_source(
+    app: &AppHandle,
+    t: Ticket,
+    frame: &NativeFrame,
+    text: String,
+) -> Result<(), String> {
+    if !current(app, t) || !capture_session::is_current(app, frame) {
+        return Err("Stopped before preparing the source edit.".into());
+    }
+    crate::ide_companion::prepare(app, &frame.target, t.generation, t.account, text)?;
+    if !current(app, t) {
+        crate::ide_companion::cancel(app);
+        return Err("The source edit was cancelled.".into());
+    }
+    Ok(())
+}
 fn partial_write_message(message: &str, typed: usize) -> String {
     if typed == 0 {
         message.to_owned()
@@ -1029,6 +1101,56 @@ mod tests {
             .is_err());
         assert_eq!(calls, 1);
         assert!(writing.text.is_empty());
+    }
+    #[test]
+    fn companion_stream_waits_for_done_and_never_dispatches_partial_source_text() {
+        let mut writing = Writing::default();
+        let mut typed = Vec::new();
+        let mut deliver = |_: Option<&str>, text: Option<&str>| {
+            if let Some(text) = text {
+                typed.push(text.to_owned());
+            }
+            Ok(())
+        };
+        writing.feed_for_source(r#"{"type":"start","speech":"Preparing","kind":"insert","turnId":"00000000-0000-4000-8000-000000000001"}"#, true, &mut deliver).unwrap();
+        writing
+            .feed_for_source(
+                r#"{"type":"text","text":"let a = 1;\n"}"#,
+                true,
+                &mut deliver,
+            )
+            .unwrap();
+        assert!(writing.take_prepared().is_err());
+        writing
+            .feed_for_source(r#"{"type":"done"}"#, true, &mut deliver)
+            .unwrap();
+        assert!(
+            typed.is_empty(),
+            "deferred edits must never use keyboard delivery"
+        );
+        assert_eq!(writing.take_prepared().unwrap(), "let a = 1;\n");
+        assert!(
+            writing.take_prepared().is_err(),
+            "preparation is single use"
+        );
+    }
+    #[test]
+    fn companion_stream_error_and_truncation_never_produce_a_prepared_edit() {
+        for last in [None, Some(r#"{"type":"error","message":"Stopped"}"#)] {
+            let mut writing = Writing::default();
+            let mut deliver = |_: Option<&str>, text: Option<&str>| {
+                assert!(text.is_none());
+                Ok(())
+            };
+            writing.feed_for_source(r#"{"type":"start","speech":"Preparing","kind":"insert","turnId":"00000000-0000-4000-8000-000000000001"}"#, true, &mut deliver).unwrap();
+            writing
+                .feed_for_source(r#"{"type":"text","text":"partial"}"#, true, &mut deliver)
+                .unwrap();
+            if let Some(last) = last {
+                assert!(writing.feed_for_source(last, true, &mut deliver).is_err());
+            }
+            assert!(writing.take_prepared().is_err());
+        }
     }
     #[test]
     fn unresolved_destinations_are_bounded_planner_feedback() {

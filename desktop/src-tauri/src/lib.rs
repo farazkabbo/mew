@@ -16,6 +16,8 @@
 #[cfg(target_os = "macos")]
 mod browser_companion;
 #[cfg(target_os = "macos")]
+mod ide_companion;
+#[cfg(target_os = "macos")]
 use browser_companion::{
     auth as browser_companion_auth, install as browser_companion_install,
     protocol as browser_companion_protocol, server as browser_companion_server,

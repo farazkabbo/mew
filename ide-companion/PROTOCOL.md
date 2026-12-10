@@ -1,0 +1,84 @@
+# Neb IDE edit protocol v1
+
+The owner approved Xcode and JetBrains companions. They apply a **prepared replacement of
+the source editor's selected range** when the user invokes `Apply Neb's Prepared Edit` in
+the IDE. This is a distinct explicit source-edit transaction, not generic keyboard/console
+control. Neb prepares text through its existing authenticated Hand/Write path, holds only
+one pending edit in RAM for at most 120 seconds, and tells the user to invoke the IDE command.
+No edit is claimed applied at preparation time. No arbitrary IDE action, shell, save/run,
+network provider, credentials, source text or file path travels from the plugin to Neb.
+
+## Framing and exact messages
+
+UTF-8 JSON objects, each prefixed by its unsigned **little-endian 32-bit byte count**. Limit
+131072 bytes per frame. Deny unknown fields, wrong types, oversized/partial frames and
+unexpected message order. One transaction per connection; never retry an uncertain mutation.
+All IDs (`session`, `document`, `request`) are canonical lowercase UUID strings. A revision is
+64 lowercase SHA-256 hex characters over the source buffer's UTF-8 bytes. All source offsets
+and lengths are UTF-16 units, up to 4000000; validate 0 <= start <= end <= length and reject
+surrogate-splitting ranges locally. Replacement text is 1..12000 Unicode scalar values,
+without NUL/C0 controls except tab, CR and LF. Never print wire payloads.
+
+1. Plugin -> Neb:
+   `{"type":"hello","version":1,"ide":"jetbrains|xcode","session":"UUID","idePid":123,"document":"UUID","revision":"HEX64","start":0,"end":0,"length":0}`
+2. Neb -> plugin:
+   `{"type":"offer","version":1,"request":"UUID","session":"UUID","document":"UUID","revision":"HEX64","start":0,"end":0,"length":0,"text":"replacement","expiresAtUnixMs":123}`
+3. Plugin validates captured source context, deadline and exact echo fields, then -> Neb:
+   `{"type":"ready","version":1,"request":"UUID","session":"UUID","document":"UUID","revision":"HEX64","start":0,"end":0,"length":0}`
+4. Neb rechecks account, generation/consent, exact native IDE process/window and pending expiry,
+   then -> plugin:
+   `{"type":"commit","version":1,"request":"UUID","session":"UUID","document":"UUID","revision":"HEX64","start":0,"end":0,"length":0,"expiresAtUnixMs":123}`
+5. Plugin revalidates immediately on its mutation thread (including absolute expiry), performs
+   one replacement and -> Neb:
+   `{"type":"result","version":1,"request":"UUID","session":"UUID","document":"UUID","status":"applied|refused"}`
+
+At any precommit failure Neb may send
+`{"type":"reject","version":1,"code":"noPending|denied|expired|changed|unavailable"}`.
+The transaction deadline is 5 seconds from offer; the client uses a bounded transport deadline
+and checks absolute expiry immediately before changing a buffer. A missing/uncertain result
+consumes the pending edit and is never automatically retried. Escape, account switch, pause,
+privacy changes and a replacement preparation invalidate pending work. Already dispatched
+operations cannot be rolled back; report that limit honestly.
+
+## Transport and peers
+
+- JetBrains invokes the embedded `Neb.app/Contents/MacOS/neb-browser-host --editor` helper via
+  stdin/stdout framing. The helper connects only to
+  `~/Library/Application Support/app.mew.desktop/ide.sock`, authenticates the exact signed
+  sibling Neb server, and forwards bounded protocol frames. Neb verifies its own helper and
+  the helper's actual JetBrains parent PID/code identity. `idePid` must equal that parent.
+  The plugin verifies/pins the user-selected Neb app/helper before executing it; no shell or
+  PATH search, no embedded configurable command. Dev trust must be explicit and release
+  publisher identity must be pinned. Plugin build/install never activates it automatically.
+- Xcode's extension connects directly through the configured App Group container at
+  `NebIDECompanion/ide.sock`. Info.plist keys: `NebIDEAppGroup`; extension bundle ID
+  `app.mew.desktop.xcode`; bundle name `NebXcodeExtension.appex`; executable `NebXcodeExtension`.
+  Both peers authenticate exact embedded/sibling executable path, publisher and process
+  lifetime (reuse Safari's public-Security peer pattern). Client reports the active Xcode PID
+  at invocation; Neb independently verifies Apple platform Xcode and exact pending target.
+  An unconfigured group leaves only Xcode unavailable, never other desktop tools.
+
+## Source proofs
+
+JetBrains: user-invoked action, MAIN_EDITOR only, selectedTextEditor exact same Editor,
+local file-backed writable document, no viewer/disposal/modal state, current focus in the
+editor content component. Hold editor/document identity, modification stamp, revision,
+selection and owning IDE frame identity across asynchronous I/O. Apply inside one
+WriteCommandAction with all guards repeated on EDT; one normal Undo reverses the edit.
+Do not call generic IDE actions, save/run, terminal, process or browser APIs.
+
+Xcode: user-invoked XCSourceEditorCommand only; capture its supplied buffer/selection,
+revision and active Xcode PID; honor cancellationHandler and all deadlines. Recheck the
+same buffer digest/selection immediately before mutation, reject invalid/multiple ranges,
+and complete exactly once. Successful uncancelled completion stages one replacement;
+never invoke AppleScript, AX typing or unsupported background document APIs.
+
+## Native integration API (root integration owner)
+
+`crate::ide_companion::{setup(app), supports(bundle), prepare(app, target, generation,
+account_stamp, text), cancel(app)}`. Target is `screen::mac::pipeline::Target`; text is
+owned String, immediately converted to a wiping SecretBytes container. `prepare` stores
+one bounded pending edit and returns after validation; it does not execute input.
+The broker's full runtime/capture/account guard runs at preparation and before offer/commit.
+Runtime cancellation and Hand stop clear the pending edit; successful preparation survives
+normal Hand completion so the user can invoke the IDE command afterward.

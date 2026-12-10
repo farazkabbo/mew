@@ -152,6 +152,8 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
     if !app.manage(runtime.clone()) {
         return Err("Mac services are already initialized.".into());
     }
+    // An optional IDE endpoint never blocks notebook/sign-in or other desktop tools.
+    let _ = crate::ide_companion::setup(app);
     island::setup(app, runtime)
 }
 pub fn of(app: &AppHandle) -> Result<tauri::State<'_, Arc<Runtime>>, String> {

@@ -137,7 +137,8 @@ pub(crate) fn release_escape(app: &AppHandle) {
     {
         return;
     }
-    if crate::screen::mac::island::shown(app)
+    if crate::ide_companion::engaged(app)
+        || crate::screen::mac::island::shown(app)
         || crate::screen::mac::drawing::view(app).0.draws()
         || crate::screen::mac::annotate::visible(app)
         || crate::screen::mac::ask::engaged(app)

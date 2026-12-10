@@ -183,7 +183,7 @@ installation remain manual acceptance cases in [the test guide](../desktop/MAC_T
   containers, unreadable subroles and stale process identity still refuse.
 - VS Code, Cursor, IntelliJ IDEA CE and Xcode were introduced as explicit capture producers.
   The later source-editor policy below permits bounded VS Code/Cursor editing while retaining
-  terminal/console refusal. Xcode and JetBrains still require a dedicated source-only contract.
+  terminal/console refusal. Xcode and JetBrains now use the separately documented source-only companion contract.
   Existing blocked-app settings honor platform aliases.
 - The owner approved the display expansion on 2026-12-06. The 2026-12-10 implementation
   replaces the four/one-per-process limit with up to 128 separately proved standard windows.
@@ -236,8 +236,10 @@ incomplete AX trees and ambiguous/private contexts remain refused or black. See
 - Native player failures are isolated per adapter under one absolute read deadline; healthy
   native players and browser discovery remain reachable, with partial-failure warnings.
 
-Xcode/JetBrains source editing remains an implementation gap pending the owner's separately
-installed IDE-companion choice, not an Apple API prohibition or a manual-test checkbox.
+Xcode/JetBrains now have optional source-edit companions: Neb prepares a complete replacement,
+then the user invokes Apply Neb’s Prepared Edit in the IDE. See [implementation and owner
+acceptance](MAC_IDE_COMPANIONS.md). Xcode uses its public user-invoked command model; this is
+not automatic background editing. Signing/activation and installed-version acceptance remain with the owner.
 See [the implementation and review record](MAC_APP_CONTROL_2026-12-10.md) and
 [the browser matrix](MAC_BROWSER_COMPANION.md). Generic foreign native-media enumeration
 and unavailable dynamic native skip flags retain their documented public-API limits.

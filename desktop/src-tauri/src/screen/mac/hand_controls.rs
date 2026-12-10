@@ -176,7 +176,10 @@ pub(super) fn approve_step(
 /// the old pointer and report an error, but cannot authorize input or show a pointer again.
 pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), String>) {
     let message = if current(app, ticket) {
-        result.as_ref().err().cloned()
+        completion_notice(
+            crate::ide_companion::has_pending(app, ticket.generation, ticket.account),
+            &result,
+        )
     } else {
         None
     };
@@ -223,4 +226,27 @@ pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), S
             }
         }
     });
+}
+
+fn completion_notice(prepared: bool, result: &Result<(), String>) -> Option<String> {
+    match result {
+        Err(error) => Some(error.clone()),
+        Ok(()) if prepared => Some("Source edit prepared, not applied. In your IDE, choose Apply Neb’s Prepared Edit within two minutes. Escape cancels it.".into()),
+        Ok(()) => None,
+    }
+}
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+    #[test]
+    fn prepared_notice_is_distinct_from_applied_and_errors_take_precedence() {
+        let notice = completion_notice(true, &Ok(())).unwrap();
+        assert!(notice.contains("not applied"));
+        assert!(notice.contains("Apply Neb"));
+        assert_eq!(completion_notice(false, &Ok(())), None);
+        assert_eq!(
+            completion_notice(true, &Err("Stopped".into())),
+            Some("Stopped".into())
+        );
+    }
 }

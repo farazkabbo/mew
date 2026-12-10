@@ -91,12 +91,10 @@ browser installation, real desktop capture or cross-app input was performed.
 
 ## Still outside this implementation
 
-Xcode and JetBrains remain capture-only pending the owner's companion-extension choice.
-They are not prohibited by macOS. JetBrains has a public [main-editor/document API](https://plugins.jetbrains.com/docs/intellij/working-with-text.html);
-[XcodeKit](https://developer.apple.com/documentation/xcodekit/creating-a-source-editor-extension)
-has a user-invoked source-buffer command API with a narrower interaction model. Adding
-those integrations introduces separately installed IDE extensions. Xcode runtime loading
-also requires development signing; compilation and pure buffer-policy tests can precede it.
+The owner subsequently approved IDE companions. Xcode and JetBrains now have implemented
+source-command preparation/apply integrations. See [IDE architecture, review and acceptance](MAC_IDE_COMPANIONS.md)
+and the [installation guides](../ide-companion/README.md). They use explicit source commands,
+not general IDE menu/terminal control. Owner signing and installed-version acceptance remain separate.
 
 Unknown applications, unsupported Accessibility trees and arbitrary browser forks do not
 inherit grants. Public macOS Now Playing does not establish a foreign-session reader

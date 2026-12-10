@@ -20,6 +20,9 @@ pub enum PrivateState {
 }
 
 pub fn classify_app(bundle_id: &str) -> AppClass {
+    if crate::ide_companion::supports(bundle_id) {
+        return AppClass::CaptureNative;
+    }
     let bundle = bundle_id.to_ascii_lowercase();
     match bundle.as_str() {
         "com.apple.textedit"
@@ -161,6 +164,17 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
         "com.operasoftware.opera" => &["opera.exe"],
         "com.vivaldi.vivaldi" => &["vivaldi.exe"],
         "company.thebrowser.browser" => &["arc.exe"],
+        "com.jetbrains.intellij" => &["idea64.exe"],
+        "com.jetbrains.pycharm" | "com.jetbrains.pycharm.ce" => &["pycharm64.exe"],
+        "com.jetbrains.webstorm" => &["webstorm64.exe"],
+        "com.jetbrains.clion" => &["clion64.exe"],
+        "com.jetbrains.goland" => &["goland64.exe"],
+        "com.jetbrains.rider" => &["rider64.exe"],
+        "com.jetbrains.rustrover" => &["rustrover64.exe"],
+        "com.jetbrains.phpstorm" => &["phpstorm64.exe"],
+        "com.jetbrains.rubymine" => &["rubymine64.exe"],
+        "com.jetbrains.appcode" => &["appcode64.exe"],
+        "com.jetbrains.datagrip" => &["datagrip64.exe"],
         _ => sensitive_aliases(&bundle).unwrap_or(&[]),
     };
     blocked
@@ -182,7 +196,17 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
         "com.apple.finder" => Some("explorer.exe"),
         "com.microsoft.vscode" => Some("code.exe"),
         "com.todesktop.230313mzl4w4u92" => Some("cursor.exe"),
-        "com.jetbrains.intellij.ce" => Some("idea64.exe"),
+        "com.jetbrains.intellij" | "com.jetbrains.intellij.ce" => Some("idea64.exe"),
+        "com.jetbrains.pycharm" | "com.jetbrains.pycharm.ce" => Some("pycharm64.exe"),
+        "com.jetbrains.webstorm" => Some("webstorm64.exe"),
+        "com.jetbrains.clion" => Some("clion64.exe"),
+        "com.jetbrains.goland" => Some("goland64.exe"),
+        "com.jetbrains.rider" => Some("rider64.exe"),
+        "com.jetbrains.rustrover" => Some("rustrover64.exe"),
+        "com.jetbrains.phpstorm" => Some("phpstorm64.exe"),
+        "com.jetbrains.rubymine" => Some("rubymine64.exe"),
+        "com.jetbrains.appcode" => Some("appcode64.exe"),
+        "com.jetbrains.datagrip" => Some("datagrip64.exe"),
         "com.apple.dt.xcode" => Some("xcode.exe"),
         "com.google.chrome"
         | "com.google.chrome.beta"
@@ -226,6 +250,21 @@ mod tests {
             Some("explorer.exe".into())
         );
         assert_eq!(wire_name("com.apple.finder"), Some("explorer.exe"));
+    }
+    #[test]
+    fn companion_ide_families_are_capture_only_with_explicit_alias_blocks() {
+        for (bundle, alias) in [
+            ("com.jetbrains.intellij", "idea64.exe"),
+            ("com.jetbrains.pycharm", "pycharm64.exe"),
+            ("com.jetbrains.WebStorm", "webstorm64.exe"),
+            ("com.jetbrains.CLion", "clion64.exe"),
+            ("com.jetbrains.rider", "rider64.exe"),
+        ] {
+            assert_eq!(classify_app(bundle), AppClass::CaptureNative);
+            assert_eq!(blocked_app(bundle, &[alias.into()]), Some(alias.into()));
+            assert_eq!(wire_name(bundle), Some(alias));
+            assert_eq!(classify_app(&format!("{bundle}.fake")), AppClass::Unknown);
+        }
     }
     #[test]
     fn browser_channel_labels_preserve_family_blocking() {

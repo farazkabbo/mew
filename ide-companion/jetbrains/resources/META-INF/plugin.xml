@@ -1,0 +1,13 @@
+<idea-plugin>
+  <id>app.neb.prepared-edit</id>
+  <name>Neb Prepared Edit</name>
+  <version>0.1.0</version>
+  <vendor>Neb</vendor>
+  <description>Apply one explicitly prepared Neb edit to the focused main source editor.</description>
+  <idea-version since-build="232"/>
+  <depends>com.intellij.modules.platform</depends>
+  <actions>
+    <action id="Neb.ApplyPreparedEdit" class="app.neb.ide.ApplyPreparedEdit" text="Apply Neb's Prepared Edit" description="Apply the pending Neb replacement to the focused source selection"><add-to-group group-id="ToolsMenu" anchor="last"/></action>
+    <action id="Neb.ResetTrust" class="app.neb.ide.ResetTrust" text="Reset Neb Companion Trust" description="Forget the saved Neb app build after an update"><add-to-group group-id="ToolsMenu" anchor="last"/></action>
+  </actions>
+</idea-plugin>

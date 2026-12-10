@@ -467,6 +467,107 @@ pub fn browser_alive(peer: &BrowserPeer) -> bool {
     process(peer.pid).is_ok_and(|p| p.start == peer.start && p.path == peer.path)
         && process(peer.relay.pid).is_ok_and(|relay| relay == peer.relay)
 }
+/// Editor identities are deliberately separate from browser grants and pairings.
+#[allow(dead_code)]
+pub fn editor_identifier(id: &str) -> bool {
+    matches!(
+        id,
+        "com.apple.dt.Xcode"
+            | "com.jetbrains.intellij"
+            | "com.jetbrains.intellij.ce"
+            | "com.jetbrains.pycharm"
+            | "com.jetbrains.pycharm.ce"
+            | "com.jetbrains.WebStorm"
+            | "com.jetbrains.CLion"
+            | "com.jetbrains.goland"
+            | "com.jetbrains.rider"
+            | "com.jetbrains.rustrover"
+            | "com.jetbrains.PhpStorm"
+            | "com.jetbrains.RubyMine"
+            | "com.jetbrains.AppCode"
+            | "com.jetbrains.datagrip"
+    )
+}
+#[allow(dead_code)]
+pub struct EditorPeer {
+    process: Process,
+    relay: Process,
+    identifier: String,
+}
+#[allow(dead_code)]
+impl EditorPeer {
+    pub fn matches(&self, pid: i32, bundle: &str, launch_bits: u64) -> bool {
+        // AppKit stores NSDate reference-epoch seconds as floating-point bits. libproc
+        // stores Unix seconds/microseconds: convert explicitly before comparing.
+        let reference = f64::from_bits(launch_bits);
+        let unix_ms = (reference + 978_307_200.0) * 1000.0;
+        pid == self.process.pid
+            && bundle == self.identifier
+            && reference.is_finite()
+            && unix_ms > 0.0
+            && unix_ms < u64::MAX as f64
+            && safari_launch_matches(self.process.start, unix_ms.round() as u64)
+            && process(pid).is_ok_and(|p| p == self.process)
+            && process(self.relay.pid).is_ok_and(|p| p == self.relay)
+    }
+}
+#[allow(dead_code)]
+pub fn authenticate_editor(
+    socket: &UnixStream,
+    xcode: bool,
+    reported_pid: i32,
+) -> io::Result<EditorPeer> {
+    let relay = authenticate_editor_sender(socket, xcode)?;
+    if !xcode && reported_pid != relay.parent {
+        return Err(denied());
+    }
+    let editor = process(reported_pid)?;
+    let signed = if xcode {
+        signature_rule(
+            reported_pid,
+            Some("anchor apple and identifier \"com.apple.dt.Xcode\""),
+        )?
+    } else {
+        signature(reported_pid, true)?
+    };
+    if !editor_identifier(&signed.identifier)
+        || (signed.identifier == "com.apple.dt.Xcode") != xcode
+        || (!xcode && signed.team.as_deref() != Some("2ZEFAR8TH3"))
+        || process(reported_pid)? != editor
+        || process(relay.pid)? != relay
+    {
+        return Err(denied());
+    }
+    Ok(EditorPeer {
+        process: editor,
+        relay,
+        identifier: signed.identifier,
+    })
+}
+
+/// Validate the exact signed transport before reading a context frame.
+#[allow(dead_code)]
+fn authenticate_editor_sender(socket: &UnixStream, xcode: bool) -> io::Result<Process> {
+    if xcode {
+        own_peer(
+            socket,
+            "../PlugIns/NebXcodeExtension.appex/Contents/MacOS/NebXcodeExtension",
+            &["app.mew.desktop.xcode"],
+        )
+    } else {
+        own_peer(
+            socket,
+            "neb-browser-host",
+            &["neb-browser-host", "app.mew.desktop.browser-host"],
+        )
+    }
+}
+
+#[allow(dead_code)]
+pub fn require_editor_sender(socket: &UnixStream, xcode: bool) -> io::Result<()> {
+    authenticate_editor_sender(socket, xcode).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
