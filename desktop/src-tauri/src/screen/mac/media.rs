@@ -55,8 +55,8 @@ impl Failure {
     }
     fn native_read_notice(self) -> &'static str {
         match self {
-            Self::Denied => "Native player access was denied. Showing browser media. Allow Automation in macOS settings, then reopen Music to retry native players.",
-            Self::Timeout => "Native players did not respond. Showing browser media. Reopen Music to retry native players.",
+            Self::Denied => "Some native player access was denied. Showing available media. Allow Automation in macOS settings, then reopen Music to retry those players.",
+            Self::Timeout => "Some native players did not respond. Showing available media. Reopen Music to retry those players.",
             _ => self.notice(),
         }
     }
@@ -187,11 +187,11 @@ fn select(native: Option<Track>, browser: Option<Track>) -> Result<Option<Track>
         (a, b) => Ok(a.or(b)),
     }
 }
-fn read_arguments(previous: Option<&Track>) -> Vec<String> {
-    let mut args = vec!["read".into()];
-    if let Some(movie) =
-        previous.filter(|track| track.app == "com.apple.QuickTimePlayerX" && track.view().is_some())
-    {
+fn read_arguments(provider: &str, previous: Option<&Track>) -> Vec<String> {
+    let mut args = vec!["read".into(), provider.into()];
+    if let Some(movie) = previous.filter(|track| {
+        provider == track.app && track.app == "com.apple.QuickTimePlayerX" && track.view().is_some()
+    }) {
         // This approval is native-owned panel memory, never a webview-supplied identity.
         if let Ok(identity) = serde_json::to_string(
             &serde_json::json!({"app":movie.app,"pid":movie.pid,"launch":movie.launch,"track":movie.track,"playing":movie.playing}),
@@ -203,24 +203,56 @@ fn read_arguments(previous: Option<&Track>) -> Vec<String> {
 }
 trait Runner: Send + 'static {
     fn run(&mut self, args: &[String], valid: &dyn Fn() -> bool) -> Result<Vec<u8>, Failure>;
+    fn run_before(
+        &mut self,
+        args: &[String],
+        valid: &dyn Fn() -> bool,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, Failure> {
+        if !valid() {
+            return Err(Failure::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(Failure::Timeout);
+        }
+        self.run(args, valid)
+    }
 }
 struct Osascript;
 impl Runner for Osascript {
     fn run(&mut self, args: &[String], valid: &dyn Fn() -> bool) -> Result<Vec<u8>, Failure> {
+        self.run_before(args, valid, Instant::now() + TIMEOUT)
+    }
+    fn run_before(
+        &mut self,
+        args: &[String],
+        valid: &dyn Fn() -> bool,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, Failure> {
         if !valid() {
             return Err(Failure::Cancelled);
+        }
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        if timeout.is_zero() {
+            return Err(Failure::Timeout);
         }
         // Source is fixed. argv values are never reinterpreted as shell or JavaScript source.
         let mut command = Command::new("/usr/bin/osascript");
         command.args(["-l", "JavaScript", "-e", SCRIPT]).args(args);
-        run_command(command, valid, TIMEOUT)
+        run_command_before(command, valid, deadline)
     }
 }
-fn run_command(
+fn run_command_before(
     mut command: Command,
     valid: &dyn Fn() -> bool,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Vec<u8>, Failure> {
+    if !valid() {
+        return Err(Failure::Cancelled);
+    }
+    if Instant::now() >= deadline {
+        return Err(Failure::Timeout);
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -234,12 +266,11 @@ fn run_command(
         let _ = stdout.take(LIMIT + 1).read_to_end(&mut bytes);
         bytes
     });
-    let start = Instant::now();
     let status = loop {
         if !valid() {
             break Err(Failure::Cancelled);
         }
-        if start.elapsed() >= timeout {
+        if Instant::now() >= deadline {
             break Err(Failure::Timeout);
         }
         match child.try_wait() {
@@ -411,9 +442,9 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                 let reading = readers.refresh(
                     generation,
                     result,
-                    || {
+                    |provider, deadline| {
                         runner
-                            .run(&read_arguments(previous.as_ref()), &valid)
+                            .run_before(&read_arguments(provider, previous.as_ref()), &valid, deadline)
                             .and_then(|bytes| parse(&bytes))
                     },
                     || {
@@ -751,14 +782,23 @@ mod tests {
     }
     #[test]
     fn only_the_displayed_exact_quicktime_movie_receives_paused_playback_approval() {
-        assert_eq!(read_arguments(None), vec!["read"]);
+        assert_eq!(
+            read_arguments("com.apple.QuickTimePlayerX", None),
+            vec!["read", "com.apple.QuickTimePlayerX"]
+        );
         let mut movie = fixture();
-        assert_eq!(read_arguments(Some(&movie)), vec!["read"]);
+        assert_eq!(
+            read_arguments("com.apple.QuickTimePlayerX", Some(&movie)),
+            vec!["read", "com.apple.QuickTimePlayerX"]
+        );
         movie.app = "com.apple.QuickTimePlayerX".into();
-        assert_eq!(read_arguments(Some(&movie)), vec!["read"]);
+        assert_eq!(
+            read_arguments("com.apple.QuickTimePlayerX", Some(&movie)),
+            vec!["read", "com.apple.QuickTimePlayerX"]
+        );
         movie.track = format!("quicktime:{}", "a".repeat(64));
-        let args = read_arguments(Some(&movie));
-        let expected: serde_json::Value = serde_json::from_str(&args[1]).unwrap();
+        let args = read_arguments("com.apple.QuickTimePlayerX", Some(&movie));
+        let expected: serde_json::Value = serde_json::from_str(&args[2]).unwrap();
         assert_eq!(expected["app"], movie.app);
         assert_eq!(expected["pid"], movie.pid);
         assert_eq!(expected["launch"], movie.launch);
@@ -839,20 +879,32 @@ mod tests {
         assert!(!SCRIPT.contains("Application(selected.app)"));
     }
     #[test]
+    fn expired_absolute_deadline_refuses_before_spawning_a_process() {
+        let command = Command::new("/nonexistent-neb-synthetic-media-child");
+        assert_eq!(
+            run_command_before(command, &|| true, Instant::now() - Duration::from_millis(1)),
+            Err(Failure::Timeout)
+        );
+    }
+    #[test]
     fn owned_synthetic_child_is_killed_and_reaped_on_timeout_or_cancel() {
         // /bin/sleep is owned by this test; no player, AppleEvents or permissions involved.
         let mut command = Command::new("/bin/sleep");
         command.arg("5");
         let start = Instant::now();
         assert_eq!(
-            run_command(command, &|| true, Duration::from_millis(30)),
+            run_command_before(
+                command,
+                &|| true,
+                Instant::now() + Duration::from_millis(30)
+            ),
             Err(Failure::Timeout)
         );
         assert!(start.elapsed() < Duration::from_secs(2));
         let mut command = Command::new("/bin/sleep");
         command.arg("5");
         assert_eq!(
-            run_command(command, &|| false, Duration::from_secs(1)),
+            run_command_before(command, &|| false, Instant::now() + Duration::from_secs(1)),
             Err(Failure::Cancelled)
         );
     }

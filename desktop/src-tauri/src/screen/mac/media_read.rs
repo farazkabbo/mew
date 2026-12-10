@@ -1,10 +1,18 @@
-//! Read-only provider arbitration. A failed command never reaches provider refresh, and native
-//! Automation failures must not authorize stale targets or repeated permission requests.
+//! Read-only provider arbitration. Failed commands never refresh or retry. Each native
+//! adapter owns its own permission/timeout suspension until an explicit panel reopen.
 use super::{select, Failure, Track};
+use std::time::Instant;
+pub(super) const NATIVE_IDS: [&str; 5] = [
+    "com.spotify.client",
+    "com.apple.Music",
+    "com.apple.TV",
+    "org.videolan.vlc",
+    "com.apple.QuickTimePlayerX",
+];
 #[derive(Default)]
 pub(super) struct Providers {
     generation: Option<u64>,
-    native_suspended: Option<Failure>,
+    suspended: [Option<Failure>; NATIVE_IDS.len()],
 }
 pub(super) struct Reading {
     pub track: Option<Track>,
@@ -15,67 +23,89 @@ impl Providers {
         &mut self,
         generation: u64,
         control: Result<(), Failure>,
-        native: impl FnOnce() -> Result<Option<Track>, Failure>,
+        mut native: impl FnMut(&str, Instant) -> Result<Option<Track>, Failure>,
         browser: impl FnOnce() -> Result<Option<Track>, Failure>,
         valid: impl Fn() -> bool,
     ) -> Result<Reading, Failure> {
-        // A read-only fallback is never a retry or substitute for a failed command.
         control?;
         if !valid() {
             return Err(Failure::Cancelled);
         }
         if self.generation != Some(generation) {
             self.generation = Some(generation);
-            self.native_suspended = None;
+            self.suspended.fill(None);
         }
-        let native = self.native_suspended.map_or_else(native, Err);
+        // All native subprocesses share the original three-second budget. A hung
+        // adapter gets a fair portion, leaving time to inspect healthy later players.
+        let deadline = Instant::now() + super::TIMEOUT;
+        let mut tracks = Vec::new();
+        for (index, id) in NATIVE_IDS.iter().enumerate() {
+            if self.suspended[index].is_some() {
+                continue;
+            }
+            if !valid() {
+                return Err(Failure::Cancelled);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Failure::Timeout);
+            }
+            let active = self.suspended[index..]
+                .iter()
+                .filter(|s| s.is_none())
+                .count() as u32;
+            let provider_deadline = deadline.min(Instant::now() + remaining / active);
+            let result = native(id, provider_deadline);
+            if !valid() {
+                return Err(Failure::Cancelled);
+            }
+            match result {
+                Err(failure @ (Failure::Denied | Failure::Timeout)) => {
+                    self.suspended[index] = Some(failure)
+                }
+                Err(failure) => return Err(failure),
+                Ok(Some(track)) if track.app != *id => return Err(Failure::Changed),
+                Ok(Some(track)) => tracks.push(track),
+                Ok(None) => {}
+            }
+        }
+        let playing = tracks.iter().filter(|t| t.playing).count();
+        if playing > 1 || playing == 0 && tracks.len() > 1 {
+            return Err(Failure::Ambiguous);
+        }
+        if playing == 1 {
+            tracks.retain(|t| t.playing);
+        }
+        let native_warning = self.suspended.iter().flatten().copied().next();
+        let browser = browser()?;
         if !valid() {
             return Err(Failure::Cancelled);
         }
-        match native {
-            Err(failure @ (Failure::Denied | Failure::Timeout)) => {
-                // Do not repeat a TCC prompt or unresponsive native process every second.
-                // Browser discovery remains independent, including a player opened later.
-                self.native_suspended = Some(failure);
-                let track = browser()?;
-                if !valid() {
-                    return Err(Failure::Cancelled);
-                }
-                match track {
-                    Some(track) => Ok(Reading {
-                        track: Some(track),
-                        native_warning: Some(failure),
-                    }),
-                    None => Err(failure),
-                }
-            }
-            Err(failure) => Err(failure),
-            Ok(native) => {
-                let browser = browser()?;
-                if !valid() {
-                    return Err(Failure::Cancelled);
-                }
-                select(native, browser).map(|track| Reading {
-                    track,
-                    native_warning: None,
-                })
+        let track = select(tracks.pop(), browser)?;
+        if track.is_none() {
+            if let Some(failure) = native_warning {
+                return Err(failure);
             }
         }
+        Ok(Reading {
+            track,
+            native_warning,
+        })
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
-    fn track() -> Track {
+    fn track(app: &str, playing: bool) -> Track {
         Track {
-            app: "com.apple.Music".into(),
+            app: app.into(),
             pid: 42,
             launch: "1000".into(),
-            track: "synthetic-web".into(),
-            title: "Synthetic browser player".into(),
+            track: "synthetic".into(),
+            title: "Synthetic player".into(),
             artist: String::new(),
-            playing: true,
+            playing,
             browser: None,
             companion: None,
             art: None,
@@ -83,66 +113,134 @@ mod tests {
         }
     }
     #[test]
-    fn native_denial_and_timeout_do_not_prevent_healthy_browser_reads_or_repeat_native_prompts() {
-        for failure in [Failure::Denied, Failure::Timeout] {
+    fn denied_first_or_middle_adapter_does_not_hide_a_healthy_player_or_repeat_prompts() {
+        for failed in [NATIVE_IDS[0], NATIVE_IDS[2]] {
+            let healthy = if failed == NATIVE_IDS[0] {
+                NATIVE_IDS[1]
+            } else {
+                NATIVE_IDS[0]
+            };
             let mut providers = Providers::default();
-            let native_calls = Cell::new(0);
-            let web_calls = Cell::new(0);
+            let failed_calls = Cell::new(0);
             for _ in 0..3 {
-                let result = providers
+                let reading = providers
                     .refresh(
                         1,
                         Ok(()),
-                        || {
-                            native_calls.set(native_calls.get() + 1);
-                            Err(failure)
+                        |id, deadline| {
+                            assert!(deadline <= Instant::now() + super::super::TIMEOUT);
+                            if id == failed {
+                                failed_calls.set(failed_calls.get() + 1);
+                                Err(Failure::Denied)
+                            } else if id == healthy {
+                                Ok(Some(track(id, true)))
+                            } else {
+                                Ok(None)
+                            }
                         },
-                        || {
-                            web_calls.set(web_calls.get() + 1);
-                            Ok(Some(track()))
-                        },
+                        || Ok(None),
                         || true,
                     )
                     .unwrap();
-                assert_eq!(result.track.unwrap().title, "Synthetic browser player");
-                assert_eq!(result.native_warning, Some(failure));
+                assert_eq!(reading.track.unwrap().app, healthy);
+                assert_eq!(reading.native_warning, Some(Failure::Denied));
             }
-            assert_eq!(native_calls.get(), 1);
-            assert_eq!(web_calls.get(), 3);
+            assert_eq!(failed_calls.get(), 1);
             let _ = providers.refresh(
                 2,
                 Ok(()),
-                || {
-                    native_calls.set(native_calls.get() + 1);
-                    Err(failure)
+                |id, _| {
+                    if id == failed {
+                        failed_calls.set(failed_calls.get() + 1);
+                        Err(Failure::Denied)
+                    } else {
+                        Ok(None)
+                    }
                 },
                 || Ok(None),
                 || true,
             );
-            assert_eq!(
-                native_calls.get(),
-                2,
-                "reopening explicitly permits native retry"
-            );
+            assert_eq!(failed_calls.get(), 2);
         }
     }
     #[test]
-    fn a_browser_can_appear_after_native_permission_failure_without_reopening_the_panel() {
+    fn timeout_suspends_only_its_adapter_and_preserves_warning_with_browser_fallback() {
+        let mut providers = Providers::default();
+        let failed_calls = Cell::new(0);
+        for has_browser in [false, true] {
+            let reading = providers.refresh(
+                1,
+                Ok(()),
+                |id, _| {
+                    if id == NATIVE_IDS[0] {
+                        failed_calls.set(failed_calls.get() + 1);
+                        Err(Failure::Timeout)
+                    } else {
+                        Ok(None)
+                    }
+                },
+                || Ok(has_browser.then(|| track("browser", true))),
+                || true,
+            );
+            if has_browser {
+                assert_eq!(reading.unwrap().native_warning, Some(Failure::Timeout));
+            } else {
+                assert!(matches!(reading, Err(Failure::Timeout)));
+            }
+        }
+        assert_eq!(failed_calls.get(), 1);
+    }
+    #[test]
+    fn all_denied_remain_truthful_and_suspended_until_explicit_reopen() {
         let mut providers = Providers::default();
         assert!(matches!(
-            providers.refresh(1, Ok(()), || Err(Failure::Denied), || Ok(None), || true),
+            providers.refresh(1, Ok(()), |_, _| Err(Failure::Denied), || Ok(None), || true),
             Err(Failure::Denied)
         ));
-        let result = providers
+        assert!(matches!(
+            providers.refresh(
+                1,
+                Ok(()),
+                |_, _| panic!("no repeated prompts"),
+                || Ok(None),
+                || true
+            ),
+            Err(Failure::Denied)
+        ));
+    }
+    #[test]
+    fn ambiguous_healthy_players_refuse_even_when_another_adapter_is_denied() {
+        for playing in [true, false] {
+            let result = Providers::default().refresh(
+                1,
+                Ok(()),
+                |id, _| {
+                    if id == NATIVE_IDS[2] {
+                        Err(Failure::Denied)
+                    } else if [NATIVE_IDS[0], NATIVE_IDS[1]].contains(&id) {
+                        Ok(Some(track(id, playing)))
+                    } else {
+                        Ok(None)
+                    }
+                },
+                || panic!("ambiguous native selection is not fallback"),
+                || true,
+            );
+            assert!(matches!(result, Err(Failure::Ambiguous)));
+        }
+    }
+    #[test]
+    fn one_playing_player_wins_over_several_paused_providers() {
+        let reading = Providers::default()
             .refresh(
                 1,
                 Ok(()),
-                || panic!("no repeated native prompt"),
-                || Ok(Some(track())),
+                |id, _| Ok(Some(track(id, id == NATIVE_IDS[4]))),
+                || Ok(None),
                 || true,
             )
             .unwrap();
-        assert!(result.track.is_some());
+        assert_eq!(reading.track.unwrap().app, NATIVE_IDS[4]);
     }
     #[test]
     fn failed_or_uncertain_controls_never_discover_or_repeat_another_action() {
@@ -155,7 +253,7 @@ mod tests {
             let result = Providers::default().refresh(
                 1,
                 Err(failure),
-                || panic!("native refresh after failed control"),
+                |_, _| panic!("native refresh after failed control"),
                 || panic!("browser fallback after failed control"),
                 || true,
             );
@@ -163,22 +261,37 @@ mod tests {
         }
     }
     #[test]
-    fn cancellation_and_ambiguous_native_state_are_not_treated_as_missing_players() {
-        for failure in [Failure::Cancelled, Failure::Ambiguous, Failure::Changed] {
+    fn unknown_changed_cancelled_and_mismatched_provider_evidence_never_fall_back() {
+        for failure in [
+            Failure::Unavailable,
+            Failure::Cancelled,
+            Failure::Ambiguous,
+            Failure::Changed,
+        ] {
             let result = Providers::default().refresh(
                 1,
                 Ok(()),
-                || Err(failure),
-                || panic!("unknown player state is not a fallback"),
+                |_, _| Err(failure),
+                || panic!("unknown native evidence is not fallback"),
                 || true,
             );
             assert!(matches!(result,Err(error) if error==failure));
         }
+        assert!(matches!(
+            Providers::default().refresh(
+                1,
+                Ok(()),
+                |_, _| Ok(Some(track("com.apple.Music", true))),
+                || panic!("wrong adapter"),
+                || true
+            ),
+            Err(Failure::Changed)
+        ));
         let live = Cell::new(true);
         let result = Providers::default().refresh(
             1,
             Ok(()),
-            || {
+            |_, _| {
                 live.set(false);
                 Ok(None)
             },

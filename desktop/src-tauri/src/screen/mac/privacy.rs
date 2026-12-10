@@ -100,10 +100,18 @@ fn classify_with_companion(
         // Source: chromium ui/accessibility/platform/ax_platform_node_cocoa.mm, AXSubrole.
         return match (role, subrole) {
             (
-                Some("AXWebArea" | "AXButton" | "AXTextArea" | "AXTextField"),
+                Some(
+                    "AXWebArea" | "AXButton" | "AXTextArea" | "AXTextField" | "AXLink"
+                    | "AXHeading" | "AXCheckBox" | "AXRadioButton" | "AXSlider" | "AXStaticText",
+                ),
                 Subrole::Unsupported,
             ) => Focus::Ordinary,
             (Some("AXTextField"), Subrole::Value("AXSearchField")) => Focus::Ordinary,
+            (Some(role), Subrole::Value(subrole))
+                if super::accessibility_roles::document_group(role, Some(subrole)) =>
+            {
+                Focus::Ordinary
+            }
             _ => Focus::Unknown,
         };
     }
@@ -113,6 +121,7 @@ fn classify_with_companion(
     match (role, subrole) {
         (Some(role), Subrole::Unsupported) if ordinary_control_role(role) => Focus::Ordinary,
         (Some("AXTextField"), Subrole::Value("AXSearchField"))
+        | (Some("AXRow"), Subrole::Value("AXOutlineRow" | "AXTableRow"))
         | (
             Some("AXButton"),
             Subrole::Value(
@@ -141,6 +150,11 @@ fn ordinary_control_role(role: &str) -> bool {
             | "AXRow"
             | "AXCell"
             | "AXSlider"
+            | "AXList"
+            | "AXBrowser"
+            | "AXScrollBar"
+            | "AXLink"
+            | "AXHeading"
     )
 }
 
@@ -466,19 +480,22 @@ mod native {
             return Err(UnknownReason::UnsupportedRole);
         }
         let role = (ordinary_control_role(&role)
-            || matches!(role.as_str(), "AXSecureTextField" | "AXWebArea"))
+            || matches!(role.as_str(), "AXSecureTextField" | "AXWebArea" | "AXGroup"))
         .then_some(role);
         let subrole = subrole_text.filter(|subrole| {
-            matches!(
-                subrole.as_str(),
-                "AXSecureTextField"
-                    | "AXSearchField"
-                    | "AXCloseButton"
-                    | "AXMinimizeButton"
-                    | "AXZoomButton"
-                    | "AXToolbarButton"
-                    | "AXFullScreenButton"
-            )
+            super::super::accessibility_roles::document_group("AXGroup", Some(subrole))
+                || matches!(
+                    subrole.as_str(),
+                    "AXSecureTextField"
+                        | "AXSearchField"
+                        | "AXCloseButton"
+                        | "AXMinimizeButton"
+                        | "AXZoomButton"
+                        | "AXToolbarButton"
+                        | "AXFullScreenButton"
+                        | "AXOutlineRow"
+                        | "AXTableRow"
+                )
         });
         Ok(FocusSnapshot {
             focus,
@@ -501,6 +518,122 @@ mod tests {
     use super::*;
     const TEXTEDIT: &str = "com.apple.TextEdit";
 
+    #[test]
+    fn standard_finder_rows_and_verified_browser_document_controls_are_ordinary() {
+        for subrole in ["AXOutlineRow", "AXTableRow"] {
+            assert_eq!(
+                classify(
+                    "com.apple.finder",
+                    42,
+                    42,
+                    Some("AXRow"),
+                    Subrole::Value(subrole)
+                ),
+                Focus::Ordinary
+            );
+            assert_eq!(
+                classify(
+                    "com.apple.finder",
+                    42,
+                    42,
+                    Some("AXTextField"),
+                    Subrole::Value(subrole)
+                ),
+                Focus::Unknown
+            );
+        }
+        for role in [
+            "AXLink",
+            "AXHeading",
+            "AXCheckBox",
+            "AXRadioButton",
+            "AXSlider",
+        ] {
+            assert_eq!(
+                classify(
+                    "com.google.Chrome",
+                    42,
+                    42,
+                    Some(role),
+                    Subrole::Unsupported
+                ),
+                Focus::Ordinary
+            );
+            assert_eq!(
+                classify_with_companion(
+                    "org.mozilla.firefox",
+                    42,
+                    42,
+                    Some(role),
+                    Subrole::Unsupported,
+                    true
+                ),
+                Focus::Ordinary
+            );
+            assert_eq!(
+                classify_with_companion(
+                    "org.mozilla.firefox",
+                    42,
+                    42,
+                    Some(role),
+                    Subrole::Value("AXSecureTextField"),
+                    true
+                ),
+                Focus::Password
+            );
+            assert_eq!(
+                classify(
+                    "org.example.unknown",
+                    42,
+                    42,
+                    Some(role),
+                    Subrole::Unsupported
+                ),
+                Focus::Unknown
+            );
+        }
+    }
+    #[test]
+    fn semantic_browser_groups_need_exact_producer_and_role_pairs() {
+        for subrole in ["AXLandmarkMain", "AXCodeStyleGroup", "AXWebApplication"] {
+            assert_eq!(
+                classify(
+                    "com.google.Chrome",
+                    42,
+                    42,
+                    Some("AXGroup"),
+                    Subrole::Value(subrole)
+                ),
+                Focus::Ordinary
+            );
+            assert_eq!(
+                classify(
+                    "com.google.Chrome",
+                    42,
+                    42,
+                    Some("AXTextField"),
+                    Subrole::Value(subrole)
+                ),
+                Focus::Unknown
+            );
+            assert_eq!(
+                classify(
+                    "org.mozilla.firefox",
+                    42,
+                    42,
+                    Some("AXGroup"),
+                    Subrole::Value(subrole)
+                ),
+                Focus::Unknown
+            );
+        }
+        for role in ["AXList", "AXBrowser", "AXScrollBar"] {
+            assert_eq!(
+                classify("com.apple.finder", 42, 42, Some(role), Subrole::Unsupported),
+                Focus::Ordinary
+            );
+        }
+    }
     #[test]
     fn known_native_controls_and_editor_capture_have_ordinary_focus() {
         for bundle in [

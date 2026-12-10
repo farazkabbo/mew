@@ -20,19 +20,43 @@ fn refused() -> io::Error {
 #[serde(rename_all = "camelCase")]
 pub enum Browser {
     Chrome,
+    ChromeBeta,
+    ChromeDev,
+    ChromeCanary,
     Brave,
+    BraveBeta,
+    BraveNightly,
     Edge,
+    EdgeBeta,
+    EdgeDev,
+    EdgeCanary,
     Chromium,
     Firefox,
+    Opera,
+    Vivaldi,
+    Arc,
 }
 impl Browser {
     fn directory(self) -> &'static str {
         match self {
             Self::Chrome => "Google/Chrome/NativeMessagingHosts",
+            Self::ChromeBeta => "Google/Chrome Beta/NativeMessagingHosts",
+            Self::ChromeDev => "Google/Chrome Dev/NativeMessagingHosts",
+            Self::ChromeCanary => "Google/Chrome Canary/NativeMessagingHosts",
             Self::Brave => "BraveSoftware/Brave-Browser/NativeMessagingHosts",
+            Self::BraveBeta => "BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts",
+            Self::BraveNightly => "BraveSoftware/Brave-Browser-Nightly/NativeMessagingHosts",
             Self::Edge => "Microsoft Edge/NativeMessagingHosts",
+            Self::EdgeBeta => "Microsoft Edge Beta/NativeMessagingHosts",
+            Self::EdgeDev => "Microsoft Edge Dev/NativeMessagingHosts",
+            Self::EdgeCanary => "Microsoft Edge Canary/NativeMessagingHosts",
             Self::Chromium => "Chromium/NativeMessagingHosts",
             Self::Firefox => "Mozilla/NativeMessagingHosts",
+            // Opera's documented macOS lookup is shared with Chrome. The registration
+            // remains exact/idempotent; pairing still binds the actual browser publisher.
+            Self::Opera => "Google/Chrome/NativeMessagingHosts",
+            Self::Vivaldi => "Vivaldi/NativeMessagingHosts",
+            Self::Arc => "Arc/User Data/NativeMessagingHosts",
         }
     }
 }
@@ -171,6 +195,92 @@ pub fn set(browser: Browser, install: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opera_and_chrome_share_only_the_exact_registration() {
+        let base = std::env::temp_dir().join(format!("neb-shared-host-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        let host = Path::new("/Applications/Neb.app/Contents/MacOS/neb-browser-host");
+        registration(&base, Browser::Chrome, host, true).unwrap();
+        let path = base
+            .join(Browser::Chrome.directory())
+            .join(format!("{HOST}.json"));
+        let original = fs::read(&path).unwrap();
+        registration(&base, Browser::Opera, host, true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        registration(&base, Browser::Opera, host, false).unwrap();
+        assert!(!path.exists());
+        registration(&base, Browser::Opera, host, true).unwrap();
+        fs::write(&path, b"{}").unwrap();
+        assert!(registration(&base, Browser::Chrome, host, true).is_err());
+        assert!(registration(&base, Browser::Opera, host, false).is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn supported_channels_register_only_their_exact_native_host_location() {
+        let base =
+            std::env::temp_dir().join(format!("neb-browser-matrix-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        let host = Path::new("/Applications/Neb.app/Contents/MacOS/neb-browser-host");
+        for (name, relative, firefox) in [
+            ("chrome", "Google/Chrome/NativeMessagingHosts", false),
+            (
+                "chromeBeta",
+                "Google/Chrome Beta/NativeMessagingHosts",
+                false,
+            ),
+            ("chromeDev", "Google/Chrome Dev/NativeMessagingHosts", false),
+            (
+                "chromeCanary",
+                "Google/Chrome Canary/NativeMessagingHosts",
+                false,
+            ),
+            (
+                "brave",
+                "BraveSoftware/Brave-Browser/NativeMessagingHosts",
+                false,
+            ),
+            (
+                "braveBeta",
+                "BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts",
+                false,
+            ),
+            (
+                "braveNightly",
+                "BraveSoftware/Brave-Browser-Nightly/NativeMessagingHosts",
+                false,
+            ),
+            ("edge", "Microsoft Edge/NativeMessagingHosts", false),
+            (
+                "edgeBeta",
+                "Microsoft Edge Beta/NativeMessagingHosts",
+                false,
+            ),
+            ("edgeDev", "Microsoft Edge Dev/NativeMessagingHosts", false),
+            (
+                "edgeCanary",
+                "Microsoft Edge Canary/NativeMessagingHosts",
+                false,
+            ),
+            ("chromium", "Chromium/NativeMessagingHosts", false),
+            ("firefox", "Mozilla/NativeMessagingHosts", true),
+            ("opera", "Google/Chrome/NativeMessagingHosts", false),
+            ("vivaldi", "Vivaldi/NativeMessagingHosts", false),
+            ("arc", "Arc/User Data/NativeMessagingHosts", false),
+        ] {
+            let browser: Browser = serde_json::from_value(serde_json::json!(name)).unwrap();
+            registration(&base, browser, host, true).unwrap();
+            let path = base.join(relative).join(format!("{HOST}.json"));
+            let value = read_owned(&path).unwrap();
+            assert_eq!(value.get("allowed_extensions").is_some(), firefox, "{name}");
+            assert_eq!(value.get("allowed_origins").is_some(), !firefox, "{name}");
+            registration(&base, browser, host, false).unwrap();
+            assert!(!path.exists(), "{name}");
+        }
+        assert!(serde_json::from_value::<Browser>(serde_json::json!("arbitraryBrowser")).is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
     #[test]
     fn registration_is_exact_idempotent_and_refuses_foreign_files_and_symlinks() {
         let base =

@@ -7,6 +7,11 @@ const script = readFileSync(require("node:path").join(__dirname, "media.js"), "u
 function fixture(players = [], onDiscover = () => {}) {
   const commands = [];
   const calls = [];
+  function command(pid, name) {
+    commands.push([pid, name]);
+    const player = players.find((p) => p.pid === pid);
+    if (player.commandError) throw { errorNumber: player.commandError };
+  }
   const context = {
     ObjC: {
       import(name) {
@@ -61,13 +66,13 @@ function fixture(players = [], onDiscover = () => {}) {
         durationOfCurrentItem: () => p.duration,
         playbackShowsMenu: () => Boolean(p.menu),
         play() {
-          commands.push([pid, "play_pause"]);
+          command(pid, "play_pause");
         },
         next() {
-          commands.push([pid, "next"]);
+          command(pid, "next");
         },
         previous() {
-          commands.push([pid, "previous"]);
+          command(pid, "previous");
         },
         documents() {
           return (p.documents || []).map((d) => ({
@@ -80,11 +85,11 @@ function fixture(players = [], onDiscover = () => {}) {
             set rate(value) {
               assert.equal(value, 0);
               d.playing = false;
-              commands.push([pid, "play_pause"]);
+              command(pid, "play_pause");
             },
             play() {
               d.playing = true;
-              commands.push([pid, "play_pause"]);
+              command(pid, "play_pause");
             },
             stop() {
               throw Error("recording stop must never be invoked");
@@ -95,13 +100,13 @@ function fixture(players = [], onDiscover = () => {}) {
           }));
         },
         playpause() {
-          commands.push([pid, "play_pause"]);
+          command(pid, "play_pause");
         },
         nextTrack() {
-          commands.push([pid, "next"]);
+          command(pid, "next");
         },
         previousTrack() {
-          commands.push([pid, "previous"]);
+          command(pid, "previous");
         },
       };
     },
@@ -110,6 +115,9 @@ function fixture(players = [], onDiscover = () => {}) {
   vm.runInContext(script, context);
   return {
     run(...args) {
+      // Single-provider fixture shorthand; production always supplies the exact adapter.
+      if (args[0] === "read" && (args.length === 1 || args[1].startsWith("{")))
+        args.splice(1, 0, players[0]?.app || "com.spotify.client");
       return JSON.parse(context.run(args));
     },
     commands,
@@ -140,16 +148,10 @@ test("metadata selects one playing native player and controls its PID", () => {
   assert.equal(f.run("control", JSON.stringify(selected), "next").now, null);
   assert.deepEqual(f.commands, [[12, "next"]]);
 });
-test("multiple playing or paused players fail closed", () => {
-  for (const state of ["playing", "paused"]) {
-    const s = spotify(),
-      m = music();
-    s.state = state;
-    m.state = state;
-    const f = fixture([s, m]);
-    assert.equal(f.run("read").error, "ambiguous");
-    assert.deepEqual(f.commands, []);
-  }
+test("separate native providers return their own tracks without cross-player discovery", () => {
+  const f = fixture([spotify(), music()]);
+  assert.equal(f.run("read", "com.spotify.client").now.app, "com.spotify.client");
+  assert.equal(f.run("read", "com.apple.Music").now.app, "com.apple.Music");
 });
 test("duplicate bundle identity is refused without AppleEvents", () => {
   const f = fixture([spotify(), { ...spotify(), pid: 99 }]);
@@ -200,7 +202,7 @@ test("nonfinite, missing and nonpositive launch identity is refused", () => {
   }
 });
 
-test("a selected player changing during the second player's discovery rejects control", () => {
+test("a selected player changing during native rediscovery rejects control", () => {
   for (const change of [
     (s) => {
       s.track = "track-b";
@@ -214,7 +216,7 @@ test("a selected player changing during the second player's discovery rejects co
     m.state = "paused";
     let armed = false;
     const f = fixture([s, m], (id) => {
-      if (armed && id === "com.apple.Music") {
+      if (armed && id === "com.spotify.client") {
         armed = false;
         change(s);
       }
@@ -383,5 +385,49 @@ test("QuickTime denial and timeout remain truthful failures", () => {
     const result = f.run("read");
     assert.equal(result.error, code === -1712 ? "timeout" : "denied");
     assert.deepEqual(f.commands, []);
+  }
+});
+
+test("scoped reads isolate a denied unrelated native player", () => {
+  const f = fixture([spotify(), { ...music(), error: -1743 }]);
+  assert.equal(f.run("read", "com.spotify.client").now.app, "com.spotify.client");
+  assert.deepEqual(f.calls, [12]);
+  assert.equal(f.run("read", "com.apple.Music").error, "denied");
+});
+
+test("scoped controls revalidate only the selected exact native player", () => {
+  const s = spotify();
+  const f = fixture([s, { ...music(), error: -1712 }]);
+  const selected = f.run("read", "com.spotify.client").now;
+  assert.equal(f.run("control", JSON.stringify(selected), "next").now, null);
+  assert.deepEqual(f.commands, [[12, "next"]]);
+  assert.ok(f.calls.every((pid) => pid === 12));
+  s.track = "replacement";
+  assert.equal(f.run("control", JSON.stringify(selected), "next").error, "changed");
+  assert.deepEqual(f.commands, [[12, "next"]]);
+});
+
+test("scoped provider operations reject unknown identities before AppleEvents", () => {
+  const f = fixture([spotify()]);
+  for (const id of ["org.example.player", "com.spotify.client.evil", ""]) {
+    assert.equal(f.run("read", id).error, "unavailable");
+    assert.equal(f.run("control", JSON.stringify({ app: id }), "next").error, "unavailable");
+  }
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.commands, []);
+});
+
+test("uncertain native mutation reports failure after exactly one dispatch", () => {
+  for (const code of [-1743, -1712]) {
+    const s = spotify();
+    const f = fixture([s, { ...music(), error: -1743 }]);
+    const selected = f.run("read", "com.spotify.client").now;
+    s.commandError = code;
+    assert.equal(
+      f.run("control", JSON.stringify(selected), "next").error,
+      code === -1712 ? "timeout" : "denied",
+    );
+    assert.deepEqual(f.commands, [[12, "next"]]);
+    assert.ok(f.calls.every((pid) => pid === 12));
   }
 });

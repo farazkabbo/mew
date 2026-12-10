@@ -15,6 +15,11 @@ The build reuses the existing `desktop` esbuild dependency. It requires the publ
 
 Load the Chromium package as an unpacked extension for local testing. Firefox development installations use a temporary add-on, while distribution requires Mozilla signing. Safari's package is input to Apple's Safari Web Extension Packager: Safari native messaging connects only to its containing macOS app extension, so it requires the native containing-app forwarding handler. A Chrome/Firefox native-host manifest does not install Safari support. No browser or system setting is changed by this build.
 
+The [Mac browser/channel matrix](../docs/MAC_BROWSER_COMPANION.md#browser-and-channel-registration-matrix)
+lists the exact native identities and host locations implemented for Chrome, Brave and Edge
+channels, Chromium, Firefox channels, Opera, Vivaldi, Arc and Safari. Registration support does
+not replace per-browser installation, pairing, permission checks or live acceptance testing.
+
 ## User flow
 
 1. Install Neb's native host `com.neb.browser_companion` through Neb's local settings.

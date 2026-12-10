@@ -30,7 +30,8 @@ pub fn classify_app(bundle_id: &str) -> AppClass {
         | "com.microsoft.word"
         | "com.microsoft.excel"
         | "com.microsoft.powerpoint" => AppClass::SupportedNative,
-        "com.microsoft.vscode"
+        "com.apple.finder"
+        | "com.microsoft.vscode"
         | "com.todesktop.230313mzl4w4u92"
         | "com.jetbrains.intellij.ce"
         | "com.apple.dt.xcode" => AppClass::CaptureNative,
@@ -38,6 +39,7 @@ pub fn classify_app(bundle_id: &str) -> AppClass {
         | "com.apple.safaritechnologypreview"
         | "com.google.chrome"
         | "com.google.chrome.beta"
+        | "com.google.chrome.dev"
         | "com.google.chrome.canary"
         | "org.mozilla.firefox"
         | "org.mozilla.firefoxdeveloperedition"
@@ -48,6 +50,8 @@ pub fn classify_app(bundle_id: &str) -> AppClass {
         | "com.microsoft.edgemac.dev"
         | "com.microsoft.edgemac.canary"
         | "com.brave.browser"
+        | "com.brave.browser.beta"
+        | "com.brave.browser.nightly"
         | "com.operasoftware.opera"
         | "com.vivaldi.vivaldi"
         | "company.thebrowser.browser" => AppClass::Browser,
@@ -126,6 +130,7 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
     let custom = format!("{bundle}.exe");
     let aliases: &[&str] = match bundle.as_str() {
         "com.apple.textedit" => &["notepad.exe"],
+        "com.apple.finder" => &["explorer.exe", "finder.exe"],
         "com.microsoft.vscode" => &["code.exe"],
         "com.todesktop.230313mzl4w4u92" => &["cursor.exe"],
         "com.jetbrains.intellij.ce" => &["idea64.exe"],
@@ -137,10 +142,25 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
         "com.microsoft.word" => &["winword.exe"],
         "com.microsoft.excel" => &["excel.exe"],
         "com.microsoft.powerpoint" => &["powerpnt.exe"],
-        "com.apple.safari" => &["safari.exe"],
-        "com.google.chrome" => &["chrome.exe"],
-        "org.mozilla.firefox" => &["firefox.exe"],
-        "com.microsoft.edgemac" => &["msedge.exe"],
+        "com.apple.safari" | "com.apple.safaritechnologypreview" => &["safari.exe"],
+        "com.google.chrome"
+        | "com.google.chrome.beta"
+        | "com.google.chrome.dev"
+        | "com.google.chrome.canary" => &["chrome.exe"],
+        "com.brave.browser" | "com.brave.browser.beta" | "com.brave.browser.nightly" => {
+            &["brave.exe"]
+        }
+        "org.mozilla.firefox" | "org.mozilla.firefoxdeveloperedition" | "org.mozilla.nightly" => {
+            &["firefox.exe"]
+        }
+        "com.microsoft.edgemac"
+        | "com.microsoft.edgemac.beta"
+        | "com.microsoft.edgemac.dev"
+        | "com.microsoft.edgemac.canary" => &["msedge.exe"],
+        "org.chromium.chromium" => &["chromium.exe"],
+        "com.operasoftware.opera" => &["opera.exe"],
+        "com.vivaldi.vivaldi" => &["vivaldi.exe"],
+        "company.thebrowser.browser" => &["arc.exe"],
         _ => sensitive_aliases(&bundle).unwrap_or(&[]),
     };
     blocked
@@ -159,13 +179,15 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
 pub fn wire_name(bundle: &str) -> Option<&'static str> {
     match bundle.to_ascii_lowercase().as_str() {
         "com.apple.textedit" => Some("textedit.exe"),
+        "com.apple.finder" => Some("explorer.exe"),
         "com.microsoft.vscode" => Some("code.exe"),
         "com.todesktop.230313mzl4w4u92" => Some("cursor.exe"),
         "com.jetbrains.intellij.ce" => Some("idea64.exe"),
         "com.apple.dt.xcode" => Some("xcode.exe"),
-        "com.google.chrome" | "com.google.chrome.beta" | "com.google.chrome.canary" => {
-            Some("chrome.exe")
-        }
+        "com.google.chrome"
+        | "com.google.chrome.beta"
+        | "com.google.chrome.dev"
+        | "com.google.chrome.canary" => Some("chrome.exe"),
         "org.chromium.chromium" => Some("chromium.exe"),
         "org.mozilla.firefox" | "org.mozilla.firefoxdeveloperedition" | "org.mozilla.nightly" => {
             Some("firefox.exe")
@@ -177,7 +199,9 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
         "com.vivaldi.vivaldi" => Some("vivaldi.exe"),
         "com.operasoftware.opera" => Some("opera.exe"),
         "company.thebrowser.browser" => Some("arc.exe"),
-        "com.brave.browser" => Some("brave.exe"),
+        "com.brave.browser" | "com.brave.browser.beta" | "com.brave.browser.nightly" => {
+            Some("brave.exe")
+        }
         "com.apple.preview" => Some("preview.exe"),
         "com.apple.iwork.pages" => Some("pages.exe"),
         "com.apple.iwork.numbers" => Some("numbers.exe"),
@@ -193,6 +217,66 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn finder_capture_is_separate_from_unrestricted_native_input() {
+        assert_eq!(classify_app("com.apple.finder"), AppClass::CaptureNative);
+        assert!(is_capture_native("com.apple.finder"));
+        assert_eq!(
+            blocked_app("com.apple.finder", &["explorer.exe".into()]),
+            Some("explorer.exe".into())
+        );
+        assert_eq!(wire_name("com.apple.finder"), Some("explorer.exe"));
+    }
+    #[test]
+    fn browser_channel_labels_preserve_family_blocking() {
+        for (id, label) in [
+            ("com.google.Chrome", "chrome.exe"),
+            ("com.google.Chrome.beta", "chrome.exe"),
+            ("com.google.Chrome.dev", "chrome.exe"),
+            ("com.google.Chrome.canary", "chrome.exe"),
+            ("com.brave.Browser", "brave.exe"),
+            ("com.brave.Browser.beta", "brave.exe"),
+            ("com.brave.Browser.nightly", "brave.exe"),
+            ("com.microsoft.edgemac.Beta", "msedge.exe"),
+            ("com.microsoft.edgemac.Dev", "msedge.exe"),
+            ("com.microsoft.edgemac.Canary", "msedge.exe"),
+            ("org.mozilla.firefoxdeveloperedition", "firefox.exe"),
+            ("org.mozilla.nightly", "firefox.exe"),
+            ("org.chromium.Chromium", "chromium.exe"),
+            ("com.operasoftware.Opera", "opera.exe"),
+            ("com.vivaldi.Vivaldi", "vivaldi.exe"),
+            ("company.thebrowser.Browser", "arc.exe"),
+        ] {
+            assert_eq!(wire_name(id), Some(label));
+            assert_eq!(blocked_app(id, &[label.into()]).as_deref(), Some(label));
+            assert!(blocked_app(&format!("{id}.fake"), &[label.into()]).is_none());
+        }
+        assert_eq!(
+            blocked_app("com.apple.SafariTechnologyPreview", &["safari.exe".into()]).as_deref(),
+            Some("safari.exe")
+        );
+    }
+    #[test]
+    fn companion_channels_require_evidence_without_inheriting_automation() {
+        for id in [
+            "com.google.Chrome.dev",
+            "com.google.Chrome.beta",
+            "com.google.Chrome.canary",
+            "com.brave.Browser.beta",
+            "com.brave.Browser.nightly",
+            "com.microsoft.edgemac.Beta",
+            "com.microsoft.edgemac.Dev",
+            "com.microsoft.edgemac.Canary",
+            "com.vivaldi.Vivaldi",
+            "com.operasoftware.Opera",
+            "company.thebrowser.Browser",
+        ] {
+            assert_eq!(classify_app(id), AppClass::Browser);
+            assert_eq!(private_state(id), PrivateState::RequiresBrowserEvidence);
+            assert!(!has_inspected_browser_dictionary(id));
+            assert_eq!(classify_app(&format!("{id}.fake")), AppClass::Unknown);
+        }
+    }
     #[test]
     fn editor_capture_is_explicit_and_never_grants_native_input() {
         for bundle in [

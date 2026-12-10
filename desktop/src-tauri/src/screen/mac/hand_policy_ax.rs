@@ -145,7 +145,7 @@ pub(crate) fn array(value: Cf, max: usize) -> Option<Vec<Owned>> {
         .map(|i| retain_slot(unsafe { CFArrayGetValueAtIndex(value, i as isize) }))
         .collect()
 }
-fn retain_slot(value: Cf) -> Option<Owned> {
+pub(crate) fn retain_slot(value: Cf) -> Option<Owned> {
     if value.is_null() {
         return None;
     }
@@ -243,6 +243,12 @@ fn checked(
         let again = attr(app.0, "AXFocusedWindow", deadline)?;
         return Some(equal(&again, &focused) && Instant::now() < deadline);
     }
+    if super::finder_input::supports_bundle(&expected.process.bundle_id) {
+        return super::finder_input::matches(expected, &app, &focused, &target, action, deadline);
+    }
+    if super::editor_input::supports_bundle(&expected.process.bundle_id) {
+        return editor_matches(expected, &app, &focused, &target, action, deadline);
+    }
     let role = string(attr(target.0, "AXRole", deadline)?.0)?;
     if !matches!(
         role.as_str(),
@@ -305,6 +311,158 @@ fn checked(
     }
     let again = attr(app.0, "AXFocusedWindow", deadline)?;
     Some(unsafe { CFEqual(again.0, focused.0) } != 0 && Instant::now() < deadline)
+}
+
+fn editor_action_allowed(action: &Action) -> bool {
+    use super::actions::{Button, PlainKey, Shortcut};
+    match action {
+        Action::Text(_) | Action::Scroll { .. } => true,
+        Action::Click {
+            button: Button::Primary,
+            click_count: 1 | 2,
+            ..
+        } => true,
+        Action::Key(
+            PlainKey::Enter
+            | PlainKey::Escape
+            | PlainKey::Tab
+            | PlainKey::Backspace
+            | PlainKey::Up
+            | PlainKey::Down
+            | PlainKey::Left
+            | PlainKey::Right
+            | PlainKey::PageUp
+            | PlainKey::PageDown
+            | PlainKey::Home
+            | PlainKey::End,
+        ) => true,
+        Action::Shortcut(Shortcut::DocumentStart | Shortcut::DocumentEnd) => true,
+        // Saving can run user-configured save tasks. Browser/window/find shortcuts leave
+        // this source surface, and secondary clicks expose executable context menus.
+        _ => false,
+    }
+}
+
+/// Editor permission is a per-event source-surface proof, never an app-wide grant.
+fn editor_matches(
+    expected: &BoundTarget,
+    app: &Owned,
+    window: &Owned,
+    target: &Owned,
+    action: &Action,
+    deadline: Instant,
+) -> Option<bool> {
+    if !editor_action_allowed(action) {
+        return Some(false);
+    }
+    let focused = attr(app.0, "AXFocusedUIElement", deadline)?;
+    if !element(focused.0, expected.process.pid) {
+        return None;
+    }
+    let focused_window = attr(focused.0, "AXWindow", deadline)?;
+    if !equal(&focused_window, window) {
+        return None;
+    }
+    if !standard_editor_window(window, deadline)? {
+        return None;
+    }
+    let writable = writable_value(&focused, deadline)?;
+    let (focus_path, focus_editor) = editor_path(&focused, window, expected.process.pid, deadline)?;
+    if !super::editor_input::allows_path(&expected.process.bundle_id, &focus_path, true, writable) {
+        return None;
+    }
+    if matches!(action, Action::Click { .. } | Action::Scroll { .. }) {
+        let (hit_path, hit_editor) = editor_path(target, window, expected.process.pid, deadline)?;
+        if !super::editor_input::allows_path(&expected.process.bundle_id, &hit_path, false, false)
+            || !equal(&focus_editor, &hit_editor)
+        {
+            return None;
+        }
+    } else if !equal(target, &focused) {
+        return None;
+    }
+    // A focus switch into the integrated terminal while AX reads were pending invalidates
+    // this event, even though the frontmost app and window have not changed.
+    let again_focus = attr(app.0, "AXFocusedUIElement", deadline)?;
+    let again_window = attr(app.0, "AXFocusedWindow", deadline)?;
+    Some(
+        equal(&again_focus, &focused)
+            && equal(&again_window, window)
+            && standard_editor_window(&again_window, deadline)?
+            && Instant::now() < deadline,
+    )
+}
+
+fn standard_editor_window(window: &Owned, deadline: Instant) -> Option<bool> {
+    let role = string(attr(window.0, "AXRole", deadline)?.0)?;
+    let subrole = optional_subrole(window.0, deadline)?;
+    let modal = boolean(attr(window.0, "AXModal", deadline)?.0)?;
+    Some(role == "AXWindow" && subrole.as_deref() == Some("AXStandardWindow") && !modal)
+}
+
+fn writable_value(value: &Owned, deadline: Instant) -> Option<bool> {
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let key = Owned::new(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"AXValue".as_ptr(), 7, 0x08000100, 0)
+    })?;
+    let mut settable = 0;
+    let status = unsafe { AXUIElementIsAttributeSettable(value.0, key.0, &mut settable) };
+    (status == 0 && Instant::now() < deadline).then_some(settable != 0)
+}
+
+/// Walk metadata-only ancestors, stopping at the independently bound focused window.
+/// Every parent must belong to the expected process. No tree search, text or AX values.
+fn editor_path(
+    start: &Owned,
+    window: &Owned,
+    pid: i32,
+    deadline: Instant,
+) -> Option<(Vec<super::editor_input::Node>, Owned)> {
+    super::editor_input::walk_path(
+        retain_slot(start.0)?,
+        window,
+        equal,
+        || Instant::now() < deadline,
+        |current, at_window| {
+            if !element(current.0, pid) {
+                return None;
+            }
+            let role = string(attr(current.0, "AXRole", deadline)?.0)?;
+            let subrole = optional_subrole(current.0, deadline)?;
+            let (classes, identifier) = if at_window {
+                (vec![], String::new())
+            } else {
+                let classes = match optional_attr(current.0, "AXDOMClassList", deadline)? {
+                    Some(value) => array(value.0, 32)?
+                        .into_iter()
+                        .map(|v| string(v.0))
+                        .collect::<Option<Vec<_>>>()?,
+                    None => vec![],
+                };
+                let identifier = match optional_attr(current.0, "AXDOMIdentifier", deadline)? {
+                    Some(value) => string(value.0)?,
+                    None => String::new(),
+                };
+                (classes, identifier)
+            };
+            let parent = if at_window {
+                None
+            } else {
+                Some(attr(current.0, "AXParent", deadline)?)
+            };
+            Some((
+                super::editor_input::Node {
+                    role,
+                    subrole,
+                    classes,
+                    identifier,
+                },
+                parent,
+            ))
+        },
+    )
 }
 
 pub(crate) fn application(pid: i32) -> Option<Owned> {
@@ -409,6 +567,43 @@ fn control_allows_input(
 mod input_policy_tests {
     use super::*;
     use crate::screen::mac::actions::PlainKey;
+    #[test]
+    fn source_editor_actions_cannot_save_execute_or_open_new_surfaces() {
+        use crate::screen::mac::actions::{Button, Shortcut};
+        for shortcut in [
+            Shortcut::Save,
+            Shortcut::Find,
+            Shortcut::AddressBar,
+            Shortcut::NewTab,
+            Shortcut::NewDocument,
+            Shortcut::Back,
+            Shortcut::ShiftTab,
+        ] {
+            assert!(!editor_action_allowed(&Action::Shortcut(shortcut)));
+        }
+        assert!(!editor_action_allowed(&Action::Key(PlainKey::Refresh)));
+        assert!(editor_action_allowed(&Action::Text("print(1)\n".into())));
+        assert!(editor_action_allowed(&Action::Key(PlainKey::Enter)));
+        assert!(editor_action_allowed(&Action::Shortcut(
+            Shortcut::DocumentStart
+        )));
+        let point = target::Point { x: 10., y: 20. };
+        assert!(editor_action_allowed(&Action::Click {
+            point,
+            button: Button::Primary,
+            click_count: 1
+        }));
+        assert!(!editor_action_allowed(&Action::Click {
+            point,
+            button: Button::Secondary,
+            click_count: 1
+        }));
+        assert!(!editor_action_allowed(&Action::Click {
+            point,
+            button: Button::Primary,
+            click_count: 3
+        }));
+    }
     #[test]
     fn enter_validates_assembled_uri_even_when_typing_was_split_into_chunks() {
         assert!(!safe_submitted_field(" java\tscript:alert(1)"));

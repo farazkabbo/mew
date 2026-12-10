@@ -181,9 +181,10 @@ installation remain manual acceptance cases in [the test guide](../desktop/MAC_T
 - Ordinary native control roles now include normal text fields, buttons, tables and outlines
   in the positively identified native producers. Secure roles/subroles, unknown custom
   containers, unreadable subroles and stale process identity still refuse.
-- VS Code, Cursor, IntelliJ IDEA CE and Xcode have explicit **capture-only** producer contracts.
-  Their native input remains restricted because an IDE's embedded terminal must not inherit
-  document typing authority. Existing blocked-app settings also honor their platform aliases.
+- VS Code, Cursor, IntelliJ IDEA CE and Xcode were introduced as explicit capture producers.
+  The later source-editor policy below permits bounded VS Code/Cursor editing while retaining
+  terminal/console refusal. Xcode and JetBrains still require a dedicated source-only contract.
+  Existing blocked-app settings honor platform aliases.
 - The owner approved the display expansion on 2026-12-06. The 2026-12-10 implementation
   replaces the four/one-per-process limit with up to 128 separately proved standard windows.
   Legacy boolean-only consent does not enable it: the local settings require renewed consent.
@@ -218,3 +219,25 @@ The 128-source ceiling is a resource bound, not a promise that every application
 inspected within the fixed time budgets. Unsupported producers, dialogs/panels, lazy or
 incomplete AX trees and ambiguous/private contexts remain refused or black. See
 [implementation and review evidence](MAC_CAPTURE_2026-12-10.md).
+
+## App and browser coverage continuation (2026-12-10)
+
+- VS Code/Cursor now have per-event source-pane editing proofs covering textarea and
+  EditContext inputs. Writable main-editor ancestry, exact process/window and final focus
+  are required; terminals, consoles, unknown webviews and execution/save commands refuse.
+- Finder now supports explicit capture plus bounded list selection, scrolling and navigation.
+  File execution, typing, Enter, menus, double clicks and arbitrary shortcuts are excluded.
+  Its input policy repeats exact ancestor identity and samples focus after the second scan.
+- Sixteen explicit browser/channel connection choices are exposed in settings, including
+  Opera, Vivaldi, Arc and supported Chrome/Brave/Edge channels. Registration, signed peer
+  families, blocklist aliases and provenance agree. Broader support still requires pairing.
+- Ordinary browser links/headings/semantic groups and Finder list structures now pass their
+  positive metadata contracts. Secure descendants, incompatible pairs and unknowns refuse.
+- Native player failures are isolated per adapter under one absolute read deadline; healthy
+  native players and browser discovery remain reachable, with partial-failure warnings.
+
+Xcode/JetBrains source editing remains an implementation gap pending the owner's separately
+installed IDE-companion choice, not an Apple API prohibition or a manual-test checkbox.
+See [the implementation and review record](MAC_APP_CONTROL_2026-12-10.md) and
+[the browser matrix](MAC_BROWSER_COMPANION.md). Generic foreign native-media enumeration
+and unavailable dynamic native skip flags retain their documented public-API limits.

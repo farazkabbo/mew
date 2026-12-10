@@ -16,8 +16,8 @@ that report belongs to.
   message by itself cannot establish trust.
 - `browser_companion/server.rs` and `transport.rs`: local Unix socket, explicit profile pairing and revocation.
   Pairings stay in the user's private application-support folder.
-- `browser_companion/install.rs`: explicit per-user Chrome, Brave, Edge, Chromium and Firefox
-  native-host registration. It refuses unrelated files and symlinks.
+- `browser_companion/install.rs`: explicit per-user browser/channel native-host registration
+  (see the matrix below). It refuses unrelated files and symlinks.
 - `src/bin/neb-browser-host.rs`: the small helper connecting browser native messaging to Neb.
   It forwards bounded messages; it cannot call an API provider or capture a screen.
 - `screen/mac/browser_bridge.rs`: matches a browser window to the exact native process launch,
@@ -154,3 +154,61 @@ media identity uses a separate all-window metadata inventory, with exact process
 unique geometry matching before publication and controls. A discarded/private/changed tab or
 missing/ambiguous native window refuses. Capture probes still require an on-screen active tab;
 media playback does not seed display-capture or input permission.
+
+## Browser and channel registration matrix
+
+The settings selector registers the fixed host filename under this user's
+`~/Library/Application Support/` directory. It never installs an extension, edits a browser
+profile, changes browser privacy settings, or substitutes browser-reported names for native
+process identity. These are implemented registration/identity contracts, not live-browser
+acceptance results.
+
+| Settings selection                    | Native host subdirectory                                                                                                            | Exact eligible native browser identifiers                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Chrome                                | `Google/Chrome/NativeMessagingHosts`                                                                                                | `com.google.Chrome`                                                                       |
+| Chrome Beta                           | `Google/Chrome Beta/NativeMessagingHosts`                                                                                           | `com.google.Chrome.beta`                                                                  |
+| Chrome Dev                            | `Google/Chrome Dev/NativeMessagingHosts`                                                                                            | `com.google.Chrome.dev`                                                                   |
+| Chrome Canary                         | `Google/Chrome Canary/NativeMessagingHosts`                                                                                         | `com.google.Chrome.canary`                                                                |
+| Brave                                 | `BraveSoftware/Brave-Browser/NativeMessagingHosts`                                                                                  | `com.brave.Browser`                                                                       |
+| Brave Beta                            | `BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts`                                                                             | `com.brave.Browser.beta`                                                                  |
+| Brave Nightly                         | `BraveSoftware/Brave-Browser-Nightly/NativeMessagingHosts`                                                                          | `com.brave.Browser.nightly`                                                               |
+| Edge                                  | `Microsoft Edge/NativeMessagingHosts`                                                                                               | `com.microsoft.edgemac`                                                                   |
+| Edge Beta / Dev / Canary              | `Microsoft Edge Beta/NativeMessagingHosts`, `Microsoft Edge Dev/NativeMessagingHosts`, `Microsoft Edge Canary/NativeMessagingHosts` | `com.microsoft.edgemac.Beta`, `com.microsoft.edgemac.Dev`, `com.microsoft.edgemac.Canary` |
+| Chromium                              | `Chromium/NativeMessagingHosts`                                                                                                     | `org.chromium.Chromium`                                                                   |
+| Firefox / Developer Edition / Nightly | `Mozilla/NativeMessagingHosts`                                                                                                      | `org.mozilla.firefox`, `org.mozilla.firefoxdeveloperedition`, `org.mozilla.nightly`       |
+| Opera                                 | `Google/Chrome/NativeMessagingHosts`                                                                                                | `com.operasoftware.Opera`                                                                 |
+| Vivaldi                               | `Vivaldi/NativeMessagingHosts`                                                                                                      | `com.vivaldi.Vivaldi`                                                                     |
+| Arc                                   | `Arc/User Data/NativeMessagingHosts`                                                                                                | `company.thebrowser.Browser`                                                              |
+| Safari / Technology Preview           | Embedded Safari app extension and App Group transport; no classic host registration                                                 | `com.apple.Safari`, `com.apple.SafariTechnologyPreview`                                   |
+
+Chrome's older non-side-by-side Beta/Dev and enterprise channel installations share the
+stable identifier and directory: select **Chrome** for those installations. Opera's documented
+macOS registration shares Chrome's file; removing that connection disconnects both browsers.
+The exact manifest can be installed repeatedly, but an unrelated registration is never adopted
+or replaced. Pairings still bind each browser's native identifier, signing team and extension
+profile separately. Removing a shared registration does not revoke those saved approvals.
+
+All classic relay parents require a valid Apple-anchored signature, nonempty signing publisher
+and exact identifier. This intentionally excludes unsigned/ad-hoc Chromium builds even though
+a Chromium registration is offered. Browser channels do not inherit Chrome/Brave's inspected
+Automation fallback: they need the paired companion and fresh native window mapping. Private,
+unknown, stale, revoked or ambiguous evidence still refuses capture and control. Missing
+extension APIs fail closed; missing MAIN-world MediaSession hook support disables skip actions.
+Safari retains its separate containing-app, signed App Group and Apple platform identity rules.
+
+The implemented list is bounded. Chrome for Testing, Opera GX/developer channels, Vivaldi
+Snapshot, Firefox forks and other Chromium derivatives are not enabled by an engine match.
+Custom browser user-data directories are not accepted as registration paths. Browser policies,
+minimum extension API versions and release extension signing can still prevent installation.
+Live pairing, focus/window mapping, private-mode refusal and media behavior for every row remain
+manual acceptance work; pure tests do not prove those OS/browser behaviors.
+
+Registration evidence:
+
+- [Chromium native-host lookup](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/common/chrome_paths.cc) uses the browser user-data directory plus `NativeMessagingHosts`.
+- [Chromium Mac flavor chart](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/mac/flavors_of_chrome.md) distinguishes side-by-side and historical shared Beta/Dev identities and directories.
+- [Edge native messaging documentation](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging) lists its per-channel macOS host directories.
+- [Mozilla native manifest documentation](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests#macos) specifies its shared macOS host location.
+- [Opera native messaging documentation](https://help.opera.com/en/extensions/message-passing/) specifies Chrome's shared macOS host directory.
+- [Brave channel identity documentation](https://support.brave.app/hc/en-us/articles/360039248271-Group-Policy) identifies Beta and Nightly bundles; [Bitwarden's maintained native integration](https://github.com/bitwarden/clients/blob/main/apps/desktop/src/main/native-messaging.main.ts) explicitly registers Brave channel and Vivaldi directories.
+- [KeePassXC-Browser's maintained integration guide](https://github.com/keepassxreboot/keepassxc-browser/wiki/Troubleshooting-guide#macos) specifies Vivaldi and Arc's macOS host directories.

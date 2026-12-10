@@ -297,3 +297,26 @@ mode and source metadata. Moving/replacing/closing a window, changing profile/ta
 entering a modal/private/protected state or exceeding metadata deadlines must refuse stale
 use. Menus, dialogs and nonstandard panels remain outside the supported document-window
 contract. The automated 128-source fixture does not prove physical OS latency.
+
+## App-control and browser expansion acceptance
+
+These are owner manual cases; automated fixtures do not establish OS acceptance.
+
+1. In VS Code and Cursor, focus a disposable writable source file. Ask for a short edit,
+   caret movement, primary single/double selection and scrolling. Check both the default
+   EditContext configuration and textarea compatibility mode when available. Stop with
+   Escape or mouse movement. Changes of focus, window, account or privacy must stop input.
+2. Repeat with the terminal, debug console, REPL, chat, readonly editor and an embedded
+   webview focused. No text/click command should run there. Save, Run, Find, secondary
+   menus and window/browser shortcuts must not be granted by source-editor authority.
+3. In a synthetic Finder folder, test ordinary list/column selection, arrows and scrolling.
+   Try filename editing, search, dialogs, double-click/open, Enter and context menus. The
+   restricted Hand path must refuse those; confirmed rename chores remain separate.
+4. Check every installed supported browser/channel in Settings → More. Pair profiles
+   separately and test normal/private/changed-window refusal. A family app block must
+   apply to all its channels. Opera/Chrome share their disclosed local connection.
+5. Display capture of ordinary pages with links, headings and landmarks should pass when
+   all source proofs succeed. A password/unknown subtree must refuse or remain black.
+6. Deny Automation to one native music adapter while another is playing. Healthy native
+   playback and browser discovery should remain available with the partial warning.
+   Changed tracks and uncertain controls must never dispatch to another player.

@@ -54,22 +54,23 @@ fn scan(deadline: Instant, mut read: impl FnMut(usize) -> Option<Node>) -> bool 
     content && Instant::now() < deadline
 }
 fn ordinary_subrole(role: &str, subrole: Option<&str>) -> bool {
-    matches!(
-        (role, subrole),
-        (_, None)
-            | ("AXTextField", Some("AXSearchField"))
-            | ("AXRow", Some("AXTableRow" | "AXOutlineRow"))
-            | (
-                "AXButton",
-                Some(
-                    "AXCloseButton"
-                        | "AXMinimizeButton"
-                        | "AXZoomButton"
-                        | "AXToolbarButton"
-                        | "AXFullScreenButton"
+    crate::screen::mac::accessibility_roles::document_group(role, subrole)
+        || matches!(
+            (role, subrole),
+            (_, None)
+                | ("AXTextField", Some("AXSearchField"))
+                | ("AXRow", Some("AXTableRow" | "AXOutlineRow"))
+                | (
+                    "AXButton",
+                    Some(
+                        "AXCloseButton"
+                            | "AXMinimizeButton"
+                            | "AXZoomButton"
+                            | "AXToolbarButton"
+                            | "AXFullScreenButton"
+                    )
                 )
-            )
-    )
+        )
 }
 fn ordinary_role(role: &str) -> bool {
     matches!(
@@ -78,6 +79,14 @@ fn ordinary_role(role: &str) -> bool {
             | "AXSplitGroup"
             | "AXScrollArea"
             | "AXWebArea"
+            // Public AXRoleConstants.h / NSAccessibilityConstants.h roles. AXBrowser,
+            // AXList and AXScrollBar also form the SDK's documented Finder column view.
+            | "AXLink"
+            | "AXHeading"
+            | "AXList"
+            | "AXBrowser"
+            | "AXScrollBar"
+            | "AXRadioGroup"
             | "AXTextArea"
             | "AXTextField"
             | "AXStaticText"
@@ -252,6 +261,108 @@ mod tests {
             children: children.to_vec(),
             belongs: true,
             modal: Some(false),
+        }
+    }
+    fn standard_window(children: &[usize]) -> Node {
+        Node {
+            subrole: Some("AXStandardWindow".into()),
+            ..node("AXWindow", children)
+        }
+    }
+    fn browser_tree(id: usize, secure_role: Option<&str>) -> Node {
+        match id {
+            0 => standard_window(&[1]),
+            1 => node("AXWebArea", &[2, 6]),
+            2 => Node {
+                subrole: Some("AXLandmarkMain".into()),
+                ..node("AXGroup", &[3, 4])
+            },
+            3 => node("AXHeading", &[5]),
+            4 => node("AXLink", &[7]),
+            5 => node("AXStaticText", &[]),
+            6 => node("AXScrollBar", &[8]),
+            7 => node(secure_role.unwrap_or("AXStaticText"), &[]),
+            _ => node("AXValueIndicator", &[]),
+        }
+    }
+    #[test]
+    fn browser_landmarks_headings_links_and_scrollbars_are_fully_scanned() {
+        let future = || Instant::now() + Duration::from_secs(1);
+        assert!(scan(future(), |id| Some(browser_tree(id, None))));
+        assert!(!scan(future(), |id| Some(browser_tree(
+            id,
+            Some("AXSecureTextField")
+        ))));
+        assert!(!scan(future(), |id| {
+            if id == 7 {
+                None
+            } else {
+                Some(browser_tree(id, None))
+            }
+        }));
+        for role in [
+            "AXLink",
+            "AXHeading",
+            "AXGroup",
+            "AXList",
+            "AXBrowser",
+            "AXScrollBar",
+        ] {
+            assert!(
+                !leaf_role(role),
+                "{role} must never omit a potentially secure subtree"
+            );
+        }
+    }
+    #[test]
+    fn standard_finder_column_and_list_hierarchy_includes_scrollbars() {
+        assert!(scan(Instant::now() + Duration::from_secs(1), |id| Some(
+            match id {
+                0 => standard_window(&[1]),
+                1 => node("AXBrowser", &[2]),
+                2 => node("AXScrollArea", &[3, 4]),
+                3 => node("AXScrollBar", &[7]),
+                4 => node("AXList", &[5]),
+                5 => node("AXCell", &[6]),
+                6 => node("AXStaticText", &[]),
+                _ => node("AXValueIndicator", &[]),
+            }
+        )));
+    }
+    #[test]
+    fn semantic_group_subroles_never_authorize_other_roles_or_unknown_subroles() {
+        for subrole in [
+            "AXApplicationGroup",
+            "AXLandmarkMain",
+            "AXLandmarkNavigation",
+            "AXLandmarkBanner",
+            "AXLandmarkComplementary",
+            "AXLandmarkContentInfo",
+            "AXLandmarkRegion",
+            "AXLandmarkSearch",
+            "AXLandmarkForm",
+            "AXDocumentArticle",
+            "AXDocument",
+        ] {
+            assert!(ordinary_subrole("AXGroup", Some(subrole)), "{subrole}");
+            for wrong in [
+                "AXTextField",
+                "AXLink",
+                "AXHeading",
+                "AXImage",
+                "AXScrollBar",
+            ] {
+                assert!(!ordinary_subrole(wrong, Some(subrole)), "{wrong}/{subrole}");
+            }
+        }
+        for subrole in [
+            "AXSecureTextField",
+            "AXApplicationAlert",
+            "AXApplicationDialog",
+            "AXUnknown",
+            "AXLandmarkMain.fake",
+        ] {
+            assert!(!ordinary_subrole("AXGroup", Some(subrole)));
         }
     }
     #[test]

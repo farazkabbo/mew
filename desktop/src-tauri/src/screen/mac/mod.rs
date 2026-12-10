@@ -1,4 +1,5 @@
 //! Native macOS adapters. Pure feature state machines stay in the shared screen modules.
+mod accessibility_roles;
 pub(crate) mod actions;
 pub mod annotate;
 pub mod app_policy;
@@ -16,7 +17,9 @@ pub mod counts;
 pub mod cursor_runtime;
 mod display_policy;
 pub mod drawing;
+mod editor_input;
 mod entry_destination;
+mod finder_input;
 pub mod hand;
 pub(crate) mod hand_policy_ax;
 pub mod handoff_crypto;

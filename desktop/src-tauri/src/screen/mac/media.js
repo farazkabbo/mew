@@ -250,11 +250,6 @@ function run(argv) {
   }
   var approvedMovie = null;
   try {
-    if ((argv[0] === "control" || argv[0] === "read") && argv[1]) {
-      var approval = JSON.parse(argv[1]);
-      if (approval && approval.app === "com.apple.QuickTimePlayerX") approvedMovie = approval;
-    }
-    var all = [];
     var ids = [
       "com.spotify.client",
       "com.apple.Music",
@@ -262,17 +257,18 @@ function run(argv) {
       "org.videolan.vlc",
       "com.apple.QuickTimePlayerX",
     ];
-    for (var i = 0; i < ids.length; i++) {
-      var identity = discover(ids[i]);
-      if (identity) {
-        var track = read(identity);
-        if (track) all.push(track);
-      }
-    }
-    var selected = choose(all);
+    // One read-only provider per bounded native subprocess. Cross-player selection and
+    // permission suspension belong to the native worker, never to scripting state.
+    if (argv[0] !== "read" && argv[0] !== "control") return result({ error: "unavailable" });
+    var expected = argv[0] === "control" ? JSON.parse(argv[1]) : null;
+    var id = expected ? expected.app : argv[1];
+    if (ids.indexOf(id) === -1) return result({ error: "unavailable" });
+    var approval = expected || (argv[2] ? JSON.parse(argv[2]) : null);
+    if (approval && approval.app === "com.apple.QuickTimePlayerX") approvedMovie = approval;
+    var identity = discover(id);
+    var selected = identity ? read(identity) : null;
     if (argv[0] === "read") return result({ now: selected });
     if (argv[0] !== "control") return result({ error: "unavailable" });
-    var expected = JSON.parse(argv[1]);
     if (
       !equal(selected, expected) ||
       selected.track !== expected.track ||
@@ -280,9 +276,8 @@ function run(argv) {
     )
       return result({ error: "changed" });
     if (!equal(selected, discover(selected.app))) return result({ error: "changed" });
-    // Inspecting another player may have blocked on AppleEvents. Re-read the selected
-    // PID's track and playback state after all cross-player discovery, immediately before
-    // issuing the explicit control. Never act on the earlier Spotify snapshot.
+    // Re-read the exact selected PID immediately before the single explicit control.
+    // No unrelated provider is queried, and no failed command is retried.
     var fresh = read(selected);
     if (
       !equal(fresh, selected) ||

@@ -211,3 +211,44 @@ test("revoking expanded capture clears its consent version", async () => {
     0,
   );
 });
+
+test("each supported browser registration is reachable through explicit install/remove actions", async () => {
+  const expected = [
+    "chrome",
+    "chromeBeta",
+    "chromeDev",
+    "chromeCanary",
+    "brave",
+    "braveBeta",
+    "braveNightly",
+    "edge",
+    "edgeBeta",
+    "edgeDev",
+    "edgeCanary",
+    "chromium",
+    "firefox",
+    "opera",
+    "vivaldi",
+    "arc",
+  ];
+  const selector = html.match(/<select id="browser-kind">([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual(
+    [...selector.matchAll(/value="([^"]+)"/g)].map((m) => m[1]),
+    expected,
+  );
+  const { elements, calls } = fixture();
+  await tick();
+  for (const browser of expected) {
+    elements.get("browser-kind").value = browser;
+    for (const [button, action] of [
+      ["browser-install", "install"],
+      ["browser-uninstall", "uninstall"],
+    ]) {
+      await elements.get(button).listeners.click();
+      assert.equal(
+        JSON.stringify(calls.at(-1)),
+        JSON.stringify(["mac_browser_companion", { action: { action, browser } }]),
+      );
+    }
+  }
+});

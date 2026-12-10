@@ -57,6 +57,8 @@ pub(crate) fn authorize(
         && browser.is_some_and(|lease| lease.matches(expected));
     if (app_policy::classify_app(&expected.process.bundle_id)
         != app_policy::AppClass::SupportedNative
+        && !super::super::editor_input::supports_bundle(&expected.process.bundle_id)
+        && !super::super::finder_input::supports_bundle(&expected.process.bundle_id)
         && !browser_valid)
         || app_policy::blocked_app(&expected.process.bundle_id, &config.privacy.blocked_apps)
             .is_some()

@@ -318,9 +318,12 @@ fn relay_browser_identifier(id: &str) -> bool {
         id,
         "com.google.Chrome"
             | "com.google.Chrome.beta"
+            | "com.google.Chrome.dev"
             | "com.google.Chrome.canary"
             | "org.chromium.Chromium"
             | "com.brave.Browser"
+            | "com.brave.Browser.beta"
+            | "com.brave.Browser.nightly"
             | "com.microsoft.edgemac"
             | "com.microsoft.edgemac.Beta"
             | "com.microsoft.edgemac.Dev"
@@ -534,6 +537,21 @@ mod tests {
         assert!(!same_publisher(None, None, false));
         assert!(same_publisher(None, None, true));
         assert!(!same_publisher(Some("TEAM"), None, true));
+    }
+    #[test]
+    fn companion_channels_require_exact_browser_identity() {
+        for id in [
+            "com.google.Chrome.dev",
+            "com.brave.Browser.beta",
+            "com.brave.Browser.nightly",
+            "com.vivaldi.Vivaldi",
+            "com.operasoftware.Opera",
+            "company.thebrowser.Browser",
+        ] {
+            assert!(relay_browser_identifier(id));
+            assert!(!relay_browser_identifier(&format!("{id}.fake")));
+        }
+        assert!(!relay_browser_identifier("com.google.chrome.for.testing"));
     }
     #[test]
     fn only_exact_browser_code_identifiers_are_eligible() {
