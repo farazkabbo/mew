@@ -1,4 +1,7 @@
-# Remaining Mac features: implementation and approval record
+# Remaining Mac features: December 5 checkpoint
+
+The approved December 10 display implementation supersedes the pending-capture section below.
+See [the current review](MAC_CAPTURE_2026-12-10.md).
 
 The owner excluded manual Mac testing and Apple Developer/team setup from this pass. Main
 `52c6e66` is already included. This record does not claim every Windows app/OS service has an
@@ -47,20 +50,12 @@ Regression evidence:
 No real capture, native input, browser profile/settings change, paid model calls or Apple team
 setup was performed in this pass.
 
-## Display expansion awaiting approval
+## Display expansion follow-up
 
-Automatic approval review rejected the proposed change from four/one-per-process display
-sources to up to 128 independently verified windows, describing it as a high-risk broadening
-of capture authorization across security-sensitive components. That production change was
-not applied. The current display limits remain.
-
-The proposed metadata-only per-window tree implementation is preserved in
-[the source draft](superpowers/proposals/2026-12-05-window-privacy.rs.txt) and
-[initial helper/regression patch](superpowers/proposals/2026-12-05-window-privacy-tests.patch).
-Three synthetic tree-policy tests passed: ordinary descendants, secure/unknown descendants,
-and wrong-window/cycle/depth/timeout/oversized-tree refusals. This is not installed-OS evidence.
-The draft was isolated from production rather than leaving unused or failing code in the app.
-An explicit owner approval question remains pending before applying the wider capture policy.
+Automatic review initially rejected the 128-source expansion. The owner approved it on
+2026-12-06; it is implemented and reviewed in [the December 10 record](MAC_CAPTURE_2026-12-10.md).
+The prototype was replaced by the production per-window privacy module and source-specific
+pipeline checks. Existing users renew local consent before the expanded scope is enabled.
 
 ## Public API boundary
 

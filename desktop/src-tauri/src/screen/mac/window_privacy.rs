@@ -8,10 +8,12 @@ struct Node {
     subrole: Option<String>,
     children: Vec<usize>,
     belongs: bool,
+    modal: Option<bool>,
 }
 fn scan(deadline: Instant, mut read: impl FnMut(usize) -> Option<Node>) -> bool {
     let mut pending = vec![(0, 0)];
     let mut seen = HashSet::new();
+    let mut content = false;
     while let Some((id, depth)) = pending.pop() {
         if Instant::now() >= deadline
             || depth > MAX_DEPTH
@@ -30,29 +32,44 @@ fn scan(deadline: Instant, mut read: impl FnMut(usize) -> Option<Node>) -> bool 
             return false;
         }
         let ordinary = if depth == 0 {
-            node.role == "AXWindow" && node.subrole.as_deref() == Some("AXStandardWindow")
+            node.role == "AXWindow"
+                && node.subrole.as_deref() == Some("AXStandardWindow")
+                && node.modal == Some(false)
+                && !node.children.is_empty()
         } else {
-            ordinary_role(&node.role)
-                && node.subrole.as_deref().is_none_or(|s| {
-                    matches!(
-                        s,
-                        "AXSearchField"
-                            | "AXCloseButton"
-                            | "AXMinimizeButton"
-                            | "AXZoomButton"
-                            | "AXToolbarButton"
-                            | "AXFullScreenButton"
-                            | "AXTableRow"
-                            | "AXOutlineRow"
-                    )
-                })
+            ordinary_role(&node.role) && ordinary_subrole(&node.role, node.subrole.as_deref())
         };
+        if matches!(node.role.as_str(), "AXWebArea" | "AXScrollArea") && node.children.is_empty() {
+            return false;
+        }
+        content |= matches!(
+            node.role.as_str(),
+            "AXTextArea" | "AXTextField" | "AXStaticText" | "AXImage" | "AXCell"
+        );
         if !ordinary || pending.len() + seen.len() + node.children.len() > MAX_NODES {
             return false;
         }
         pending.extend(node.children.into_iter().map(|child| (child, depth + 1)));
     }
-    Instant::now() < deadline
+    content && Instant::now() < deadline
+}
+fn ordinary_subrole(role: &str, subrole: Option<&str>) -> bool {
+    matches!(
+        (role, subrole),
+        (_, None)
+            | ("AXTextField", Some("AXSearchField"))
+            | ("AXRow", Some("AXTableRow" | "AXOutlineRow"))
+            | (
+                "AXButton",
+                Some(
+                    "AXCloseButton"
+                        | "AXMinimizeButton"
+                        | "AXZoomButton"
+                        | "AXToolbarButton"
+                        | "AXFullScreenButton"
+                )
+            )
+    )
 }
 fn ordinary_role(role: &str) -> bool {
     matches!(
@@ -85,21 +102,21 @@ fn ordinary_role(role: &str) -> bool {
             | "AXValueIndicator"
     )
 }
-fn container(role: &str) -> bool {
+/// Explicit atomic roles may omit children only with AttributeUnsupported. Structural and
+/// composite controls (including web areas and combo boxes) require a real child array.
+fn leaf_role(role: &str) -> bool {
     matches!(
         role,
-        "AXWindow"
-            | "AXGroup"
-            | "AXSplitGroup"
-            | "AXScrollArea"
-            | "AXWebArea"
-            | "AXTable"
-            | "AXOutline"
-            | "AXRow"
-            | "AXColumn"
-            | "AXCell"
-            | "AXToolbar"
-            | "AXTabGroup"
+        "AXTextArea"
+            | "AXTextField"
+            | "AXStaticText"
+            | "AXButton"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXSlider"
+            | "AXImage"
+            | "AXProgressIndicator"
+            | "AXValueIndicator"
     )
 }
 use crate::screen::mac::{hand_policy_ax as ax, pipeline::Target, privacy, target::Rect};
@@ -114,6 +131,11 @@ fn select_window(app: &ax::Owned, target: &Target, deadline: Instant) -> Option<
     for window in windows {
         if !ax::element(window.0, target.process.pid) {
             return None;
+        }
+        // Only positively minimized siblings may be skipped; missing or malformed state
+        // cannot hide a possible match to the visible CG target.
+        if ax::boolean(ax::attr(window.0, "AXMinimized", deadline)?.0)? {
+            continue;
         }
         if bounds(&window, deadline)? == target.quartz_points {
             if matched.is_some() {
@@ -158,6 +180,7 @@ fn checked(target: &Target, deadline: Instant) -> Option<bool> {
                 subrole,
                 children: vec![],
                 belongs: true,
+                modal: None,
             });
         }
         let belongs = if id == 0 {
@@ -168,9 +191,14 @@ fn checked(target: &Target, deadline: Instant) -> Option<bool> {
         if !belongs {
             return None;
         }
+        let modal = if id == 0 {
+            Some(ax::boolean(ax::attr(element.0, "AXModal", deadline)?.0)?)
+        } else {
+            None
+        };
         let children = match ax::optional_attr(element.0, "AXChildren", deadline)? {
             Some(v) => ax::array(v.0, MAX_NODES)?,
-            None if !container(&role) => vec![],
+            None if leaf_role(&role) => vec![],
             None => return None,
         };
         let mut ids = Vec::new();
@@ -193,6 +221,7 @@ fn checked(target: &Target, deadline: Instant) -> Option<bool> {
             subrole,
             children: ids,
             belongs,
+            modal,
         })
     });
     if !ordinary {
@@ -202,6 +231,8 @@ fn checked(target: &Target, deadline: Instant) -> Option<bool> {
     Some(
         ax::equal(&fresh, &nodes[0])
             && bounds(&fresh, deadline)? == target.quartz_points
+            && !ax::boolean(ax::attr(fresh.0, "AXModal", deadline)?.0)?
+            && !ax::boolean(ax::attr(fresh.0, "AXMinimized", deadline)?.0)?
             && ax::string(ax::attr(fresh.0, "AXRole", deadline)?.0)? == "AXWindow"
             && ax::string(ax::attr(fresh.0, "AXSubrole", deadline)?.0)? == "AXStandardWindow"
             && privacy::process_identity(target.process.pid).as_ref() == Some(&target.process)
@@ -220,6 +251,7 @@ mod tests {
             subrole: None,
             children: children.to_vec(),
             belongs: true,
+            modal: Some(false),
         }
     }
     #[test]
@@ -247,6 +279,101 @@ mod tests {
             )));
         }
     }
+    #[test]
+    fn rejects_incompatible_subroles_even_when_each_constant_is_known() {
+        for (role, subrole) in [
+            ("AXTextField", "AXCloseButton"),
+            ("AXTextArea", "AXTableRow"),
+            ("AXRow", "AXSearchField"),
+        ] {
+            assert!(!scan(Instant::now() + Duration::from_secs(1), |id| Some(
+                if id == 0 {
+                    Node {
+                        subrole: Some("AXStandardWindow".into()),
+                        ..node("AXWindow", &[1, 2])
+                    }
+                } else if id == 1 {
+                    node("AXTextArea", &[])
+                } else {
+                    Node {
+                        subrole: Some(subrole.into()),
+                        ..node(role, &[])
+                    }
+                }
+            )));
+        }
+    }
+
+    #[test]
+    fn modal_missing_or_opaque_content_never_establishes_window_privacy() {
+        for modal in [None, Some(true)] {
+            assert!(!scan(Instant::now() + Duration::from_secs(1), |id| Some(
+                if id == 0 {
+                    Node {
+                        modal,
+                        subrole: Some("AXStandardWindow".into()),
+                        ..node("AXWindow", &[1])
+                    }
+                } else {
+                    node("AXTextArea", &[])
+                }
+            )));
+        }
+        assert!(!scan(Instant::now() + Duration::from_secs(1), |_| Some(
+            Node {
+                subrole: Some("AXStandardWindow".into()),
+                ..node("AXWindow", &[])
+            }
+        )));
+        for empty in ["AXWebArea", "AXScrollArea"] {
+            assert!(!scan(Instant::now() + Duration::from_secs(1), |id| Some(
+                if id == 0 {
+                    Node {
+                        subrole: Some("AXStandardWindow".into()),
+                        ..node("AXWindow", &[1, 2])
+                    }
+                } else if id == 1 {
+                    node("AXTextArea", &[])
+                } else {
+                    node(empty, &[])
+                }
+            )));
+        }
+    }
+    #[test]
+    fn secure_subrole_and_changed_window_refuse_even_with_ordinary_siblings() {
+        for variant in 0..2 {
+            assert!(!scan(Instant::now() + Duration::from_secs(1), |id| Some(
+                match id {
+                    0 => Node {
+                        subrole: Some("AXStandardWindow".into()),
+                        ..node("AXWindow", &[1, 2])
+                    },
+                    1 => node("AXTextArea", &[]),
+                    _ => Node {
+                        belongs: variant == 0,
+                        subrole: (variant == 0).then(|| "AXSecureTextField".into()),
+                        ..node("AXTextField", &[])
+                    },
+                }
+            )));
+        }
+    }
+    #[test]
+    fn deadline_expiring_during_a_read_stops_remaining_metadata() {
+        let deadline = Instant::now() + Duration::from_millis(10);
+        let mut reads = 0;
+        assert!(!scan(deadline, |_| {
+            reads += 1;
+            std::thread::sleep(Duration::from_millis(20));
+            Some(Node {
+                subrole: Some("AXStandardWindow".into()),
+                ..node("AXWindow", &[1])
+            })
+        }));
+        assert!(reads <= 1);
+    }
+
     #[test]
     fn refuses_unreadable_wrong_window_cycles_depth_and_timeout() {
         let future = || Instant::now() + Duration::from_secs(1);

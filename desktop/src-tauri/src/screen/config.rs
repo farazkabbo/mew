@@ -106,6 +106,10 @@ pub struct Privacy {
     /// Omitted while false so unchanged settings remain readable by older installed clients.
     #[serde(skip_serializing_if = "is_false")]
     pub mac_multi_window: bool,
+    /// Renewed local consent for the expanded per-window display policy. Old bool-only
+    /// approvals never authorize the larger scope; unknown future versions also refuse.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub mac_window_consent_version: u8,
     /// Don't look or listen during calls and screen recordings (on by default, brief §7.10).
     pub pause_during_calls: bool,
     /// Let screen shares and recordings see Neb's overlays (off by default: they stay out). Neb's
@@ -114,6 +118,11 @@ pub struct Privacy {
     /// Neb's hand: Neb may click, scroll and press keys for the student when they ask it to
     /// (off by default; `screen_hand.rs`).
     pub let_neb_click: bool,
+}
+
+pub const MAC_WINDOW_CONSENT_VERSION: u8 = 1;
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
 fn is_false(value: &bool) -> bool {
@@ -127,6 +136,7 @@ impl Default for Privacy {
             redaction: RedactionRules::default(),
             ask_scope: CaptureScope::default(),
             mac_multi_window: false,
+            mac_window_consent_version: 0,
             pause_during_calls: true,
             show_in_captures: false,
             let_neb_click: false,
@@ -135,6 +145,10 @@ impl Default for Privacy {
 }
 
 impl Privacy {
+    pub fn expanded_windows_on(&self) -> bool {
+        self.mac_multi_window && self.mac_window_consent_version == MAC_WINDOW_CONSENT_VERSION
+    }
+
     /// Checks and cleans settings coming from the settings page or the file.
     pub fn normalized(self) -> Result<Self, String> {
         Ok(Self {
@@ -255,6 +269,28 @@ pub fn save(path: &Path, config: &ScreenConfig) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_windows_require_current_explicit_consent_and_preserve_old_defaults() {
+        let mut privacy = Privacy::default();
+        assert!(!privacy.expanded_windows_on());
+        assert!(serde_json::to_value(&privacy)
+            .unwrap()
+            .get("macWindowConsentVersion")
+            .is_none());
+        privacy.mac_multi_window = true;
+        assert!(
+            !privacy.expanded_windows_on(),
+            "old four-window approval cannot widen silently"
+        );
+        privacy.mac_window_consent_version = MAC_WINDOW_CONSENT_VERSION;
+        assert!(privacy.expanded_windows_on());
+        privacy.mac_window_consent_version = u8::MAX;
+        assert!(!privacy.expanded_windows_on());
+        privacy.mac_window_consent_version = MAC_WINDOW_CONSENT_VERSION;
+        privacy.mac_multi_window = false;
+        assert!(!privacy.expanded_windows_on());
+    }
 
     #[test]
     fn multiple_mac_windows_require_explicit_new_consent_and_roundtrip() {

@@ -94,6 +94,8 @@ pub enum Evidence {
 pub enum Checkpoint {
     BeforeCapture,
     NativeBoundary,
+    /// Fresh policy for exactly one independently approved display source.
+    DuringSourceCapture(u32),
     AfterCapture,
     AfterOcr,
     AfterRedaction,
@@ -157,7 +159,7 @@ pub trait Service {
         &mut self,
         target: &Target,
         monitor: Option<&Monitor>,
-        guard: &mut dyn FnMut() -> bool,
+        guard: &mut dyn FnMut(&Target) -> bool,
     ) -> Result<Pixels, capture::Error>;
     fn recognize(&mut self, pixels: &Pixels) -> Result<Vec<OcrLine>, capture::Error>;
     fn encode(&mut self, redacted: &Pixels) -> Result<SecretBytes, capture::Error>;
@@ -169,7 +171,7 @@ impl Service for NativeService {
         &mut self,
         target: &Target,
         monitor: Option<&Monitor>,
-        guard: &mut dyn FnMut() -> bool,
+        guard: &mut dyn FnMut(&Target) -> bool,
     ) -> Result<Pixels, capture::Error> {
         if let Some(monitor) = monitor {
             return display_composite::capture(
@@ -195,7 +197,7 @@ impl Service for NativeService {
                 pid: target.process.pid,
                 bounds: target.quartz_points,
             },
-            guard,
+            &mut || guard(target),
         )
     }
 
@@ -235,7 +237,7 @@ fn compose_monitor(source: Pixels, window: Rect, bounds: Rect) -> Result<Pixels,
         &primary,
         &monitor,
         &monitor.approved,
-        &mut || true,
+        &mut |_| true,
         |_, _| source.take().ok_or(capture::Error::Invalid),
     )
 }
@@ -540,12 +542,28 @@ where
     };
     gate.check(Checkpoint::BeforeCapture)?;
     let mut guard_error = None;
-    let captured = service.capture(&request.target, request.monitor.as_ref(), &mut || {
+    let captured = service.capture(&request.target, request.monitor.as_ref(), &mut |source| {
         // Once denied, this acquisition cannot become authorized by a later callback.
         if guard_error.is_some() {
             return false;
         }
-        match gate.check(Checkpoint::NativeBoundary) {
+        // Native service callbacks cannot mint or substitute source identity. Require the
+        // entire immutable target, including process launch and bounds, before sampling.
+        let approved = source == &request.target
+            || request
+                .monitor
+                .as_ref()
+                .is_some_and(|monitor| monitor.approved.contains(source));
+        if !approved {
+            guard_error = Some(Error::StalePolicy);
+            return false;
+        }
+        let checkpoint = if request.monitor.is_some() {
+            Checkpoint::DuringSourceCapture(source.window_id)
+        } else {
+            Checkpoint::NativeBoundary
+        };
+        match gate.check(checkpoint) {
             Ok(()) => true,
             Err(error) => {
                 guard_error = Some(error);
@@ -707,12 +725,12 @@ mod tests {
     impl Service for Fake {
         fn capture(
             &mut self,
-            _: &Target,
+            target: &Target,
             _: Option<&Monitor>,
-            guard: &mut dyn FnMut() -> bool,
+            guard: &mut dyn FnMut(&Target) -> bool,
         ) -> Result<Pixels, capture::Error> {
             self.events.borrow_mut().push("capture");
-            if !guard() || !guard() {
+            if !guard(target) || !guard(target) {
                 return Err(capture::Error::Cancelled);
             }
             Ok(Pixels {
@@ -779,6 +797,7 @@ mod tests {
         match stage {
             Checkpoint::BeforeCapture => "before",
             Checkpoint::NativeBoundary => "native",
+            Checkpoint::DuringSourceCapture(_) => "source",
             Checkpoint::AfterCapture => "after_capture",
             Checkpoint::AfterOcr => "after_ocr",
             Checkpoint::AfterRedaction => "after_redaction",
@@ -1149,6 +1168,137 @@ mod tests {
         });
         r
     }
+    struct Composing {
+        captured: Vec<u32>,
+        ocr: usize,
+        encoded: usize,
+    }
+    impl Service for Composing {
+        fn capture(
+            &mut self,
+            target: &Target,
+            monitor: Option<&Monitor>,
+            guard: &mut dyn FnMut(&Target) -> bool,
+        ) -> Result<Pixels, capture::Error> {
+            let monitor = monitor.unwrap();
+            display_composite::capture(
+                target,
+                monitor,
+                &monitor.approved,
+                guard,
+                |source, guard| {
+                    if !guard() || !guard() {
+                        return Err(capture::Error::Cancelled);
+                    }
+                    self.captured.push(source.window_id);
+                    Ok(Pixels {
+                        width: 2,
+                        height: 2,
+                        channels: 4,
+                        data: SecretBytes::from_vec(vec![255; 16]),
+                    })
+                },
+            )
+        }
+        fn recognize(&mut self, _: &Pixels) -> Result<Vec<OcrLine>, capture::Error> {
+            self.ocr += 1;
+            Ok(vec![])
+        }
+        fn encode(&mut self, _: &Pixels) -> Result<SecretBytes, capture::Error> {
+            self.encoded += 1;
+            Ok(SecretBytes::from_vec(vec![0xff, 0xd8, 1, 0xff, 0xd9]))
+        }
+    }
+    fn composing_request(count: u32) -> Request {
+        let mut request = request();
+        request.target.quartz_points = Rect::new(-300., 200., 2., 2.).unwrap();
+        let approved = (0..count)
+            .map(|index| {
+                let mut source = request.target.clone();
+                source.window_id += index;
+                source.quartz_points.x += f64::from(index) * 2.;
+                source
+            })
+            .collect::<Vec<_>>();
+        request.monitor = Some(Monitor {
+            id: 1,
+            bounds: Rect::new(-300., 200., f64::from(count) * 2., 2.).unwrap(),
+            windows: approved
+                .iter()
+                .map(|source| VisibleWindow {
+                    id: source.window_id,
+                    pid: source.process.pid,
+                    bounds: source.quartz_points,
+                    layer: 0,
+                })
+                .collect(),
+            approved,
+        });
+        request
+    }
+    #[test]
+    fn source_capture_guards_scale_per_window_and_cancel_before_ocr() {
+        for count in [4, 8, 128] {
+            let request = composing_request(count);
+            let mut service = Composing {
+                captured: vec![],
+                ocr: 0,
+                encoded: 0,
+            };
+            let mut stages = Vec::new();
+            let mut serial = 0;
+            run(
+                &mut service,
+                &request,
+                &AtomicU64::new(7),
+                &mut |request, stage| {
+                    stages.push(format!("{stage:?}"));
+                    serial += 1;
+                    Ok(proof(request, serial))
+                },
+            )
+            .unwrap();
+            assert!(!stages.iter().any(|stage|stage=="NativeBoundary"), "monitor acquisition must identify the source instead of rerunning the full batch sampler");
+            let source_stages = stages
+                .iter()
+                .filter(|stage| stage.starts_with("DuringSourceCapture("))
+                .count();
+            assert_eq!(
+                stages.len() - source_stages,
+                6,
+                "full policy checkpoints stay constant as sources increase"
+            );
+            for source in &request.monitor.as_ref().unwrap().approved {
+                assert!(stages
+                    .iter()
+                    .any(|stage| stage == &format!("DuringSourceCapture({})", source.window_id)));
+            }
+            assert_eq!(service.captured.len(), count as usize);
+            assert_eq!((service.ocr, service.encoded), (1, 1));
+        }
+        let request = composing_request(8);
+        let mut service = Composing {
+            captured: vec![],
+            ocr: 0,
+            encoded: 0,
+        };
+        let mut serial = 0;
+        let result = run(
+            &mut service,
+            &request,
+            &AtomicU64::new(7),
+            &mut |request, stage| {
+                serial += 1;
+                if format!("{stage:?}") == "DuringSourceCapture(105)" {
+                    return Err(Error::ProtectedFocus);
+                }
+                Ok(proof(request, serial))
+            },
+        );
+        assert!(matches!(result, Err(Error::ProtectedFocus)));
+        assert!(!service.captured.contains(&105));
+        assert_eq!((service.ocr, service.encoded), (0, 0));
+    }
     #[test]
     fn monitor_masks_all_outside_context_and_front_occluders_before_ocr() {
         let req = monitor_request();
@@ -1181,7 +1331,7 @@ mod tests {
     #[test]
     fn monitor_inventory_reordering_replacement_or_geometry_race_never_delivers() {
         for stage in [
-            Checkpoint::NativeBoundary,
+            Checkpoint::DuringSourceCapture(99),
             Checkpoint::AfterCapture,
             Checkpoint::AfterOcr,
             Checkpoint::BeforeDelivery,
@@ -1219,7 +1369,7 @@ mod tests {
     #[test]
     fn every_included_background_identity_is_bound_through_delivery() {
         for stage in [
-            Checkpoint::NativeBoundary,
+            Checkpoint::DuringSourceCapture(99),
             Checkpoint::AfterCapture,
             Checkpoint::AfterOcr,
             Checkpoint::BeforeDelivery,

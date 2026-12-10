@@ -1,6 +1,6 @@
 # Windows and Mac desktop feature ledger
 
-Updated 2026-12-05. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
+Updated 2026-12-10. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
 
 This ledger records reachable implementation, not a claim that synthetic tests establish real macOS acceptance. Follow [the manual testing guide](../desktop/MAC_TESTING.md) on the packaged build. Historical foundation-only audits are available in Git history; their “unavailable” statuses do not describe the new implementation.
 
@@ -14,7 +14,7 @@ Paths below are relative to `desktop/src-tauri/src/screen/` unless noted otherwi
 | Consent, privacy settings, pause and onboarding                         | `mac/settings.rs`, `settings_account.rs`, `mac/runtime.rs`, bundled `mac-screen-settings.*`; one Settings window with five local and eight hosted account pages. Only the exact local webview has native capabilities. Hosted page onboarding can open settings but cannot alter local privacy. |
 | Global voice/tool/summon gestures                                       | `desktop/src-tauri/src/mac_shortcut.rs`; Control+Shift+N, Control+Shift+Space, Control+Shift+I; Escape cancellation and registration status.                                                                                                                                                    |
 | Window capture, indicator, OCR, local redaction, cancellation           | `mac/capture_session.rs`, `capture_session_binding.rs`, `pipeline.rs`, `capture.rs`, `indicator.rs`; native Swift bridges. Native intent/target/permissions/privacy are checked before pixels and before use.                                                                                   |
-| Display scope and protected areas                                       | `mac/display_policy.rs`, `display_composite.rs`, `pipeline.rs`: default foreground-only; separate opt-in permits up to four independently verified sources on a black display canvas. Unknown/private/blocked windows remain black.                                                             |
+| Display scope and protected areas                                       | `mac/display_policy.rs`, `display_composite.rs`, `pipeline.rs`: default foreground-only; separate opt-in permits up to 128 independently verified standard windows on a black display canvas. Unknown/private/blocked windows remain black.                                                     |
 | Private windows, password fields, app blocklist and call pause          | `mac/privacy.rs`, `app_policy.rs`, `browser_mode_native.rs`, `call_signals.*`; exact process launch/window binding, known public AX contracts and bounded evidence. Unknown is refusal.                                                                                                         |
 | Authenticated ask, model intent, streamed answers and errors            | `mac/ask.rs`, `service_call.rs`, existing device credentials; shared `intent.rs`, `protocol.rs`, main-page voice bridge and server routes. Requests and delivery bind the originating account/generation.                                                                                       |
 | Tutor ink, Save pill, source changes and re-placement                   | `mac/annotate.rs`, `annotate_watch.rs`; shared `ink.rs`, OCR anchors and reanchor protocol. Fresh source/ACK checks; no OCR words enter the renderer.                                                                                                                                           |
@@ -42,7 +42,7 @@ The Windows modules remain Windows-gated because they contain Win32/WinRT implem
 - Native coordinate spaces use Quartz points, display backing pixels and image-local OCR pixels explicitly. No global Windows physical-pixel coordinate assumption is reused for panel placement.
 - Positive native producer/AX-role contracts cover the implemented known document applications. Chrome/Brave mode comes from their inspected public scripting dictionaries, bound to the native window; other browsers/private/unknown states remain refusals. This is a real support boundary, not evidence that every app/browser works.
 - Known-call/microphone checks are limited evidence. They do not establish universal absence of recording/sharing. Overlay visibility in external recordings is explicitly disclosed and opt-in.
-- Display capture defaults to the foreground window. A separate default-off option includes up to four verified sources, one AX-focused window per process; supported native document apps and inspected Chrome/Brave backgrounds can contribute; previously foreground-mapped paired browsers also qualify after fresh account/profile/native-window checks. Other contexts stay black. This remains narrower than unrestricted Windows monitor capture.
+- Display capture defaults to the foreground window. A separate default-off option, with renewed versioned consent, includes up to 128 independently checked standard windows, including several from one process; supported native document apps and inspected Chrome/Brave backgrounds can contribute; previously foreground-mapped paired browsers also qualify after fresh account/profile/native-window checks. Other contexts stay black. This remains narrower than unrestricted Windows monitor capture.
 - Input sampling, AX names, content notifications, focus/Spaces/mixed-display behavior, microphone lifecycle and actual input delivery require installed-app testing. Unsupported notifications have a conservative visible-ink timeout.
 - Player controls depend on public scripting/AX evidence. Native Spotify, Music, TV, VLC, QuickTime and permitted website media through approved Chromium/Firefox companion profiles are implemented, alongside the legacy verified YouTube adapter. Private, ambiguous, unsupported or changed sources can refuse. Artwork can be absent.
 - Metadata that cannot be safely resolved is omitted. Public release signing/notarization, real signed updates, Windows native build/runtime and paid-provider integration are not established by the local synthetic suite.
@@ -124,7 +124,7 @@ See [the closeout review](MAC_REVIEW_2026-12-02.md) for scope and verification, 
 - **Explicit additional capture consent:** `privacy.macMultiWindow` defaults false and is
   omitted from serialized settings while false. Choosing Display alone does not expand old
   consent. Enable the separate local Privacy checkbox and Save to include other verified windows.
-- **Per-source capture:** at most four sources are captured independently through the existing
+- **Per-source capture (initially four; expanded on 2026-12-10):** approved sources are captured independently through the existing
   ScreenCaptureKit window bridge, then composed in native z-order. Transparent pixels use black
   backing. Unknown occluders, fractional edges and outside areas stay black before OCR/redaction.
 - **Fresh ownership:** the ordered native inventory and full approved PID/launch/window/bounds
@@ -158,7 +158,7 @@ See [the continuation review](MAC_REVIEW_2026-12-03.md) and
 - **Installed apps:** Hand now searches system and user Applications folders plus bounded organizational subfolders. Exact bundle/display aliases are matched case-insensitively; duplicate names, unsafe tools, invalid bundles, symlinks, root escapes and cancellation refuse. Metadata enumeration uses cheap local cancellation; full native source/account authorization and metadata are rechecked before opening.
 - **Shortcut guidance:** the shared Shortcuts page now documents the Mac island, held voice, cancellation and card keys alongside native registration-failure alternatives. Windows help remains present.
 
-These changes do **not** remove the native producer allowlist, the four-source/one-focused-window-per-process display policy, or the external-recorder visibility limitation. These are separate support boundaries; the first two are implementation constraints, not macOS prohibitions. The installed Spotify/Music/TV public dictionaries expose skip commands without Windows-style dynamic enabled flags; the adapters preserve the real commands without inventing state. Generic cross-app native media enumeration remains unsupported. Safari now has a separate authenticated native transport and real containing-extension packaging: see [the implementation and acceptance evidence](MAC_SAFARI_FEASIBILITY.md). Compilation and synthetic tests do not establish installed Safari acceptance.
+The native producer allowlist and external-recorder visibility limitation remain. The former four-source/one-focused-window-per-process restriction was removed by the approved 2026-12-10 implementation. Bounded inventories, deadlines and nonstandard/modal-window refusals remain explicit support boundaries. The installed Spotify/Music/TV public dictionaries expose skip commands without Windows-style dynamic enabled flags; the adapters preserve the real commands without inventing state. Generic cross-app native media enumeration remains unsupported. Safari now has a separate authenticated native transport and real containing-extension packaging: see [the implementation and acceptance evidence](MAC_SAFARI_FEASIBILITY.md). Compilation and synthetic tests do not establish installed Safari acceptance.
 
 ## Main safety sync (2026-12-05)
 
@@ -184,13 +184,37 @@ installation remain manual acceptance cases in [the test guide](../desktop/MAC_T
 - VS Code, Cursor, IntelliJ IDEA CE and Xcode have explicit **capture-only** producer contracts.
   Their native input remains restricted because an IDE's embedded terminal must not inherit
   document typing authority. Existing blocked-app settings also honor their platform aliases.
-- The four-source/one-window-per-app display expansion is **not applied**. Automatic approval
-  review rejected the proposed 128-window authorization broadening. The metadata-only proof
-  draft and three passing synthetic tree tests are preserved under `superpowers/proposals`;
-  explicit owner approval is pending. Existing production display limits remain.
+- The owner approved the display expansion on 2026-12-06. The 2026-12-10 implementation
+  replaces the four/one-per-process limit with up to 128 separately proved standard windows.
+  Legacy boolean-only consent does not enable it: the local settings require renewed consent.
 - No public Windows-style foreign native-media-session adapter was established by Apple's
   documented Now Playing API. Native players keep explicit public adapters; private MediaRemote
   APIs and invented dynamic skip flags are not used.
 
 See [the implementation/review record](MAC_REMAINING_2026-12-05.md) for the exact validation and
 approval boundary. Manual testing and Apple team setup are excluded from this workstream.
+
+## Approved display expansion (2026-12-10)
+
+Additional sources receive their own metadata-only AX window-tree proof, independently bound
+to the exact live process launch, unique AX/CG geometry and CG window ID. Modal, minimized,
+protected, malformed, empty/opaque, ambiguous or timed-out sources refuse. Ordinary sibling
+windows can contribute even when another window in the same process cannot. The original
+foreground source retains its existing focused-field proof; this does not claim identical
+whole-tree checks for that unchanged primary path.
+
+Capture callbacks check the exact source being acquired instead of rescanning every AX tree
+for every source. Full-batch checks still run before composition and after acquisition, OCR,
+redaction and delivery. Both the full ordered visible-window inventory and native permissions,
+consent, calls, account/session and indicator checks remain in force. Unknown regions are
+composed black; raw unrestricted monitor pixels are never acquired.
+
+Chrome/Brave normal/private evidence now selects the exact unique browser window and then
+uses its stable browser ID, including non-first windows. Source title/URL attribution repeats
+the same window and active-tab identity before/after, with no index-one fallback. Paired
+browser evidence still requires the exact approved account/profile/window/tab/document.
+
+The 128-source ceiling is a resource bound, not a promise that every application can be
+inspected within the fixed time budgets. Unsupported producers, dialogs/panels, lazy or
+incomplete AX trees and ambiguous/private contexts remain refused or black. See
+[implementation and review evidence](MAC_CAPTURE_2026-12-10.md).

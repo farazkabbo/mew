@@ -89,10 +89,29 @@ pub(crate) fn attr(value: Cf, name: &str, deadline: Instant) -> Option<Owned> {
 }
 /// Explicit optional-subrole absence is distinct from a failed or late AX read.
 fn optional_subrole(value: Cf, deadline: Instant) -> Option<Option<String>> {
+    match optional_attr(value, "AXSubrole", deadline)? {
+        Some(value) => Some(Some(string(value.0)?)),
+        None => Some(None),
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+enum AttributeRead {
+    Value,
+    Absent,
+    Unavailable,
+}
+fn attribute_read(status: i32, has_value: bool) -> AttributeRead {
+    match (status, has_value) {
+        (0, true) => AttributeRead::Value,
+        (-25205, false) => AttributeRead::Absent,
+        _ => AttributeRead::Unavailable,
+    }
+}
+// Keep explicit unsupported distinct from malformed, missing and timed-out metadata.
+pub(crate) fn optional_attr(value: Cf, name: &str, deadline: Instant) -> Option<Option<Owned>> {
     if Instant::now() >= deadline {
         return None;
     }
-    let name = b"AXSubrole";
     let key = Owned::new(unsafe {
         CFStringCreateWithBytes(
             std::ptr::null(),
@@ -108,13 +127,29 @@ fn optional_subrole(value: Cf, deadline: Instant) -> Option<Option<String>> {
     if Instant::now() >= deadline {
         return None;
     }
-    if status == -25205 && owned.is_none() {
-        return Some(None);
+    match attribute_read(status, owned.is_some()) {
+        AttributeRead::Value => owned.map(Some),
+        AttributeRead::Absent => Some(None),
+        AttributeRead::Unavailable => None,
     }
-    if status != 0 {
+}
+pub(crate) fn array(value: Cf, max: usize) -> Option<Vec<Owned>> {
+    if value.is_null() || unsafe { CFGetTypeID(value) != CFArrayGetTypeID() } {
         return None;
     }
-    Some(Some(string(owned?.0)?))
+    let n = usize::try_from(unsafe { CFArrayGetCount(value) }).ok()?;
+    if n > max {
+        return None;
+    }
+    (0..n)
+        .map(|i| retain_slot(unsafe { CFArrayGetValueAtIndex(value, i as isize) }))
+        .collect()
+}
+fn retain_slot(value: Cf) -> Option<Owned> {
+    if value.is_null() {
+        return None;
+    }
+    Owned::new(unsafe { CFRetain(value) })
 }
 pub(crate) fn string(value: Cf) -> Option<String> {
     string_bounded(value, 256)
@@ -465,5 +500,27 @@ mod input_policy_tests {
             true,
             &Action::Text("Hello\n".into())
         ));
+    }
+}
+
+#[cfg(test)]
+mod attribute_boundary_tests {
+    use super::*;
+    #[test]
+    fn missing_failed_or_malformed_metadata_is_never_optional_absence() {
+        assert_eq!(attribute_read(0, true), AttributeRead::Value);
+        assert_eq!(attribute_read(-25205, false), AttributeRead::Absent);
+        for (status, present) in [
+            (0, false),
+            (-25205, true),
+            (-25204, false),
+            (-25212, false),
+            (-25202, false),
+            (-1, true),
+        ] {
+            assert_eq!(attribute_read(status, present), AttributeRead::Unavailable);
+        }
+        assert!(retain_slot(std::ptr::null()).is_none());
+        assert!(array(std::ptr::null(), 128).is_none());
     }
 }

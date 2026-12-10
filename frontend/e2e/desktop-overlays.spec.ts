@@ -1069,6 +1069,7 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
           blockedApps: ["example"],
           askScope: "monitor",
           macMultiWindow: true,
+          macWindowConsentVersion: 1,
         },
         circle: config.circle,
         help: "coach",

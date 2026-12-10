@@ -4,11 +4,11 @@ use crate::screen::image::Pixels;
 
 use super::super::target::Rect;
 use crate::screen::{privacy::redact::PixelRect, secret::SecretBytes};
-const MAX_WINDOWS: usize = 128;
+const MAX_WINDOWS: usize = crate::screen::mac::display_policy::MAX_SOURCES;
 
 pub(super) fn bound(monitor: &Monitor, approved: &[Target], primary: &Target) -> bool {
     !approved.is_empty()
-        && approved.len() <= 4
+        && approved.len() <= MAX_WINDOWS
         && approved.contains(primary)
         && monitor.windows.len() <= 4096
         && monitor
@@ -95,16 +95,16 @@ pub(super) fn capture(
     primary: &Target,
     monitor: &Monitor,
     approved: &[Target],
-    guard: &mut dyn FnMut() -> bool,
+    guard: &mut dyn FnMut(&Target) -> bool,
     mut acquire: impl FnMut(&Target, &mut dyn FnMut() -> bool) -> Result<Pixels, capture::Error>,
 ) -> Result<Pixels, capture::Error> {
     if !bound(monitor, approved, primary) {
         return Err(capture::Error::Invalid);
     }
-    if !guard() {
+    if !guard(primary) {
         return Err(capture::Error::Cancelled);
     }
-    let first = acquire(primary, guard)?;
+    let first = acquire(primary, &mut || guard(primary))?;
     let (width, height) = size(primary, monitor, &first)?;
     let mut first = Some(first);
     let mut used = 0usize;
@@ -126,7 +126,7 @@ pub(super) fn capture(
         .filter(|w| intersects(w.bounds, monitor.bounds))
     {
         let owner = approved.iter().find(|t| t.window_id == window.id);
-        if owner.is_some() && !guard() {
+        if owner.is_some_and(|source| !guard(source)) {
             return Err(capture::Error::Cancelled);
         }
         let outer = region(window.bounds, monitor.bounds, width, height, false);
@@ -143,7 +143,7 @@ pub(super) fn capture(
         let source = if owner == primary {
             first.take().ok_or(capture::Error::Invalid)?
         } else {
-            acquire(owner, guard)?
+            acquire(owner, &mut || guard(owner))?
         };
         if !super::valid_frame(&source) {
             return Err(capture::Error::Invalid);
@@ -176,11 +176,11 @@ pub(super) fn capture(
                 }
             }
         }
-        if !guard() {
+        if !guard(owner) {
             return Err(capture::Error::Cancelled);
         }
     }
-    if !guard() {
+    if !guard(primary) {
         return Err(capture::Error::Cancelled);
     }
     // Set alpha once after composition; bulk blackout rows can then use a bounded memset
@@ -325,6 +325,39 @@ mod tests {
         &image.data.as_slice()[start..start + 3]
     }
     #[test]
+    fn separately_bound_windows_from_one_app_compose_beyond_four_sources() {
+        let sources = (1..=8)
+            .map(|id| {
+                let mut t = target(id, f64::from(id - 1) * 4.);
+                t.process.pid = 42;
+                t
+            })
+            .collect::<Vec<_>>();
+        let monitor = Monitor {
+            id: 1,
+            bounds: Rect::new(0., 0., 32., 4.).unwrap(),
+            windows: sources
+                .iter()
+                .map(|t| VisibleWindow {
+                    id: t.window_id,
+                    pid: t.process.pid,
+                    bounds: t.quartz_points,
+                    layer: 0,
+                })
+                .collect(),
+            approved: sources.clone(),
+        };
+        let output = capture(&sources[0], &monitor, &sources, &mut |_| true, |t, _| {
+            Ok(pixels(4, [t.window_id as u8, 0, 0, 255]))
+        })
+        .unwrap();
+        assert_eq!((output.width, output.height), (32, 4));
+        for id in 1..=8 {
+            assert_eq!(rgb(&output, (id - 1) * 4, 0), [id as u8, 0, 0]);
+        }
+    }
+
+    #[test]
     fn two_verified_windows_survive_and_unknown_front_window_stays_black() {
         let (primary, other, monitor) = fixture();
         let mut acquired = Vec::new();
@@ -332,7 +365,7 @@ mod tests {
             &primary,
             &monitor,
             &[primary.clone(), other],
-            &mut || true,
+            &mut |_| true,
             |target, _| {
                 acquired.push(target.window_id);
                 Ok(pixels(
@@ -371,7 +404,7 @@ mod tests {
                 &primary,
                 &monitor,
                 &[primary.clone(), other.clone()],
-                &mut || true,
+                &mut |_| true,
                 |target, _| {
                     if target.window_id == 2 {
                         Err(capture::Error::ChangedTarget)
@@ -387,7 +420,7 @@ mod tests {
                 &primary,
                 &monitor,
                 &[primary.clone(), other],
-                &mut || false,
+                &mut |_| false,
                 |_, _| panic!("capture after cancellation")
             ),
             Err(capture::Error::Cancelled)
@@ -400,7 +433,7 @@ mod tests {
             &primary,
             &monitor,
             &[primary.clone(), other],
-            &mut || true,
+            &mut |_| true,
             |target, _| {
                 Ok(pixels(
                     if target.window_id == 1 { 4 } else { 8 },
@@ -422,7 +455,7 @@ mod tests {
                 &primary,
                 &monitor,
                 &[primary.clone(), other],
-                &mut || true,
+                &mut |_| true,
                 |_, _| panic!("unbound window captured")
             ),
             Err(capture::Error::Invalid)
@@ -439,7 +472,7 @@ mod tests {
             .unwrap()
             .bounds = other.quartz_points;
         let approved = vec![primary.clone(), other];
-        let output = capture(&primary, &monitor, &approved, &mut || true, |_, _| {
+        let output = capture(&primary, &monitor, &approved, &mut |_| true, |_, _| {
             Ok(pixels(4, [40, 50, 60, 255]))
         })
         .unwrap();

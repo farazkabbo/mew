@@ -6,10 +6,13 @@ use super::{
     privacy,
     target::{self, Display, Point, Rect},
 };
-use crate::screen::{config::ScreenConfig, privacy::Focus};
+use crate::screen::config::ScreenConfig;
 use std::time::{Duration, Instant};
-const MAX_APPROVED: usize = 4;
-const MAX_CANDIDATES: usize = 32;
+#[path = "window_privacy.rs"]
+mod window_privacy;
+pub(super) const MAX_SOURCES: usize = 128;
+const MAX_APPROVED: usize = MAX_SOURCES;
+const MAX_CANDIDATES: usize = MAX_SOURCES;
 const MAX_WINDOWS: usize = 4096;
 struct Observation {
     process: privacy::ProcessIdentity,
@@ -30,7 +33,7 @@ fn select(
     mut observe: impl FnMut(&VisibleWindow) -> Option<Observation>,
 ) -> Monitor {
     let mut approved = vec![primary.clone()];
-    if !config.privacy.mac_multi_window {
+    if !config.privacy.expanded_windows_on() {
         return Monitor {
             id,
             bounds,
@@ -46,7 +49,7 @@ fn select(
         if approved.len() >= MAX_APPROVED {
             break;
         }
-        if approved.iter().any(|t| t.process.pid == window.pid)
+        if approved.iter().any(|t| t.window_id == window.id)
             || windows
                 .iter()
                 .filter(|other| {
@@ -70,9 +73,7 @@ fn select(
         let browser = app_policy::has_inspected_browser_dictionary(&process.bundle_id)
             || observation.companion
                 && crate::browser_companion_auth::browser_identifier(&process.bundle_id);
-        if app_policy::classify_app(&process.bundle_id) != app_policy::AppClass::SupportedNative
-            && !browser
-        {
+        if !app_policy::is_capture_native(&process.bundle_id) && !browser {
             continue;
         }
         let candidate = Target {
@@ -169,8 +170,7 @@ pub fn snapshot(
             };
             let companion = companion_sources.contains(&candidate)
                 && crate::browser_companion_auth::browser_identifier(&process.bundle_id);
-            let supported = app_policy::classify_app(&process.bundle_id)
-                == app_policy::AppClass::SupportedNative
+            let supported = app_policy::is_capture_native(&process.bundle_id)
                 || app_policy::has_inspected_browser_dictionary(&process.bundle_id)
                 || companion;
             if !supported
@@ -179,13 +179,8 @@ pub fn snapshot(
             {
                 return None;
             }
-            let focus = if companion {
-                privacy::companion_focus(&process, true)
-            } else {
-                privacy::display_focus(&process)
-            };
-            let bound =
-                super::capture_session::binding::focused_window_matches(process.pid, window.bounds);
+            // Each sibling window needs its own complete metadata proof.
+            let ordinary = window_current(&candidate, deadline);
             if Instant::now() >= deadline
                 || privacy::process_identity(process.pid).as_ref() != Some(&process)
             {
@@ -193,8 +188,8 @@ pub fn snapshot(
             }
             Some(Observation {
                 process,
-                ordinary: focus.focus == Focus::Ordinary,
-                bound,
+                ordinary,
+                bound: ordinary,
                 companion,
             })
         },
@@ -206,6 +201,51 @@ pub fn snapshot(
         return Err("The display privacy check changed or timed out.".into());
     }
     Ok(monitor)
+}
+fn unique_target(expected: &Target, windows: &[target::WindowSnapshot]) -> bool {
+    windows
+        .iter()
+        .filter(|w| w.id == expected.window_id)
+        .count()
+        == 1
+        && windows
+            .iter()
+            .filter(|w| {
+                w.pid == expected.process.pid && w.layer == 0 && w.bounds == expected.quartz_points
+            })
+            .count()
+            == 1
+        && windows.iter().any(|w| {
+            w.id == expected.window_id
+                && w.pid == expected.process.pid
+                && w.layer == 0
+                && w.bounds == expected.quartz_points
+        })
+}
+/// Fence the AX window by the actual CG ID, PID and unique geometry on both sides.
+pub(super) fn window_current(expected: &Target, deadline: Instant) -> bool {
+    Instant::now() < deadline
+        && target::visible_windows().is_some_and(|w| unique_target(expected, &w))
+        && window_privacy::current(expected, deadline)
+        && target::visible_windows().is_some_and(|w| unique_target(expected, &w))
+        && Instant::now() < deadline
+}
+/// Lightweight inventory check between per-source acquisitions. This does not mint grants.
+pub(super) fn inventory_current(expected: &Monitor) -> bool {
+    target::visible_windows().is_some_and(|windows| {
+        windows.len() <= MAX_WINDOWS
+            && windows
+                .into_iter()
+                .filter(|w| w.pid != std::process::id() as i32)
+                .map(|w| VisibleWindow {
+                    id: w.id,
+                    pid: w.pid,
+                    bounds: w.bounds,
+                    layer: w.layer,
+                })
+                .collect::<Vec<_>>()
+                == expected.windows
+    })
 }
 fn normal_browser(
     target: &Target,
@@ -319,8 +359,164 @@ mod tests {
     fn enabled_config() -> ScreenConfig {
         let mut config = ScreenConfig::default();
         config.privacy.mac_multi_window = true;
+        config.privacy.mac_window_consent_version =
+            crate::screen::config::MAC_WINDOW_CONSENT_VERSION;
         config
     }
+    #[test]
+    fn independently_verified_windows_include_more_than_four_and_the_same_app() {
+        let primary = target(1, 42, "com.apple.TextEdit");
+        let targets = (1..=8)
+            .map(|id| target(id, 42, "com.apple.TextEdit"))
+            .collect::<Vec<_>>();
+        let result = select(
+            &primary,
+            1,
+            area(),
+            targets.iter().map(visible).collect(),
+            &enabled_config(),
+            None,
+            |w| targets.iter().find(|t| t.window_id == w.id).map(observe),
+        );
+        assert_eq!(result.approved, targets);
+    }
+
+    #[test]
+    fn protected_or_unknown_sibling_stays_black_without_excluding_ordinary_windows() {
+        let primary = target(1, 42, "com.apple.TextEdit");
+        let siblings = (1..=4)
+            .map(|id| target(id, 42, "com.apple.TextEdit"))
+            .collect::<Vec<_>>();
+        let result = select(
+            &primary,
+            1,
+            area(),
+            siblings.iter().map(visible).collect(),
+            &enabled_config(),
+            None,
+            |w| {
+                let mut value = observe(siblings.iter().find(|t| t.window_id == w.id).unwrap());
+                value.ordinary = w.id != 2;
+                Some(value)
+            },
+        );
+        assert_eq!(
+            result
+                .approved
+                .iter()
+                .map(|t| t.window_id)
+                .collect::<Vec<_>>(),
+            [1, 3, 4]
+        );
+        assert_eq!(
+            result.windows.len(),
+            4,
+            "protected sibling remains a black occluder"
+        );
+    }
+    #[test]
+    fn source_selection_is_bounded_at_128_and_respects_each_native_identity() {
+        let primary = target(1, 42, "com.apple.TextEdit");
+        let sources = (1..=129)
+            .map(|id| target(id, 42, "com.apple.TextEdit"))
+            .collect::<Vec<_>>();
+        let result = select(
+            &primary,
+            1,
+            Rect::new(0., 0., 10000., 500.).unwrap(),
+            sources.iter().map(visible).collect(),
+            &enabled_config(),
+            None,
+            |w| sources.iter().find(|t| t.window_id == w.id).map(observe),
+        );
+        assert_eq!(result.approved.len(), MAX_SOURCES);
+        assert_eq!(result.windows.len(), 129);
+    }
+    #[test]
+    fn cg_replacement_or_coincident_geometry_cannot_inherit_a_window_proof() {
+        let source = target(4, 42, "com.apple.TextEdit");
+        let window = target::WindowSnapshot {
+            id: 4,
+            pid: 42,
+            bounds: source.quartz_points,
+            layer: 0,
+            alpha: None,
+        };
+        assert!(unique_target(&source, std::slice::from_ref(&window)));
+        for altered in [
+            target::WindowSnapshot {
+                id: 5,
+                ..window.clone()
+            },
+            target::WindowSnapshot {
+                pid: 43,
+                ..window.clone()
+            },
+        ] {
+            assert!(!unique_target(&source, &[altered]));
+        }
+        assert!(!unique_target(
+            &source,
+            &[
+                window.clone(),
+                target::WindowSnapshot {
+                    id: 5,
+                    ..window.clone()
+                }
+            ]
+        ));
+        assert!(!unique_target(&source, &[window.clone(), window]));
+    }
+    #[test]
+    fn sibling_browser_privacy_is_checked_by_exact_target() {
+        let primary = target(1, 42, "org.mozilla.firefox");
+        let second = target(2, 42, "org.mozilla.firefox");
+        let third = target(3, 42, "org.mozilla.firefox");
+        let monitor = Monitor {
+            id: 1,
+            bounds: area(),
+            windows: [&primary, &second, &third]
+                .into_iter()
+                .map(visible)
+                .collect(),
+            approved: vec![primary.clone(), second.clone(), third.clone()],
+        };
+        assert!(browsers_current(
+            &monitor,
+            &primary,
+            7,
+            &|| true,
+            &|target, _| target == &second || target == &third
+        ));
+        assert!(!browsers_current(
+            &monitor,
+            &primary,
+            7,
+            &|| true,
+            &|target, _| target == &third
+        ));
+    }
+
+    #[test]
+    fn legacy_and_unknown_multiwindow_approvals_never_expand_capture() {
+        let primary = target(1, 42, "com.apple.TextEdit");
+        let other = target(2, 42, "com.apple.TextEdit");
+        for version in [0, u8::MAX] {
+            let mut config = enabled_config();
+            config.privacy.mac_window_consent_version = version;
+            let result = select(
+                &primary,
+                1,
+                area(),
+                vec![visible(&primary), visible(&other)],
+                &config,
+                None,
+                |_| panic!("unrenewed consent queried another window"),
+            );
+            assert_eq!(result.approved, vec![primary.clone()]);
+        }
+    }
+
     #[test]
     fn existing_display_scope_never_expands_without_explicit_opt_in() {
         let primary = target(1, 1, "com.apple.TextEdit");
@@ -493,8 +689,8 @@ mod tests {
                 targets.iter().find(|t| t.window_id == w.id).map(observe)
             },
         );
-        assert_eq!(result.approved.len(), MAX_APPROVED);
-        assert_eq!(calls, MAX_APPROVED - 1);
+        assert_eq!(result.approved.len(), targets.len());
+        assert_eq!(calls, targets.len() - 1);
         let mut outside = target(2, 2, "com.apple.Preview");
         outside.quartz_points.x = 2000.;
         let result = select(
@@ -515,6 +711,8 @@ mod tests {
         let windows = vec![visible(&primary), visible(&firefox)];
         let mut config = ScreenConfig::default();
         config.privacy.mac_multi_window = true;
+        config.privacy.mac_window_consent_version =
+            crate::screen::config::MAC_WINDOW_CONSENT_VERSION;
         let missing = select(&primary, 1, area(), windows.clone(), &config, None, |_| {
             Some(observe(&firefox))
         });
@@ -536,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn one_process_cannot_authorize_another_window_or_inherit_identity() {
+    fn wrong_process_cannot_authorize_a_window_or_inherit_identity() {
         let primary = target(1, 1, "com.apple.TextEdit");
         let same_app = target(2, 1, "com.apple.TextEdit");
         let wrong_pid = target(3, 3, "com.apple.Preview");

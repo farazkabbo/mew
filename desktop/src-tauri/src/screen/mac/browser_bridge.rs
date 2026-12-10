@@ -174,7 +174,7 @@ pub fn probe(
     bindings.retain(|b| {
         b.connection != connection.connection_id || b.target.window_id != expected.window_id
     });
-    if bindings.len() >= 32 {
+    if bindings.len() >= super::display_policy::MAX_SOURCES {
         bindings.remove(0);
     }
     bindings.push(Binding {

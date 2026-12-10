@@ -193,13 +193,14 @@ and synthetic media. These are manual OS checks; unit tests use fake windows and
 2. Arrange TextEdit, Preview and a normal Chrome/Brave document side by side. Focus the intended
    window in each app once; each background app must expose its own exact AX-focused window.
    Enable the separate additional-window checkbox and Save. Ask about the screen: the verified
-   visible sources should appear in their correct positions, with at most four included sources.
+   visible sources should appear in their correct positions, with up to 128 separately verified standard windows, subject to privacy/time budgets.
 3. Place a private browser window, blocked app, unknown app or protected dialog above part of
    an included source. Its rectangle must be black. Repeat with translucent windows, fractional
    display scaling, a Retina/external display and negative desktop coordinates.
-4. Try two document windows from the same process. The unverified secondary window stays black;
-   one app's focus evidence must not authorize every window belonging to it. Paired Firefox/Edge
-   media support does not automatically grant background display-capture permission.
+4. Try two ordinary document windows from the same process. Each must be independently
+   verified; both may contribute. Put protected input or an unreadable/modal state in one:
+   it stays black or capture refuses, without borrowing the other window's proof. Paired
+   Firefox/Edge media support does not automatically grant display-capture permission.
 5. During a delayed reply, move/close/replace an included source, switch its process/window,
    revoke permission, disable the additional-window option, pause, or press Escape. No old
    composite should appear afterward. Repeat while a retained Circle card owns keyboard focus.
@@ -233,13 +234,13 @@ cases require the rebuilt app; automated fixtures do not establish actual OS/bro
 1. **Independent players:** deny Neb Automation access to an open native music player, then play synthetic media on a permitted browser site. Music should show that browser and a native-player warning. Open the browser player after opening Music too: it should appear without repeated native permission prompts. Closing/reopening Music explicitly retries native access. A failed Next/Previous/Pause must never be replayed automatically.
 2. **Inactive media tab:** keep a permitted test player playing in an inactive tab while the active tab has no media or is paused. Music should control the exact inactive player without switching tabs. Repeat with identical video URLs in both tabs: the selected scoped player must remain correct. If both permitted players play, expect refusal rather than a guess.
 3. **Invalidated tab:** navigate, discard, close or move the selected inactive tab, or revoke its site access. Old controls must refuse; another tab must not inherit them. Private/discarded tabs remain unavailable. More than 32 tabs/window or 64 total makes discovery refuse its bounded scan.
-4. **Paired background display source:** enable Display and the separate additional-window option. In a paired Firefox/Edge window, perform an explicit foreground Ask/media operation to seed its exact native mapping. Switch to a supported document app and ask about the display. The verified browser window can contribute; a private, changed or revoked source must cancel/refuse or remain black. Merely focusing a window is insufficient. Re-establish the mapping after moving/resizing or changing its active tab/document if needed. Limits remain four sources and one AX-focused window/process.
+4. **Paired background display source:** enable Display and the separate additional-window option. In a paired Firefox/Edge window, perform an explicit foreground Ask/media operation to seed its exact native mapping. Switch to a supported document app and ask about the display. The verified browser window can contribute; a private, changed or revoked source must cancel/refuse or remain black. Merely focusing a window is insufficient. Re-establish the mapping after moving/resizing or changing its active tab/document if needed. Additional windows now require renewed consent and separate whole-window proofs; up to 128 standard windows are supported under bounded inventories and deadlines.
 5. **Installed app lookup:** use a disposable valid app bundle in `~/Applications` or an organizational Applications subfolder. Ask Hand to open it using its exact bundle/display name with different letter casing. Do not use a shell or fake bundle for manual launch. Duplicate aliases should refuse; system tools, symlinks and changed bundles must not be opened by guessed paths.
 6. **Shortcut guidance:** Settings → Shortcuts should show Control + Shift + I (island), Control + Shift + Space (held voice), Escape, and Command + S / Command + D on the card. Verify actual physical shortcuts from another app. If registration conflicts, use the menu-bar/island alternatives.
 
 Safari now has native source, transport and packaging. Do not mark compilation or ad-hoc
 signature verification as successful installed pairing. See `docs/MAC_SAFARI_FEASIBILITY.md`.
-The native producer list, per-process display bounds, external-recorder visibility and generic
+The native producer list, bounded display budgets, nonstandard-window refusals, external-recorder visibility and generic
 system-media discovery remain explicit support limits.
 
 ## Main safety acceptance (2026-12-05)
@@ -281,3 +282,18 @@ then test the final signed artifact. Do not distribute an ad-hoc development bui
 6. Package the extension into the app **before** generating the final DMG, updater archive
    and updater signature. An archive made before embedding does not contain the extension.
    Owner signing, notarization and distribution remain separate release steps.
+
+## Approved expanded-window consent and source checks
+
+This section is reference for the owner's later tests, excluded from automated OS acceptance.
+Legacy settings with `macMultiWindow: true` and no current consent version must show the
+expanded checkbox unchecked and capture only the foreground source. Explicitly enabling and
+saving the new option records the current consent version. Withdrawing it must invalidate a
+pending composite and retained use.
+
+For several windows from one supported app, verify independent ordinary/protected/private
+behavior and native geometry changes. Chrome/Brave second windows must use their own privacy
+mode and source metadata. Moving/replacing/closing a window, changing profile/tab/document,
+entering a modal/private/protected state or exceeding metadata deadlines must refuse stale
+use. Menus, dialogs and nonstandard panels remain outside the supported document-window
+contract. The automated 128-source fixture does not prove physical OS latency.

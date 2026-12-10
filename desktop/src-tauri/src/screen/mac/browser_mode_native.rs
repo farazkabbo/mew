@@ -99,17 +99,28 @@ fn spec(class: &[u8; 4], container: &mut Owned, form: &[u8; 4], key: &mut Owned)
     } == 0)
         .then_some(d)
 }
-fn window(all: bool) -> Option<Owned> {
+fn window(all: bool, index: i32, id: Option<&str>) -> Option<Owned> {
     let mut root = Owned::empty();
-    let mut key = if all {
-        Owned::create(b"abso", &code(b"all ").to_ne_bytes())?
+    let (mut key, form) = if all {
+        (
+            Owned::create(b"abso", &code(b"all ").to_ne_bytes())?,
+            b"indx",
+        )
+    } else if let Some(id) = id {
+        if !valid_window_id(id) {
+            return None;
+        }
+        // scripting.sdef declares uniqueID as text, not a numeric CGWindowID.
+        (Owned::create(b"utf8", id.as_bytes())?, b"ID  ")
+    } else if index > 0 {
+        (Owned::create(b"long", &index.to_ne_bytes())?, b"indx")
     } else {
-        Owned::create(b"long", &1i32.to_ne_bytes())?
+        return None;
     };
-    spec(b"cwin", &mut root, b"indx", &mut key)
+    spec(b"cwin", &mut root, form, &mut key)
 }
-fn property(all: bool, name: &[u8; 4]) -> Option<Owned> {
-    let mut w = window(all)?;
+fn property(all: bool, name: &[u8; 4], index: i32, id: Option<&str>) -> Option<Owned> {
+    let mut w = window(all, index, id)?;
     let mut key = Owned::create(b"type", &code(name).to_ne_bytes())?;
     spec(b"prop", &mut w, b"prop", &mut key)
 }
@@ -117,6 +128,8 @@ struct Query<'a> {
     address: Owned,
     current: &'a dyn Fn() -> bool,
     deadline: Instant,
+    index: i32,
+    id: Option<String>,
 }
 impl Query<'_> {
     fn live(&self) -> bool {
@@ -126,7 +139,7 @@ impl Query<'_> {
         if !self.live() {
             return None;
         }
-        let object = property(all, name)?;
+        let object = property(all, name, self.index, self.id.as_deref())?;
         self.get_object(object, kind)
     }
     fn get_object(&self, object: Owned, kind: &[u8; 4]) -> Option<Owned> {
@@ -173,6 +186,39 @@ impl Query<'_> {
     fn bounds(&self) -> Option<Rect> {
         rectangle(&self.get(false, b"pbnd", b"qdrt")?.bytes(8)?)
     }
+    /// Resolve a unique geometry once, then use the browser's stable text ID for every read.
+    /// Reordering cannot silently redirect subsequent fields to a different window.
+    fn select_window(&mut self, bounds: Rect) -> Option<()> {
+        let all = self.all_bounds()?;
+        self.index = unique_window_index(bounds, &all)?;
+        let id = self.text(b"ID  ")?;
+        if !valid_window_id(&id) {
+            return None;
+        }
+        self.id = Some(id);
+        Some(())
+    }
+    fn identity(&self) -> Option<String> {
+        let id = self.text(b"ID  ")?;
+        (self.id.as_ref() == Some(&id)).then_some(id)
+    }
+    fn active_metadata(&self) -> Option<TabMetadata> {
+        let read = |name: &[u8; 4], max| {
+            let mut tab = property(false, b"acTa", self.index, self.id.as_deref())?;
+            let mut key = Owned::create(b"type", &code(name).to_ne_bytes())?;
+            let object = spec(b"prop", &mut tab, b"prop", &mut key)?;
+            String::from_utf8(self.get_object(object, b"utf8")?.bytes(max)?).ok()
+        };
+        let id = read(b"ID  ", 64)?;
+        if !valid_window_id(&id) {
+            return None;
+        }
+        Some(TabMetadata {
+            id,
+            url: read(b"URL ", 2000)?,
+            title: read(b"pnam", 800).unwrap_or_default(),
+        })
+    }
     fn all_bounds(&self) -> Option<Vec<Rect>> {
         let list = self.get(true, b"pbnd", b"list")?;
         let mut count = 0;
@@ -208,6 +254,32 @@ fn rectangle(bytes: &[u8]) -> Option<Rect> {
     let (top, left, bottom, right) = (n(0), n(2), n(4), n(6));
     Rect::new(left, top, right - left, bottom - top)
 }
+#[derive(Debug, PartialEq, Eq)]
+struct TabMetadata {
+    id: String,
+    url: String,
+    title: String,
+}
+fn same_tab(before: &TabMetadata, after: &TabMetadata) -> bool {
+    valid_window_id(&before.id) && before == after
+}
+fn valid_window_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
+}
+fn unique_window_index(expected: Rect, all: &[Rect]) -> Option<i32> {
+    if all.is_empty() || all.len() > 512 {
+        return None;
+    }
+    let mut matches = all
+        .iter()
+        .enumerate()
+        .filter(|(_, bounds)| **bounds == expected);
+    let (index, _) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    i32::try_from(index + 1).ok()
+}
 #[allow(clippy::too_many_arguments)] // Before/after evidence deliberately stays explicit.
 fn bound_mode(
     expected: Rect,
@@ -222,9 +294,7 @@ fn bound_mode(
     if before != expected
         || after != expected
         || all.iter().filter(|b| **b == expected).count() != 1
-        || id.is_empty()
-        || id.len() > 20
-        || !id.bytes().all(|b| b.is_ascii_digit())
+        || !valid_window_id(id)
         || id != after_id
         || mode != after_mode
     {
@@ -266,16 +336,19 @@ pub(super) fn sample_before(
         {
             return None;
         }
-        let q = Query {
+        let mut q = Query {
             address: Owned::create(b"kpid", &request.pid.to_ne_bytes())?,
             current,
             deadline,
+            index: 1,
+            id: None,
         };
-        let id = q.text(b"ID  ")?;
+        q.select_window(bounds)?;
+        let id = q.identity()?;
         let before = q.bounds()?;
         let mode = q.text(b"mode")?;
         let all = q.all_bounds()?;
-        let after_id = q.text(b"ID  ")?;
+        let after_id = q.identity()?;
         let after = q.bounds()?;
         let after_mode = q.text(b"mode")?;
         if !q.live() {
@@ -303,24 +376,126 @@ pub(super) fn source(
     if sample(request, bounds, current) != Mode::Normal {
         return None;
     }
-    let q = Query {
+    let mut q = Query {
         address: Owned::create(b"kpid", &request.pid.to_ne_bytes())?,
         current,
         deadline: Instant::now() + Duration::from_millis(350),
+        index: 1,
+        id: None,
     };
-    let read = |name: &[u8; 4], max| {
-        let mut tab = property(false, b"acTa")?;
-        let mut key = Owned::create(b"type", &code(name).to_ne_bytes())?;
-        let object = spec(b"prop", &mut tab, b"prop", &mut key)?;
-        String::from_utf8(q.get_object(object, b"utf8")?.bytes(max)?).ok()
-    };
-    let url = read(b"URL ", 2000)?;
-    let title = read(b"pnam", 800).unwrap_or_default();
-    (current() && sample(request, bounds, current) == Mode::Normal).then_some((title, url))
+    q.select_window(bounds)?;
+    let id = q.identity()?;
+    let before = q.bounds()?;
+    let mode = q.text(b"mode")?;
+    if mode != "normal" {
+        return None;
+    }
+    let metadata = q.active_metadata()?;
+    let repeated = q.active_metadata()?;
+    let all = q.all_bounds()?;
+    let after_id = q.identity()?;
+    let after = q.bounds()?;
+    let after_mode = q.text(b"mode")?;
+    (q.live()
+        && same_tab(&metadata, &repeated)
+        && bound_mode(
+            bounds,
+            before,
+            after,
+            &all,
+            &id,
+            &after_id,
+            &mode,
+            &after_mode,
+        ) == Mode::Normal)
+        .then_some((metadata.title, metadata.url))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nonfirst_window_selection_is_unique_and_never_defaults_to_window_one() {
+        let first = Rect::new(0., 0., 100., 100.).unwrap();
+        let second = Rect::new(-500., 200., 400., 300.).unwrap();
+        assert_eq!(unique_window_index(second, &[first, second]), Some(2));
+        assert_eq!(unique_window_index(second, &[first]), None);
+        assert_eq!(unique_window_index(second, &[second, second]), None);
+        assert_eq!(unique_window_index(second, &[]), None);
+    }
+
+    #[test]
+    fn a_nonfirst_private_window_never_inherits_its_normal_sibling_mode() {
+        let first = Rect::new(0., 0., 100., 100.).unwrap();
+        let second = Rect::new(-500., 200., 400., 300.).unwrap();
+        let all = [first, second];
+        assert_eq!(unique_window_index(second, &all), Some(2));
+        assert_eq!(
+            bound_mode(
+                second,
+                second,
+                second,
+                &all,
+                "43",
+                "43",
+                "incognito",
+                "incognito"
+            ),
+            Mode::Private
+        );
+        assert_eq!(
+            bound_mode(
+                second,
+                first,
+                second,
+                &all,
+                "42",
+                "43",
+                "normal",
+                "incognito"
+            ),
+            Mode::Unknown
+        );
+        assert_eq!(unique_window_index(second, &[second, first]), Some(1));
+        assert_eq!(unique_window_index(second, &vec![first; 513]), None);
+    }
+
+    #[test]
+    fn saved_metadata_refuses_changed_tabs_urls_or_titles() {
+        let original = TabMetadata {
+            id: "123".into(),
+            url: "https://example.test/lesson".into(),
+            title: "Lesson".into(),
+        };
+        assert!(same_tab(&original, &original));
+        for changed in [
+            TabMetadata {
+                id: "124".into(),
+                url: original.url.clone(),
+                title: original.title.clone(),
+            },
+            TabMetadata {
+                id: original.id.clone(),
+                url: "https://example.test/other".into(),
+                title: original.title.clone(),
+            },
+            TabMetadata {
+                id: original.id.clone(),
+                url: original.url.clone(),
+                title: "Other".into(),
+            },
+        ] {
+            assert!(!same_tab(&original, &changed));
+        }
+        for id in ["", "12x", " 123", "123\n", "123456789012345678901"] {
+            let invalid = TabMetadata {
+                id: id.into(),
+                url: original.url.clone(),
+                title: original.title.clone(),
+            };
+            assert!(!same_tab(&invalid, &invalid));
+        }
+    }
+
     #[test]
     fn expired_or_cancelled_display_checks_return_before_constructing_native_queries() {
         let request = FocusRequest {

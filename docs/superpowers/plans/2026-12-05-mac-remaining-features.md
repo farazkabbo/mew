@@ -60,12 +60,14 @@ paid model calls, actual desktop input/capture or signing-team setup.
 Record concrete results and any genuine platform boundary after implementation. Do not replace
 an unimplemented code gap with a manual-testing item or silently label it complete.
 
-## Approval boundary
+## Approval and execution
 
-Automatic approval review rejected applying the proposed 128-source/same-app display expansion
-as a high-risk broadening of capture authorization. Production still uses four sources and
-one verified focused window per process. A user approval question is pending; no elapsed wait
-is treated as approval. The candidate implementation is preserved as
-`../proposals/2026-12-05-window-privacy.rs.txt`, with its initial test/helper patch alongside it.
-Its three pure window-tree policy tests passed before the draft was isolated from production.
-Media-only discovery and ordinary-control/capture-only editor work continue independently.
+Automatic review initially rejected the wider capture policy; the owner explicitly approved
+it on 2026-12-06 and requested continuation on 2026-12-10. The production implementation now
+lives in `desktop/src-tauri/src/screen/mac/window_privacy.rs` with source-specific pipeline
+guards, a shared 128-source bound and versioned local consent. Old four-source approvals do
+not silently widen. The superseded prototype files were removed; Git retains their history.
+
+Independent source review drove modal/empty-tree/malformed-metadata refusals, compatible
+role/subrole pairs, exact CG fencing, per-source sampling and stable browser-ID selection.
+See `docs/MAC_CAPTURE_2026-12-10.md` for current evidence and remaining support boundaries.

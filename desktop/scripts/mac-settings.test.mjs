@@ -18,7 +18,7 @@ test("Safari setup status is visible separately from classic host registration",
     assert.equal(elements.get("safari-state").innerHTML, undefined);
   }
 });
-function fixture(companion = { pending: [], connections: [], pairings: [] }) {
+function fixture(companion = { pending: [], connections: [], pairings: [] }, privacyPatch = {}) {
   function node() {
     return {
       listeners: {},
@@ -47,6 +47,7 @@ function fixture(companion = { pending: [], connections: [], pairings: [] }) {
       askScope: "window",
       blockedApps: ["outlook.exe"],
       redaction: { cards: true, secrets: true, codes: true, emails: false, phones: false },
+      ...privacyPatch,
     },
     circle: { silent: false, save: "auto" },
     help: "hint",
@@ -90,6 +91,7 @@ test("explicit save submits consent and privacy choices through native IPC", asy
   assert.equal(patch.consentVersion, 5);
   assert.equal(patch.privacy.askScope, "monitor");
   assert.equal(patch.privacy.macMultiWindow, true);
+  assert.equal(patch.privacy.macWindowConsentVersion, 1);
   assert.equal(patch.privacy.redaction.emails, true);
   assert.equal(patch.privacy.redaction.secrets, true);
   assert.equal(patch.circle.save, "ask");
@@ -183,4 +185,29 @@ test("Mac step-by-step is off by default and explicitly round trips through curs
   await elements.get("preferences").listeners.submit({ preventDefault() {} });
   const patch = calls.find(([command]) => command === "mac_settings_update")[1].patch;
   assert.equal(patch.cursor.stepByStep, true);
+});
+
+test("legacy additional-window consent never silently enables expanded capture", async () => {
+  const { elements, calls } = fixture(undefined, { macMultiWindow: true });
+  await tick();
+  assert.equal(elements.get("multi-window").checked, false);
+  await elements.get("preferences").listeners.submit({ preventDefault() {} });
+  const patch = calls.find(([command]) => command === "mac_settings_update")[1].patch;
+  assert.equal(patch.privacy.macMultiWindow, false);
+  assert.notEqual(patch.privacy.macWindowConsentVersion, 1);
+});
+test("revoking expanded capture clears its consent version", async () => {
+  const { elements, calls } = fixture(undefined, {
+    macMultiWindow: true,
+    macWindowConsentVersion: 1,
+  });
+  await tick();
+  assert.equal(elements.get("multi-window").checked, true);
+  elements.get("multi-window").checked = false;
+  await elements.get("preferences").listeners.submit({ preventDefault() {} });
+  assert.equal(
+    calls.find(([command]) => command === "mac_settings_update")[1].patch.privacy
+      .macWindowConsentVersion,
+    0,
+  );
 });

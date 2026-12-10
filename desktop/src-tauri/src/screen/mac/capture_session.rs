@@ -618,9 +618,9 @@ fn display_source_current_main(
         return false;
     };
     if unsafe { pthread_main_np() } == 0
-        || !config.privacy.mac_multi_window
+        || !config.privacy.expanded_windows_on()
         || config.privacy.ask_scope != CaptureScope::Monitor
-        || primary.process.pid == source.process.pid
+        || primary == source
         || !crate::browser_companion_auth::browser_identifier(&source.process.bundle_id)
         || app_policy::blocked_app(&source.process.bundle_id, &config.privacy.blocked_apps)
             .is_some()
@@ -629,7 +629,7 @@ fn display_source_current_main(
     {
         return false;
     }
-    let focus = privacy::companion_focus(&source.process, true);
+    let ordinary = super::display_policy::window_current(source, Instant::now() + SAMPLE_BUDGET);
     let expected = primary.quartz_points;
     let display = target::displays().and_then(|displays| {
         displays.into_iter().find(|display| {
@@ -645,8 +645,7 @@ fn display_source_current_main(
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
     });
     on_display
-        && focus.focus == crate::screen::privacy::Focus::Ordinary
-        && binding::focused_window_matches(source.process.pid, source.quartz_points)
+        && ordinary
         && target::visible_windows().is_some_and(|windows| unique_window(source, &windows))
         && privacy::process_identity(source.process.pid).as_ref() == Some(&source.process)
         && current_config(app, generation).is_ok_and(|latest| latest.privacy == config.privacy)
@@ -778,13 +777,89 @@ fn browser_mode_for_request(app: &AppHandle, request: &Request) -> super::browse
     }
     mode
 }
+fn source_request(request: &Request, source_id: Option<u32>) -> Result<Request, String> {
+    let mut scoped = request.clone();
+    if let Some(id) = source_id {
+        let monitor = scoped.monitor.as_mut().ok_or("Missing source inventory.")?;
+        if monitor
+            .approved
+            .iter()
+            .filter(|t| t.window_id == id)
+            .count()
+            != 1
+        {
+            return Err("The acquired window was not approved.".into());
+        }
+        monitor
+            .approved
+            .retain(|t| t == &request.target || t.window_id == id);
+    }
+    Ok(scoped)
+}
+fn sample_monitor(
+    app: &AppHandle,
+    request: &Request,
+    actual: &Target,
+    displays: &[Display],
+    config: &ScreenConfig,
+    source_id: Option<u32>,
+    deadline: Instant,
+) -> Result<pipeline::Monitor, String> {
+    let Some(id) = source_id else {
+        return monitor_snapshot(
+            app,
+            actual,
+            displays,
+            config,
+            request.monitor.as_ref().map(|m| m.approved.as_slice()),
+            deadline,
+        );
+    };
+    let expected = request
+        .monitor
+        .as_ref()
+        .ok_or("Missing display source inventory.")?;
+    let source = expected
+        .approved
+        .iter()
+        .find(|t| t.window_id == id)
+        .ok_or("The acquired source changed.")?;
+    if expected.approved.len() > 1 && !config.privacy.expanded_windows_on() {
+        return Err("Additional-window consent was withdrawn.".into());
+    }
+    if !super::display_policy::inventory_current(expected)
+        || privacy::process_identity(source.process.pid).as_ref() != Some(&source.process)
+        || app_policy::blocked_app(&source.process.bundle_id, &config.privacy.blocked_apps)
+            .is_some()
+        || !(app_policy::is_capture_native(&source.process.bundle_id)
+            || app_policy::classify_app(&source.process.bundle_id) == app_policy::AppClass::Browser)
+        || (source != &request.target && !super::display_policy::window_current(source, deadline))
+        || Instant::now() >= deadline
+    {
+        return Err("An acquired window failed its current privacy proof.".into());
+    }
+    Ok(expected.clone())
+}
+
 fn sample(
     app: &AppHandle,
     request: &Request,
     displays: &[Display],
     indicator: Option<IndicatorCheck>,
 ) -> Result<PolicyProof, String> {
-    if !background_sources_current(app, request) {
+    sample_at(app, request, displays, indicator, None)
+}
+/// Source callbacks recheck just that source's AX tree. Full policy checks before and after
+/// composition still inspect the complete batch before OCR, encoding or delivery.
+fn sample_at(
+    app: &AppHandle,
+    request: &Request,
+    displays: &[Display],
+    indicator: Option<IndicatorCheck>,
+    source_id: Option<u32>,
+) -> Result<PolicyProof, String> {
+    let scoped = source_request(request, source_id)?;
+    if !background_sources_current(app, &scoped) {
         return Err("An included browser window changed or became private.".into());
     }
     let browser_mode = browser_mode_for_request(app, request);
@@ -805,12 +880,13 @@ fn sample(
         }
         let (actual, actual_displays) = discover()?;
         let monitor = if config.privacy.ask_scope == CaptureScope::Monitor {
-            Some(monitor_snapshot(
+            Some(sample_monitor(
                 app,
+                &req,
                 &actual,
                 &actual_displays,
                 &config,
-                req.monitor.as_ref().map(|m| m.approved.as_slice()),
+                source_id,
                 deadline,
             )?)
         } else {
@@ -858,12 +934,13 @@ fn sample(
         };
         let (after, after_displays) = discover()?;
         if req.monitor.is_some()
-            && Some(monitor_snapshot(
+            && Some(sample_monitor(
                 app,
+                &req,
                 &after,
                 &after_displays,
                 &config,
-                req.monitor.as_ref().map(|m| m.approved.as_slice()),
+                source_id,
                 deadline,
             )?) != req.monitor
         {
@@ -985,8 +1062,13 @@ pub fn capture_window(
         &mut pipeline::NativeService,
         &request,
         &runtime.generation,
-        &mut |r, _| {
-            sample(app, r, &displays, Some(check)).map_err(|_| pipeline::Error::PolicyUnavailable)
+        &mut |r, stage| {
+            let source_id = match stage {
+                pipeline::Checkpoint::DuringSourceCapture(id) => Some(id),
+                _ => None,
+            };
+            sample_at(app, r, &displays, Some(check), source_id)
+                .map_err(|_| pipeline::Error::PolicyUnavailable)
         },
     )
     .map_err(policy_error)?;
@@ -1166,6 +1248,52 @@ mod tests {
             tutor_position: AtomicU32::new(0),
         })
     }
+    #[test]
+    fn source_callbacks_scope_browser_checks_without_mutating_the_original_batch() {
+        let frame = retained_fixture(Instant::now());
+        let mut request = frame.request.clone();
+        let primary = request.target.clone();
+        let mut second = primary.clone();
+        second.window_id += 1;
+        second.quartz_points.x += 100.;
+        let mut third = primary.clone();
+        third.window_id += 2;
+        third.quartz_points.x += 200.;
+        let approved = vec![primary.clone(), second.clone(), third.clone()];
+        let windows = approved
+            .iter()
+            .map(|t| pipeline::VisibleWindow {
+                id: t.window_id,
+                pid: t.process.pid,
+                bounds: t.quartz_points,
+                layer: 0,
+            })
+            .collect::<Vec<_>>();
+        request.monitor = Some(pipeline::Monitor {
+            id: 1,
+            bounds: Rect::new(0., 0., 1000., 1000.).unwrap(),
+            windows,
+            approved,
+        });
+        let scoped = source_request(&request, Some(second.window_id)).unwrap();
+        assert_eq!(scoped.monitor.as_ref().unwrap().approved, [primary, second]);
+        assert_eq!(request.monitor.as_ref().unwrap().approved.len(), 3);
+        assert_eq!(
+            scoped.monitor.as_ref().unwrap().windows,
+            request.monitor.as_ref().unwrap().windows
+        );
+        assert!(source_request(&request, Some(u32::MAX)).is_err());
+        request
+            .monitor
+            .as_mut()
+            .unwrap()
+            .approved
+            .push(third.clone());
+        assert!(source_request(&request, Some(third.window_id)).is_err());
+        request.monitor = None;
+        assert!(source_request(&request, Some(third.window_id)).is_err());
+    }
+
     #[test]
     fn multi_window_frame_never_claims_only_the_foreground_app_as_its_source() {
         let mut frame = Arc::try_unwrap(retained_fixture(Instant::now()))
