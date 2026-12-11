@@ -962,7 +962,14 @@ fn prepare_source(
     if !current(app, t) || !capture_session::is_current(app, frame) {
         return Err("Stopped before preparing the source edit.".into());
     }
-    crate::ide_companion::prepare(app, &frame.target, t.generation, t.account, text)?;
+    crate::ide_companion::prepare(
+        app,
+        &frame.target,
+        t.generation,
+        t.account,
+        text,
+        frame.content_stamp(),
+    )?;
     if !current(app, t) {
         crate::ide_companion::cancel(app);
         return Err("The source edit was cancelled.".into());

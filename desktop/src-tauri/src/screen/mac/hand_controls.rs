@@ -175,11 +175,10 @@ pub(super) fn approve_step(
 /// Revoke ordinary tickets before scheduling terminal UI. This completion-only token can hide
 /// the old pointer and report an error, but cannot authorize input or show a pointer again.
 pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), String>) {
+    let prepared =
+        result.is_ok() && crate::ide_companion::has_pending(app, ticket.generation, ticket.account);
     let message = if current(app, ticket) {
-        completion_notice(
-            crate::ide_companion::has_pending(app, ticket.generation, ticket.account),
-            &result,
-        )
+        completion_notice(prepared, &result)
     } else {
         None
     };
@@ -210,6 +209,12 @@ pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), S
         if let Some(window) = handle.get_webview_window(Surface::Hand.label()) {
             let _ = overlay::hide(&window);
         }
+        // Automatic application can consume the edit before this queued ready notice runs.
+        if prepared
+            && !crate::ide_companion::has_pending(&handle, ticket.generation, ticket.account)
+        {
+            return;
+        }
         // Separate, fresh account/config/page checks preserve intentional terminal speech.
         // Holding the run lock prevents a replacement run from starting during dispatch.
         if let Some(message) = message {
@@ -231,7 +236,7 @@ pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), S
 fn completion_notice(prepared: bool, result: &Result<(), String>) -> Option<String> {
     match result {
         Err(error) => Some(error.clone()),
-        Ok(()) if prepared => Some("Source edit prepared, not applied. In your IDE, choose Apply Neb’s Prepared Edit within two minutes. Escape cancels it.".into()),
+        Ok(()) if prepared => Some("Source edit prepared, not applied. JetBrains automatic mode can apply it; otherwise choose Apply Neb’s Prepared Edit in your IDE within two minutes. Escape cancels it.".into()),
         Ok(()) => None,
     }
 }

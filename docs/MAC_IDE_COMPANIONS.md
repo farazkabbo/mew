@@ -10,10 +10,11 @@ an edit. Hand stops planning after preparation. Ordinary browser/document stream
 The broker holds one wiping RAM slot, bound to the captured IDE process launch/window, current
 account, consent generation and a two-minute expiry. It reserves Escape while work is waiting or
 in flight. Escape, stop, sign-out/account replacement, privacy reset, pause and a new preparation
-invalidate the epoch. One expiry worker clears unused slots. There are at most four transport
-workers and one five-second absolute transaction deadline per connection.
+invalidate the epoch. One expiry worker clears unused slots. There are at most four editing workers, four metadata waiters and twelve total connections,
+with one five-second absolute deadline per edit transaction. Idle waiters do not own Escape.
 
-The user then invokes **Apply Neb's Prepared Edit** in the source editor. That command's current
+The user invokes **Apply Neb's Prepared Edit** in the source editor, or enables JetBrains automatic
+mode as described in [the control closeout](MAC_AUTOMATIC_CONTROL.md). That command's current
 selection is the explicit destination. The plugin authenticates Neb, snapshots its source buffer,
 receives an offer, checks its context, and sends Ready. Neb rechecks native authority before
 Commit. The plugin checks the same buffer revision, selection, lifetime and deadline immediately
@@ -80,7 +81,7 @@ uses the installed XcodeKit SDK for command typechecking and executable linking.
 peer fixtures exercise expected helper identity and reject impostors, endpoint confusion and a
 non-JetBrains parent. They do not forge an Apple or JetBrains publisher certificate.
 
-Local verification passed 728 native application tests and 19 helper tests (two opt-in native
+The initial explicit-companion verification passed 728 native application tests and 19 helper tests (two opt-in native
 tests ignored), strict all-target Clippy, formatting, workspace lint/typechecks and all 2,457
 workspace tests, including the backend's 415 tests. All 28 desktop overlay UI tests passed.
 The actual Java policy/transport/transaction checks passed 42 assertions; the Swift source,
@@ -91,6 +92,15 @@ bridge, browser and Safari signed peer fixtures and the new IDE signed sender fi
 The shipped-output secret scan and Git whitespace check passed. Final-head CI is reported
 separately in the PR. These checks do not prove extension activation or real source-editor acceptance. No actual IDE source
 file, browser page, provider call or simulated cross-app typing is used for these fixtures.
+
+## Automatic JetBrains continuation
+
+Automatic mode is now implemented, default off, with an application service/startup hook,
+explicit trust/enable controls, source-event leases and exact prepared IDs. It uses the same
+guarded source transaction; Xcode's public command remains user invoked. See
+[architecture/review](MAC_AUTOMATIC_CONTROL.md) and [enable instructions](../ide-companion/jetbrains/README.md).
+The initial test counts above describe the earlier explicit-only tree; the current closeout/PR
+records the final automatic and Finder verification separately.
 
 ## Manual checklist for the owner
 

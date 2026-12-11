@@ -22,11 +22,17 @@ struct Pending {
     text: SecretBytes,
     expires: Instant,
     epoch: u64,
+    source_stamp: capture_session::ContentStamp,
+    mouse_stamp: u32,
+    id: String,
+    prepared_ms: u64,
 }
 struct Broker {
     pending: Mutex<Option<Pending>>,
     epoch: AtomicU64,
     clients: std::sync::atomic::AtomicUsize,
+    connections: std::sync::atomic::AtomicUsize,
+    watchers: std::sync::atomic::AtomicUsize,
     jetbrains_ready: AtomicBool,
     xcode_ready: AtomicBool,
 }
@@ -38,6 +44,8 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
         pending: Mutex::new(None),
         epoch: AtomicU64::new(1),
         clients: std::sync::atomic::AtomicUsize::new(0),
+        connections: std::sync::atomic::AtomicUsize::new(0),
+        watchers: std::sync::atomic::AtomicUsize::new(0),
         jetbrains_ready: AtomicBool::new(false),
         xcode_ready: AtomicBool::new(false),
     });
@@ -149,6 +157,7 @@ pub fn prepare(
     generation: u64,
     account: [u8; 32],
     text: String,
+    source_stamp: capture_session::ContentStamp,
 ) -> Result<(), String> {
     let text = SecretBytes::from_vec(text.into_bytes());
     cancel(app);
@@ -168,6 +177,12 @@ pub fn prepare(
     {
         return Err("Prepared IDE edit is invalid.".into());
     }
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(|_| "IDE transaction identity unavailable.")?;
+    let prepared_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "Source time unavailable.")?
+        .as_millis() as u64;
     let p = Pending {
         target: target.clone(),
         generation,
@@ -175,6 +190,12 @@ pub fn prepare(
         text,
         expires: Instant::now() + Duration::from_secs(120),
         epoch: b.epoch.load(Ordering::Acquire),
+        source_stamp,
+        prepared_ms,
+        mouse_stamp: mouse_stamp(),
+        id: uuid::Builder::from_random_bytes(nonce)
+            .into_uuid()
+            .to_string(),
     };
     if !live(app, &b, &p) {
         return Err("The target or privacy settings changed.".into());
@@ -197,6 +218,39 @@ pub fn prepare(
     }
     installed
 }
+// Passive counters carry no event contents. Automatic edits stop on intervening input.
+unsafe extern "C" {
+    fn CGEventSourceCounterForEventType(state: i32, event: u32) -> u32;
+}
+fn mouse_stamp() -> u32 {
+    unsafe { CGEventSourceCounterForEventType(0, 5) }
+}
+fn automatic_current(p: &Pending, automatic: bool) -> bool {
+    !automatic
+        || input_unchanged(
+            (p.source_stamp, p.mouse_stamp),
+            (capture_session::content_stamp(), mouse_stamp()),
+        )
+}
+fn automatic_request_matches(
+    p: &Pending,
+    automatic: bool,
+    prepared: Option<&str>,
+    captured_ms: Option<u64>,
+) -> bool {
+    if !automatic {
+        return prepared.is_none() && captured_ms.is_none();
+    }
+    prepared == Some(p.id.as_str())
+        && captured_ms
+            .is_some_and(|at| at > 0 && at < p.prepared_ms && p.prepared_ms - at <= 180_000)
+}
+fn input_unchanged(
+    captured: (capture_session::ContentStamp, u32),
+    current: (capture_session::ContentStamp, u32),
+) -> bool {
+    captured == current
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +270,57 @@ mod tests {
             text: SecretBytes::from_vec(b"synthetic".to_vec()),
             expires: now + Duration::from_secs(120),
             epoch: 4,
+            source_stamp: capture_session::ContentStamp([0; 4]),
+            mouse_stamp: 0,
+            id: "00000000-0000-4000-8000-000000000001".into(),
+            prepared_ms: 100000,
+        }
+    }
+    #[test]
+    fn automatic_context_must_predate_the_exact_preparation_and_cannot_retarget_a_replacement() {
+        let p = pending(Instant::now());
+        assert!(automatic_request_matches(
+            &p,
+            true,
+            Some(&p.id),
+            Some(99999)
+        ));
+        assert!(!automatic_request_matches(
+            &p,
+            true,
+            Some(&p.id),
+            Some(100000)
+        ));
+        assert!(!automatic_request_matches(
+            &p,
+            true,
+            Some(&p.id),
+            Some(100001)
+        ));
+        assert!(!automatic_request_matches(
+            &p,
+            true,
+            Some("different"),
+            Some(99999)
+        ));
+        assert!(!automatic_request_matches(&p, true, None, Some(99999)));
+        assert!(automatic_request_matches(&p, false, None, None));
+        assert!(!automatic_request_matches(
+            &p,
+            false,
+            Some(&p.id),
+            Some(99999)
+        ));
+    }
+    #[test]
+    fn automatic_edits_refuse_intervening_keyboard_pointer_and_scroll_input() {
+        let original = (capture_session::ContentStamp([1, 2, 3, 4]), 10);
+        assert!(input_unchanged(original, original));
+        assert!(!input_unchanged(original, (original.0, 11)));
+        for index in 0..4 {
+            let mut changed = original;
+            changed.0 .0[index] += 1;
+            assert!(!input_unchanged(original, changed));
         }
     }
     #[test]

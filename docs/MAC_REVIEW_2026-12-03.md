@@ -1,5 +1,8 @@
 # Multi-window capture and background browser media review
 
+This is a dated implementation/review record. For current behavior and remaining limits, use
+[the parity ledger](MAC_PARITY.md) and [automatic-edit/app-control closeout](MAC_AUTOMATIC_CONTROL.md).
+
 Base: `5a1c958`, branch `feature/macbook`; `origin/main` remains `07bcb37` on 2026-12-03.
 The owner requested further Mac equivalents before manual testing. This scoped correctness/
 security review covers the new display compositor, positive per-source policy, normal/retained

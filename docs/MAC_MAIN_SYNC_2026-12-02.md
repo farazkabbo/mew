@@ -1,5 +1,8 @@
 # Latest Windows changes: Mac integration map
 
+This is a dated implementation/review record. For current behavior and remaining limits, use
+[the parity ledger](MAC_PARITY.md) and [automatic-edit/app-control closeout](MAC_AUTOMATIC_CONTROL.md).
+
 Compared all 14 commits in `7f4d9fe..07bcb37`, including the merge commit. The changes touch
 60 files. The branch includes them through merge `e275d69`; this map explains how behavior
 from those commits reaches Mac rather than assuming a merge ports Windows-only code.

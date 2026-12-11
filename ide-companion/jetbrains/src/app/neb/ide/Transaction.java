@@ -55,10 +55,29 @@ final class Transaction {
       Target target,
       Runnable armDeadline)
       throws Exception {
+    return run(in, out, s, pid, target, armDeadline, null, 0);
+  }
+
+  static boolean run(
+      InputStream in,
+      OutputStream out,
+      Core.Snapshot s,
+      long pid,
+      Target target,
+      Runnable armDeadline,
+      String prepared,
+      long capturedAtUnixMs)
+      throws Exception {
     String session = UUID.randomUUID().toString(), document = UUID.randomUUID().toString();
     var hello = base("hello", session, document, s);
     hello.put("ide", "jetbrains");
     hello.put("idePid", pid);
+    if (prepared != null) {
+      uuid(prepared);
+      hello.put("automatic", true);
+      hello.put("prepared", prepared);
+      hello.put("capturedAtUnixMs", capturedAtUnixMs);
+    }
     Wire.write(out, hello);
     var offer = receive(in);
     long mono = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

@@ -6,6 +6,14 @@ then answers by voice and in animated ink on the page.
 Product brief: [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md) · Build status and decisions:
 [docs/HANDOFF.md](docs/HANDOFF.md)
 
+## Mac desktop
+
+The Mac implementation lives in the same project as Windows. Start with [Mac setup and
+architecture](docs/MAC_APP.md), [current parity and limits](docs/MAC_PARITY.md), and the
+[manual test guide](desktop/MAC_TESTING.md). The optional [IDE companions](ide-companion/README.md)
+include opt-in automatic JetBrains source editing and Xcode's explicit source command.
+Local builds/tests are separate from owner Apple signing, extension activation and distribution.
+
 ## Repository layout
 
 ```
@@ -17,7 +25,9 @@ backend/supabase/    Postgres migrations (RLS, pgvector) and their tests (PGlite
 packages/shared/     Shared zod schemas, prompts and types (mirrored by Pydantic models in backend/)
 packages/ink/        Framework-free ink logic: geometry, line segmentation, undo/redo, and the
                      tutor's handwriting (glyphs, LaTeX, placement, plots and diagrams)
-desktop/             Mew for Windows: a Tauri v2 shell (hold Ctrl+Alt, tray, review reminders)
+desktop/             Neb for Windows and macOS: one Tauri v2 shell, native tools and shared notebook
+browser-extension/   Browser companions for supported profiles; Safari has native extension packaging
+ide-companion/       JetBrains automatic/explicit source editing and Xcode source command
 ml/                  Mew v2: dataset → fine-tuning → the in-browser gate model
 scripts/             Dev tooling (`pnpm health`, glyph table builder)
 ```

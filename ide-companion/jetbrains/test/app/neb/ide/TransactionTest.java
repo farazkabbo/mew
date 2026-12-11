@@ -24,6 +24,7 @@ public class TransactionTest {
     String failure;
     boolean valid = true;
     boolean applied;
+    boolean automatic;
 
     Fixture(String failure) {
       this.failure = failure;
@@ -34,13 +35,19 @@ public class TransactionTest {
     }
 
     public void flush() throws IOException {
-      Map<String, Object> client = Wire.read(new ByteArrayInputStream(pending.toByteArray()));
+      byte[] framed = pending.toByteArray();
+      String raw =
+          new String(framed, 4, framed.length - 4, java.nio.charset.StandardCharsets.UTF_8);
+      if (raw.contains("\"automatic\":true")) automatic = true;
+      Map<String, Object> client = Wire.parse(raw.replace(",\"automatic\":true", ""));
       pending.reset();
       String type = Wire.string(client, "type");
       Map<String, Object> reply = new LinkedHashMap<>(client);
       switch (type) {
         case "hello" -> {
           hello++;
+          reply.remove("prepared");
+          reply.remove("capturedAtUnixMs");
           reply.remove("ide");
           reply.remove("idePid");
           reply.put("type", "offer");
@@ -89,6 +96,10 @@ public class TransactionTest {
     long expiry;
 
     void run() throws Exception {
+      run(false);
+    }
+
+    void run(boolean auto) throws Exception {
       Core.Snapshot s = new Core.Snapshot("a😀b", 1, 3, 1);
       Transaction.run(
           input,
@@ -109,14 +120,24 @@ public class TransactionTest {
               return true;
             }
           },
-          () -> {});
+          () -> {},
+          auto ? "00000000-0000-4000-8000-000000000001" : null,
+          System.currentTimeMillis() - 1000);
     }
   }
 
   public static void main(String[] args) throws Exception {
+    Fixture auto = new Fixture("");
+    auto.run(true);
+    ok(auto.automatic && auto.mutations == 1 && auto.hello == 1);
     Fixture good = new Fixture("");
     good.run();
-    ok(good.hello == 1 && good.ready == 1 && good.result == 1 && good.mutations == 1);
+    ok(
+        !good.automatic
+            && good.hello == 1
+            && good.ready == 1
+            && good.result == 1
+            && good.mutations == 1);
     for (String fail :
         List.of(
             "offer-extra",

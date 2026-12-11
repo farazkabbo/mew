@@ -1,5 +1,8 @@
 # Mac source sync: December 5, 2026
 
+This is a dated implementation/review record. For current behavior and remaining limits, use
+[the parity ledger](MAC_PARITY.md) and [automatic-edit/app-control closeout](MAC_AUTOMATIC_CONTROL.md).
+
 This records the latest inspected Windows baseline, `origin/main` at `52c6e66`, merged into
 `feature/macbook` by `01ca3e3`. A feature being present in source does not establish installed
 OS behavior. The Mac and Windows use the same web app, backend and shared contracts; separate

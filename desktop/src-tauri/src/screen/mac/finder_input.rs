@@ -1,5 +1,7 @@
 //! Finder selection/navigation is separate from arbitrary app or file execution authority.
-//! Uses only public Accessibility role/ownership metadata, never names, paths or values.
+//! Folder opening additionally validates a native file URL locally; no paths leave this policy.
+#[path = "finder_folders.rs"]
+mod folders;
 
 pub(super) fn supports_bundle(bundle: &str) -> bool {
     bundle.eq_ignore_ascii_case("com.apple.finder")
@@ -7,6 +9,7 @@ pub(super) fn supports_bundle(bundle: &str) -> bool {
 #[derive(Clone, Copy)]
 enum Operation {
     Select,
+    OpenFolder,
     Scroll,
     Navigate,
 }
@@ -17,7 +20,9 @@ fn allows_path(roles: &[String], operation: Operation) -> bool {
     let collection = |role: &str| matches!(role, "AXOutline" | "AXTable" | "AXList" | "AXBrowser");
     let first = roles[0].as_str();
     let target = match operation {
-        Operation::Select => matches!(first, "AXRow" | "AXCell" | "AXStaticText" | "AXImage"),
+        Operation::Select | Operation::OpenFolder => {
+            matches!(first, "AXRow" | "AXCell" | "AXStaticText" | "AXImage")
+        }
         Operation::Navigate => collection(first),
         Operation::Scroll => {
             collection(first)
@@ -60,6 +65,12 @@ fn operation(action: &Action) -> Option<Operation> {
             click_count: 1,
             ..
         } => Some(Operation::Select),
+        Action::Click {
+            button: Button::Primary,
+            click_count: 2,
+            ..
+        } => Some(Operation::OpenFolder),
+        Action::Shortcut(super::actions::Shortcut::Back) => Some(Operation::Navigate),
         Action::Scroll { .. } => Some(Operation::Scroll),
         Action::Key(
             PlainKey::Up
@@ -103,6 +114,16 @@ pub(super) fn matches(
     if !allows_path(&before.roles, operation) {
         return Some(false);
     }
+    let folder = if matches!(operation, Operation::OpenFolder) {
+        Some(folder(&before, deadline)?)
+    } else {
+        None
+    };
+    if let Some(original) = &folder {
+        if *original != self::folder(&before, deadline)? {
+            return Some(false);
+        }
+    }
     revalidate(
         &before,
         &focus,
@@ -113,13 +134,64 @@ pub(super) fn matches(
             if !ordinary_window(window, deadline)? {
                 return None;
             }
+            // All potentially blocking filesystem reads have completed. Re-read URL and
+            // hit coordinates now: a retained row can move or be reused during those reads.
+            let hit = if let Some(original) = &folder {
+                if !original.names(&folder_url(&before, deadline)?) {
+                    return None;
+                }
+                let Action::Click { point, .. } = action else {
+                    return None;
+                };
+                Some(ax::hit(app, expected.process.pid, *point, deadline)?)
+            } else {
+                None
+            };
             let after_window = ax::attr(app.0, "AXFocusedWindow", deadline)?;
             let after_focus = ax::attr(app.0, "AXFocusedUIElement", deadline)?;
-            Some((after_focus, after_window))
+            Some((after_focus, after_window, hit))
         },
         || Instant::now() < deadline,
     )
 }
+
+fn folder(path: &Path<ax::Owned>, deadline: Instant) -> Option<folders::Proof> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::NSString;
+    use std::os::unix::fs::MetadataExt;
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    let uid = unsafe { geteuid() };
+    if std::fs::metadata(&home).ok()?.uid() != uid {
+        return None;
+    }
+    let file = folder_url(path, deadline)?;
+    folders::Proof::read(&file, &home, uid, |p| {
+        p.to_str().is_none_or(|p| {
+            NSWorkspace::sharedWorkspace().isFilePackageAtPath(&NSString::from_str(p))
+        })
+    })
+}
+fn folder_url(path: &Path<ax::Owned>, deadline: Instant) -> Option<std::path::PathBuf> {
+    for (role, node) in path.roles.iter().zip(&path.nodes) {
+        if !matches!(
+            role.as_str(),
+            "AXImage" | "AXStaticText" | "AXCell" | "AXRow"
+        ) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        if let Some(url) = ax::optional_attr(node.0, "AXURL", deadline)? {
+            return ax::local_file_url(url.0);
+        }
+    }
+    None
+}
+
 struct Node<T> {
     role: String,
     subrole: Option<String>,
@@ -182,13 +254,19 @@ fn revalidate<T>(
     window: &T,
     same: impl Fn(&T, &T) -> bool,
     sample_path: impl FnOnce() -> Option<Path<T>>,
-    sample_current: impl FnOnce() -> Option<(T, T)>,
+    sample_current: impl FnOnce() -> Option<(T, T, Option<T>)>,
     valid: impl Fn() -> bool,
 ) -> Option<bool> {
     let after = sample_path()?;
-    let (after_focus, after_window) = sample_current()?;
+    let (after_focus, after_window, hit) = sample_current()?;
     Some(
         valid()
+            && hit.as_ref().is_none_or(|hit| {
+                before
+                    .nodes
+                    .first()
+                    .is_some_and(|original| same(original, hit))
+            })
             && same_snapshot(
                 before,
                 &after,
@@ -264,6 +342,39 @@ mod tests {
         values.iter().map(|v| (*v).into()).collect()
     }
     #[test]
+    fn a_reordered_item_under_the_click_cannot_reuse_a_retained_folder_proof() {
+        let first = Path {
+            roles: roles(&["AXRow", "AXOutline", "AXWindow"]),
+            nodes: vec![1, 2, 3],
+        };
+        for hit in [1, 9] {
+            assert_eq!(
+                revalidate(
+                    &first,
+                    &1,
+                    &3,
+                    |a, b| a == b,
+                    || Some(Path {
+                        roles: first.roles.clone(),
+                        nodes: first.nodes.clone()
+                    }),
+                    || Some((1, 3, Some(hit))),
+                    || true
+                ),
+                Some(hit == 1)
+            );
+        }
+    }
+    #[test]
+    fn primary_double_click_is_a_folder_candidate_not_generic_file_execution() {
+        let action = Action::Click {
+            point: super::super::target::Point { x: 1., y: 1. },
+            button: Button::Primary,
+            click_count: 2,
+        };
+        assert!(operation(&action).is_some());
+    }
+    #[test]
     fn focus_changed_during_second_ancestry_scan_refuses_navigation() {
         use std::cell::Cell;
         let focus = Cell::new(1);
@@ -284,7 +395,7 @@ mod tests {
                         nodes: first.nodes.clone(),
                     })
                 },
-                || Some((focus.get(), 3)),
+                || Some((focus.get(), 3, None)),
                 || true
             ),
             Some(false)
@@ -384,7 +495,7 @@ mod tests {
             Action::Click {
                 point,
                 button: Button::Primary,
-                click_count: 2,
+                click_count: 3,
             },
             Action::Click {
                 point,

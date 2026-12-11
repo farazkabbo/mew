@@ -26,6 +26,8 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(value: Cf);
+    fn CFURLGetTypeID() -> usize;
+    fn CFURLGetString(url: Cf) -> Cf;
     fn CFRetain(value: Cf) -> Cf;
     fn CFArrayGetTypeID() -> usize;
     fn CFArrayGetCount(value: Cf) -> isize;
@@ -170,6 +172,38 @@ pub(crate) fn string_bounded(value: Cf, max: usize) -> Option<String> {
     let result = std::str::from_utf8(&buf[..n]).ok().map(str::to_owned);
     crate::screen::secret::wipe(&mut buf);
     result
+}
+/// AXURL is accepted only as a local file URL, never a web/custom execution URI.
+pub(crate) fn local_file_url(value: Cf) -> Option<std::path::PathBuf> {
+    if value.is_null() || unsafe { CFGetTypeID(value) != CFURLGetTypeID() } {
+        return None;
+    }
+    let encoded = string_bounded(unsafe { CFURLGetString(value) }, 4000)?;
+    let url = tauri::Url::parse(&encoded).ok()?;
+    if url.scheme() != "file"
+        || url.host_str().is_some_and(|h| h != "localhost")
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    url.to_file_path().ok()
+}
+pub(crate) fn hit(app: &Owned, pid: i32, point: target::Point, deadline: Instant) -> Option<Owned> {
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let mut value = std::ptr::null();
+    if unsafe {
+        AXUIElementCopyElementAtPosition(app.0, point.x as f32, point.y as f32, &mut value)
+    } != 0
+    {
+        return None;
+    }
+    let value = Owned::new(value)?;
+    (element(value.0, pid) && Instant::now() < deadline).then_some(value)
 }
 pub(crate) fn boolean(value: Cf) -> Option<bool> {
     (unsafe { CFGetTypeID(value) == CFBooleanGetTypeID() })

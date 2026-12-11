@@ -166,14 +166,14 @@ in [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md).
 
 ## The docs
 
-| Doc                                                                                                                | Read it for                                          |
-| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| [BUILD_BRIEF.md](BUILD_BRIEF.md)                                                                                   | The original product brief                           |
-| [HANDOFF.md](HANDOFF.md)                                                                                           | Status, decisions, security invariants, recipes      |
-| [FEATURES.md](FEATURES.md), [USAGE.md](USAGE.md)                                                                   | What's built and how to use it                       |
-| [SCREEN_COACH.md](SCREEN_COACH.md) (+ S3, S3_2, NOTES_CHECK)                                                       | The desktop tutor                                    |
-| [NOTEBOOKS_K.md](NOTEBOOKS_K.md)                                                                                   | Notebook tree, PDFs, drawn explanations, handwriting |
-| [NEB_APP_UI.md](NEB_APP_UI.md)                                                                                     | The UI system ("the desk")                           |
-| [DESKTOP_API.md](DESKTOP_API.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)                                         | The desktop app's API contract, and releasing it     |
-| [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md), [LAUNCH_TESTING.md](LAUNCH_TESTING.md), [PREVIEW_SETUP.md](PREVIEW_SETUP.md) | Launch: limits, testing, the test copy               |
-| [MAC_APP.md](MAC_APP.md)                                                                                           | Plan for a macOS version of the desktop app          |
+| Doc                                                                                                                | Read it for                                              |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| [BUILD_BRIEF.md](BUILD_BRIEF.md)                                                                                   | The original product brief                               |
+| [HANDOFF.md](HANDOFF.md)                                                                                           | Status, decisions, security invariants, recipes          |
+| [FEATURES.md](FEATURES.md), [USAGE.md](USAGE.md)                                                                   | What's built and how to use it                           |
+| [SCREEN_COACH.md](SCREEN_COACH.md) (+ S3, S3_2, NOTES_CHECK)                                                       | The desktop tutor                                        |
+| [NOTEBOOKS_K.md](NOTEBOOKS_K.md)                                                                                   | Notebook tree, PDFs, drawn explanations, handwriting     |
+| [NEB_APP_UI.md](NEB_APP_UI.md)                                                                                     | The UI system ("the desk")                               |
+| [DESKTOP_API.md](DESKTOP_API.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)                                         | The desktop app's API contract, and releasing it         |
+| [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md), [LAUNCH_TESTING.md](LAUNCH_TESTING.md), [PREVIEW_SETUP.md](PREVIEW_SETUP.md) | Launch: limits, testing, the test copy                   |
+| [MAC_APP.md](MAC_APP.md)                                                                                           | Current Mac architecture, setup and compatibility limits |

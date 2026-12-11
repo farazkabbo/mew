@@ -1,5 +1,8 @@
 # Mac integration review: December 5, 2026
 
+This is a dated implementation/review record. For current behavior and remaining limits, use
+[the parity ledger](MAC_PARITY.md) and [automatic-edit/app-control closeout](MAC_AUTOMATIC_CONTROL.md).
+
 ## Scope
 
 Reviewed the Safari native transport, host/profile identity, request deadlines, native wake

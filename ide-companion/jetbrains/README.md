@@ -19,6 +19,29 @@ when building. This injects a publisher requirement into the generated Trust cla
 an unconfigured development plugin as a publisher-verified release. The default local build
 instead requires an explicit development-trust warning and pins both app/helper CDHashes.
 
+## Automatic editing (manual enable, then automatic operation)
+
+After installing the ZIP, enable **Tools → Automatically Apply Neb Edits**. Select and explicitly
+trust your Neb.app. This default-off setting persists; a public startup activity restarts one
+application service when a project opens. It uses no listening HTTP port and opens no background
+trust dialog. Keep one writable local main editor focused before asking Neb to write.
+
+The plugin captures the source before its metadata-only wait. Native authorizes only the exact
+prepared ID and a snapshot older than preparation; both sides repeat source, target, account,
+consent, epoch and deadline checks before one replacement. Document, caret, selection and tab
+listeners invalidate the source lease, including switching away and back. Native passive input
+and mouse-motion counters cancel stale automatic requests. Every ID is attempted at most once.
+
+Disable the toggle to stop automatic editing. **Reset Neb Companion Trust** also disables it and
+invalidates queued work. Restarting with changed app/helper hashes refuses until you explicitly
+reset and trust the new build. Automatic mode never moves an old edit into a newly selected file.
+If a valid source lease was unavailable or too late, use explicit Apply within the pending expiry.
+Normal Undo reverses an edit. Automatic mode does not save/build/run or execute terminal commands.
+
+The pure test script includes actual automatic wire, lifecycle and metadata-watch checks.
+SDK compilation checks service/startup/listener API compatibility; installed-runtime behavior
+still needs the owner's manual acceptance cases.
+
 ## Install and use (manual)
 
 1. In the IDE's Plugins settings choose Install Plugin from Disk and select the ZIP. Restart if

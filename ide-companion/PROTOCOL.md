@@ -1,8 +1,7 @@
 # Neb IDE edit protocol v1
 
-The owner approved Xcode and JetBrains companions. They apply a **prepared replacement of
-the source editor's selected range** when the user invokes `Apply Neb's Prepared Edit` in
-the IDE. This is a distinct explicit source-edit transaction, not generic keyboard/console
+The owner approved Xcode and JetBrains companions. They apply a **prepared replacement of the source editor's selected range** through explicit
+`Apply Neb's Prepared Edit`, or JetBrains' separately enabled automatic mode. This is a distinct explicit source-edit transaction, not generic keyboard/console
 control. Neb prepares text through its existing authenticated Hand/Write path, holds only
 one pending edit in RAM for at most 120 seconds, and tells the user to invoke the IDE command.
 No edit is claimed applied at preparation time. No arbitrary IDE action, shell, save/run,
@@ -34,11 +33,39 @@ without NUL/C0 controls except tab, CR and LF. Never print wire payloads.
 
 At any precommit failure Neb may send
 `{"type":"reject","version":1,"code":"noPending|denied|expired|changed|unavailable"}`.
-The transaction deadline is 5 seconds from offer; the client uses a bounded transport deadline
+The native transaction deadline is 5 seconds from its initial Hello; the client uses a bounded transport deadline
 and checks absolute expiry immediately before changing a buffer. A missing/uncertain result
 consumes the pending edit and is never automatically retried. Escape, account switch, pause,
 privacy changes and a replacement preparation invalidate pending work. Already dispatched
 operations cannot be rolled back; report that limit honestly.
+
+## JetBrains automatic extension to v1
+
+Existing explicit Hello remains valid without new fields. An automatic Hello additionally has
+`"automatic":true`, `"prepared":"UUID"` and `"capturedAtUnixMs":123`. The broker requires that exact
+pending ID and a source snapshot strictly older than preparation, bounded to three minutes.
+Manual Hello may not carry automatic-only context. Xcode cannot request automatic mode.
+Offer/Ready/Commit/result stay unchanged. The broker repeats the original captured input stamp
+and post-preparation mouse-motion check before disclosure/dispatch for automatic requests.
+
+A separate one-shot `--editor-watch` helper forwards metadata-only messages:
+
+- Plugin: `{"type":"watch","version":1,"idePid":123,"after":""}`. `after` is empty initially or
+  the last seen prepared UUID; it prevents rediscovering and retrying the same pending edit.
+- Broker: `{"type":"availability","version":1,"available":1,"edit":"UUID"}`, or
+  `{"type":"availability","version":1,"available":0,"edit":""}` after a bounded idle wait.
+
+Both exact signed helper and actual JetBrains parent are authenticated before availability.
+The wait cannot take the pending slot, disclose source text or authorize an edit. Four idle
+watchers are bounded separately from four editing workers; twelve total handshakes/connections
+are allowed. Idle waits do not own Escape. Each wait lasts at most twenty seconds; helpers
+exit within twenty-five seconds. The existing edit helper keeps its six-second hard lifetime.
+
+The plugin snapshots the source on EDT before waiting and retains document/selection/frame
+identity. Document, caret, selection and editor-tab event listeners invalidate the lease even
+if the source later looks the same. A stale/uncertain prepared ID is retired rather than tried
+with a fresh context. Enable/disable/reset/unload invalidate automatic epochs and dispose leases.
+No background trust prompt or generic command interface is added.
 
 ## Transport and peers
 

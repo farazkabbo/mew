@@ -9,6 +9,8 @@ import com.intellij.openapi.ui.Messages;
 public final class ResetTrust extends AnAction {
   @Override
   public void actionPerformed(AnActionEvent event) {
+    AutomaticEditing.get().stop();
+    PropertiesComponent.getInstance().setValue(AutomaticEditing.ENABLED, false);
     PropertiesComponent props = PropertiesComponent.getInstance();
     for (String key : new String[] {"neb.ide.app", "neb.ide.app.hash", "neb.ide.helper.hash"}) {
       props.unsetValue(key);

@@ -156,10 +156,80 @@ fn editor_relay() -> Result<(), ()> {
     let _ = socket.shutdown(Shutdown::Both);
     Ok(())
 }
+#[cfg(target_os = "macos")]
+fn editor_watch() -> Result<(), ()> {
+    use std::{
+        io::{self, Write},
+        os::unix::net::UnixStream,
+        path::PathBuf,
+        time::Duration,
+    };
+    if std::env::args_os().skip(1).collect::<Vec<_>>()
+        != [std::ffi::OsString::from("--editor-watch")]
+    {
+        return Err(());
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(25));
+        std::process::exit(1);
+    });
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or(())?;
+    let mut socket =
+        UnixStream::connect(home.join("Library/Application Support/app.mew.desktop/ide.sock"))
+            .map_err(|_| ())?;
+    auth::authenticate_server(&socket).map_err(|_| ())?;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(22)))
+        .map_err(|_| ())?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(1)))
+        .map_err(|_| ())?;
+    let request = editor_protocol::read_frame(&mut io::stdin().lock()).map_err(|_| ())?;
+    if !matches!(
+        serde_json::from_slice::<editor_protocol::Incoming>(&request),
+        Ok(editor_protocol::Incoming::Watch { version: 1, .. })
+    ) {
+        return Err(());
+    }
+    socket
+        .write_all(&(request.len() as u32).to_le_bytes())
+        .and_then(|_| socket.write_all(&request))
+        .map_err(|_| ())?;
+    let response = editor_protocol::read_frame(&mut socket).map_err(|_| ())?;
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Availability {
+        r#type: String,
+        version: u32,
+        available: u8,
+        edit: String,
+    }
+    let value: Availability = serde_json::from_slice(&response).map_err(|_| ())?;
+    if value.r#type != "availability"
+        || value.version != 1
+        || value.available > 1
+        || (value.available == 1 && !editor_protocol::id(&value.edit))
+        || (value.available == 0 && !value.edit.is_empty())
+    {
+        return Err(());
+    }
+    let mut output = io::stdout().lock();
+    output
+        .write_all(&(response.len() as u32).to_le_bytes())
+        .and_then(|_| output.write_all(&response))
+        .and_then(|_| output.flush())
+        .map_err(|_| ())
+}
 fn main() {
     #[cfg(target_os = "macos")]
     let ok = if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--editor")) {
         editor_relay().is_ok()
+    } else if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--editor-watch"))
+    {
+        editor_watch().is_ok()
     } else {
         relay().is_ok()
     };

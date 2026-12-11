@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.*;
 
 public final class ApplyPreparedEdit extends AnAction {
-  private static final AtomicBoolean ACTIVE = new AtomicBoolean();
+  static final AtomicBoolean ACTIVE = new AtomicBoolean();
   private static final ScheduledExecutorService TIMER =
       Executors.newSingleThreadScheduledExecutor(
           r -> {
@@ -56,15 +56,36 @@ public final class ApplyPreparedEdit extends AnAction {
   }
 
   private void begin(Project project, Trust.Pin pin) {
+    begin(project, pin, () -> true, false, () -> {});
+  }
+
+  static void beginAutomatic(Context context, Trust.Pin pin, String prepared) {
+    if (!context.current.getAsBoolean() || !context.valid() || !ACTIVE.compareAndSet(false, true)) {
+      context.finished.run();
+      return;
+    }
+    context.prepared = prepared;
+    ApplicationManager.getApplication()
+        .executeOnPooledThread(() -> new ApplyPreparedEdit().exchange(context, pin));
+  }
+
+  private void begin(
+      Project project,
+      Trust.Pin pin,
+      java.util.function.BooleanSupplier current,
+      boolean automatic,
+      Runnable finished) {
     try {
       Editor editor = FileEditorManager.getInstance(project).getSelectedTextEditor();
       Core.require(editor != null);
-      Context context = new Context(project, editor);
+      Context context = new Context(project, editor, current, automatic, finished);
       Core.require(context.guard().main() && context.valid());
       ApplicationManager.getApplication().executeOnPooledThread(() -> exchange(context, pin));
     } catch (Exception e) {
       ACTIVE.set(false);
-      notice(project, "Focus a writable main source editor before applying Neb's prepared edit.");
+      finished.run();
+      if (!automatic)
+        notice(project, "Focus a writable main source editor before applying Neb's prepared edit.");
     }
   }
 
@@ -123,15 +144,17 @@ public final class ApplyPreparedEdit extends AnAction {
                   return applied[0];
                 }
               },
-              () -> offerDeadline[0] = TIMER.schedule(child::destroyForcibly, 5, TimeUnit.SECONDS));
-      notice(
-          c.project,
+              () -> offerDeadline[0] = TIMER.schedule(child::destroyForcibly, 5, TimeUnit.SECONDS),
+              c.prepared,
+              c.capturedAtUnixMs);
+      feedback(
+          c,
           applied
               ? "Neb's prepared edit was applied. Undo reverses it."
               : "Prepared edit refused because the source context changed.");
     } catch (Exception e) {
-      notice(
-          c.project,
+      feedback(
+          c,
           "Prepared edit did not complete. Check the source editor; an uncertain edit is never"
               + " retried automatically.");
     } finally {
@@ -139,19 +162,46 @@ public final class ApplyPreparedEdit extends AnAction {
       if (offerDeadline[0] != null) offerDeadline[0].cancel(false);
       if (process != null) process.destroyForcibly();
       ACTIVE.set(false);
+      c.finished.run();
     }
+  }
+
+  private static void feedback(Context context, String text) {
+    if (!context.automatic) {
+      notice(context.project, text);
+      return;
+    }
+    if (!context.current.getAsBoolean()) return;
+    ApplicationManager.getApplication()
+        .invokeLater(
+            () -> {
+              if (!context.project.isDisposed()) {
+                com.intellij.notification.NotificationGroupManager.getInstance()
+                    .getNotificationGroup("Neb IDE")
+                    .createNotification(
+                        text, com.intellij.notification.NotificationType.INFORMATION)
+                    .notify(context.project);
+              }
+            },
+            ModalityState.nonModal());
   }
 
   static void notice(Project p, String text) {
     ApplicationManager.getApplication()
         .invokeLater(
             () -> {
-              if (!p.isDisposed()) Messages.showInfoMessage(p, text, "Neb Prepared Edit");
+              if (p == null || !p.isDisposed())
+                Messages.showInfoMessage(p, text, "Neb Prepared Edit");
             },
             ModalityState.nonModal());
   }
 
   static final class Context {
+    final java.util.function.BooleanSupplier current;
+    final boolean automatic;
+    String prepared;
+    final long capturedAtUnixMs;
+    final Runnable finished;
     final Project project;
     final Editor editor;
     final Document document;
@@ -160,7 +210,15 @@ public final class ApplyPreparedEdit extends AnAction {
     final Window window;
     final Core.Snapshot snapshot;
 
-    Context(Project p, Editor e) {
+    Context(
+        Project p,
+        Editor e,
+        java.util.function.BooleanSupplier current,
+        boolean automatic,
+        Runnable finished) {
+      this.current = current;
+      this.automatic = automatic;
+      this.finished = finished;
       project = p;
       editor = e;
       document = e.getDocument();
@@ -168,6 +226,7 @@ public final class ApplyPreparedEdit extends AnAction {
       frame = WindowManager.getInstance().getIdeFrame(p);
       window = SwingUtilities.getWindowAncestor(e.getContentComponent());
       snapshot = snapshot();
+      capturedAtUnixMs = System.currentTimeMillis();
     }
 
     Core.Snapshot snapshot() {
@@ -202,7 +261,8 @@ public final class ApplyPreparedEdit extends AnAction {
               && window == SwingUtilities.getWindowAncestor(editor.getContentComponent())
               && SwingUtilities.isDescendingFrom(
                   editor.getContentComponent(), frame.getComponent()),
-          !project.isDisposed()
+          current.getAsBoolean()
+              && !project.isDisposed()
               && !editor.isDisposed()
               && !editor.isViewer()
               && ModalityState.current().equals(ModalityState.nonModal())

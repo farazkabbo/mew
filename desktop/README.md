@@ -1,6 +1,12 @@
 # Mew desktop app
 
-Windows behavior is documented below. The **same app/project** also has a Mac development build; see [Mac testing](MAC_TESTING.md) and the [current parity ledger](../docs/MAC_PARITY.md) for what is implemented and still open.
+The Mac build shares this Tauri project with Windows. [Mac setup](../docs/MAC_APP.md),
+[parity](../docs/MAC_PARITY.md), [automatic editing/app control](../docs/MAC_AUTOMATIC_CONTROL.md)
+and [IDE companion setup](../ide-companion/README.md) describe its current behavior. JetBrains
+can apply Neb edits automatically after explicit opt-in; Xcode uses a source command. Finder
+supports verified ordinary-folder opening and Back in addition to selection/navigation.
+
+Windows-specific implementation details are documented below. The **same app/project** also has a Mac development build; see [Mac testing](MAC_TESTING.md) and the [current parity ledger](../docs/MAC_PARITY.md) for what is implemented and still open.
 
 A [Tauri v2](https://v2.tauri.app) shell around the Mew web app. The window shows the web app
 (the same pages, in Edge WebView2), and adds what a web page can't do:

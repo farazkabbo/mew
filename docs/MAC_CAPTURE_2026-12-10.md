@@ -1,5 +1,8 @@
 # Mac display capture review — December 10, 2026
 
+This is a dated implementation/review record. For current behavior and remaining limits, use
+[the parity ledger](MAC_PARITY.md) and [automatic-edit/app-control closeout](MAC_AUTOMATIC_CONTROL.md).
+
 This review records the approved expansion of Mac display capture. The owner approved
 continuing on December 6 and December 10. It replaces the former four-source and
 one-window-per-process limits. It does not establish that every Windows integration

@@ -226,7 +226,7 @@ incomplete AX trees and ambiguous/private contexts remain refused or black. See
   EditContext inputs. Writable main-editor ancestry, exact process/window and final focus
   are required; terminals, consoles, unknown webviews and execution/save commands refuse.
 - Finder now supports explicit capture plus bounded list selection, scrolling and navigation.
-  File execution, typing, Enter, menus, double clicks and arbitrary shortcuts are excluded.
+  Arbitrary files, executable packages, typing, Enter and generic menus remain excluded. Verified ordinary folders support double-click opening; Back maps to Command-[.
   Its input policy repeats exact ancestor identity and samples focus after the second scan.
 - Sixteen explicit browser/channel connection choices are exposed in settings, including
   Opera, Vivaldi, Arc and supported Chrome/Brave/Edge channels. Registration, signed peer
@@ -236,10 +236,25 @@ incomplete AX trees and ambiguous/private contexts remain refused or black. See
 - Native player failures are isolated per adapter under one absolute read deadline; healthy
   native players and browser discovery remain reachable, with partial-failure warnings.
 
-Xcode/JetBrains now have optional source-edit companions: Neb prepares a complete replacement,
-then the user invokes Apply Neb’s Prepared Edit in the IDE. See [implementation and owner
+Xcode/JetBrains have optional source-edit companions. JetBrains now supports opt-in automatic
+application to its unchanged focused source editor; explicit Apply remains available in both IDE families. See [implementation and owner
 acceptance](MAC_IDE_COMPANIONS.md). Xcode uses its public user-invoked command model; this is
 not automatic background editing. Signing/activation and installed-version acceptance remain with the owner.
 See [the implementation and review record](MAC_APP_CONTROL_2026-12-10.md) and
 [the browser matrix](MAC_BROWSER_COMPANION.md). Generic foreign native-media enumeration
 and unavailable dynamic native skip flags retain their documented public-API limits.
+
+## Automatic JetBrains and Finder closeout (2026-12-10)
+
+JetBrains now has an opt-in application service, startup hookup, explicit enable/disable and
+trust-reset cancellation. It snapshots the source before waiting, binds automatic application
+to a unique preparation ID and checks preparation ordering, source events, original capture
+input, mouse motion, account, consent and native target. Seen/uncertain requests are never
+replayed into a new document. Manual Apply and Xcode's source command remain compatible.
+
+Finder double-click opens only an owned, canonical ordinary folder under the home directory,
+with repeat AX/file URL/filesystem identity/package checks. Back uses Command-[. No generic
+file execution or arbitrary process/terminal authority is introduced.
+
+See [the final control architecture and classified boundaries](MAC_AUTOMATIC_CONTROL.md),
+[IDE setup](../ide-companion/README.md) and [manual acceptance](../desktop/MAC_TESTING.md).

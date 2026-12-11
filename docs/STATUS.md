@@ -5,16 +5,16 @@ The plan's baseline (section 1) matches the code, with the notes below.
 
 ## Baseline check (section 1)
 
-| Claim                                                           | Status                | Evidence                                                                                  |
-| --------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
-| Neb's hand (clicks and types when asked)                        | done                  | `desktop/src-tauri/src/screen/screen_hand.rs`, `win/mouse.rs`, `win/typing.rs`            |
-| SHOW ME / DO IT / CATCH ME                                      | done                  | `screen/cursor/*`, `cursor_run.rs`, `cursor_do.rs`, `docs/CURSOR_MODES.md`                |
-| Privacy frame, private windows, blocked apps, pause             | done                  | `screen/privacy/*`, `win/indicator.rs`                                                    |
-| 8 free questions, atomic in Postgres                            | done                  | `migrations/20261112000000_question_quota.sql` (`reserve_question`: one guarded `UPDATE`) |
-| Redis limits, daily cap, kill switch                            | done                  | `frontend/src/server/question-gate.ts`, `rate-limit.ts`, `limits.ts`                      |
-| Desktop sign-in (PKCE, polling, one-time codes, "Continue as…") | done                  | `backend/src/mew_api/devices/tokens.py`, `features/desktop/AuthorizeDesktop.tsx`          |
-| Handoff                                                         | partial (flagged off) | `docs/HANDOFF_FEATURE.md` "Not built yet"                                                 |
-| Mac app                                                         | not on main           | branch `feature/macbook`                                                                  |
+| Claim                                                           | Status                                    | Evidence                                                                                                                             |
+| --------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Neb's hand (clicks and types when asked)                        | done                                      | `desktop/src-tauri/src/screen/screen_hand.rs`, `win/mouse.rs`, `win/typing.rs`                                                       |
+| SHOW ME / DO IT / CATCH ME                                      | done                                      | `screen/cursor/*`, `cursor_run.rs`, `cursor_do.rs`, `docs/CURSOR_MODES.md`                                                           |
+| Privacy frame, private windows, blocked apps, pause             | done                                      | `screen/privacy/*`, `win/indicator.rs`                                                                                               |
+| 8 free questions, atomic in Postgres                            | done                                      | `migrations/20261112000000_question_quota.sql` (`reserve_question`: one guarded `UPDATE`)                                            |
+| Redis limits, daily cap, kill switch                            | done                                      | `frontend/src/server/question-gate.ts`, `rate-limit.ts`, `limits.ts`                                                                 |
+| Desktop sign-in (PKCE, polling, one-time codes, "Continue as…") | done                                      | `backend/src/mew_api/devices/tokens.py`, `features/desktop/AuthorizeDesktop.tsx`                                                     |
+| Handoff                                                         | partial (flagged off)                     | `docs/HANDOFF_FEATURE.md` "Not built yet"                                                                                            |
+| Mac app                                                         | implemented on branch, acceptance pending | `feature/macbook`; native tools, browser companions, automatic JetBrains and explicit Xcode editing; [current ledger](MAC_PARITY.md) |
 
 ## Workstreams
 

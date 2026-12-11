@@ -2,6 +2,28 @@
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
 
+## Automatic JetBrains and Finder acceptance
+
+See [companion setup](../ide-companion/jetbrains/README.md) before starting these cases. These
+are owner-run installed-app checks, not claims established by synthetic fixtures.
+
+1. Install the rebuilt JetBrains ZIP. Enable **Tools → Automatically Apply Neb Edits** and
+   verify your trusted Neb.app. Keep a writable local source editor focused before asking Neb.
+2. Ask Hand/Write for a short insertion. Without invoking Apply, verify exactly one insertion,
+   truthful applied status and normal IDE Undo. Repeat for an explicitly selected range.
+3. During generation/waiting, edit the document, switch away and back, move the caret/selection,
+   move the mouse, pause, sign out, disable automatic mode, or reset trust. The old automatic
+   edit must refuse. Preparing another edit must not let an older callback consume it.
+4. Test an edit prepared before automatic mode/source watching became ready. It must not silently
+   retarget into a fresh buffer. Explicit Apply remains the fallback within the pending expiry.
+5. Close/reopen a project/IDE with the toggle enabled. Confirm automatic mode resumes only with
+   trusted matching app/helper pins and a valid focused source. A Neb rebuild requires trust reset.
+6. Drop the helper connection around application. Inspect the document; no uncertain edit may
+   repeat automatically. Keep terminals, consoles, previews, remote files and multi-caret contexts refused.
+7. In Finder's supported list/column structures, ask Hand to open an ordinary folder under your
+   home by double-click, then go Back. Verify regular files, apps/packages, symlinks, folders outside
+   home and unknown URL metadata refuse. Renaming remains its separate confirmation workflow.
+
 ## 1. Open the correct app
 
 1. Quit an older Neb instance. Open `desktop/src-tauri/target/debug/bundle/macos/Neb.app` from this repository.

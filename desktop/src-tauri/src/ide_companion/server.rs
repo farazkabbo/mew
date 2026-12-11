@@ -62,8 +62,8 @@ fn listen(app: &AppHandle, b: &Arc<Broker>, path: PathBuf, xcode: bool) -> io::R
             let Some(b) = weak.upgrade() else { break };
             match listener.accept() {
                 Ok((socket, _)) => {
-                    if b.clients.fetch_add(1, Ordering::AcqRel) >= 4 {
-                        b.clients.fetch_sub(1, Ordering::AcqRel);
+                    if b.connections.fetch_add(1, Ordering::AcqRel) >= 12 {
+                        b.connections.fetch_sub(1, Ordering::AcqRel);
                         continue;
                     }
                     let app = app.clone();
@@ -72,12 +72,12 @@ fn listen(app: &AppHandle, b: &Arc<Broker>, path: PathBuf, xcode: bool) -> io::R
                         .name("neb-ide-edit".into())
                         .spawn(move || {
                             let _ = serve(&app, &worker, socket, xcode);
-                            worker.clients.fetch_sub(1, Ordering::AcqRel);
+                            worker.connections.fetch_sub(1, Ordering::AcqRel);
                             crate::mac_shortcut::release_escape(&app);
                         })
                         .is_err()
                     {
-                        b.clients.fetch_sub(1, Ordering::AcqRel);
+                        b.connections.fetch_sub(1, Ordering::AcqRel);
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -154,9 +154,24 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
     let transaction_deadline = Instant::now() + Duration::from_secs(5);
     auth::require_editor_sender(&socket, xcode)?;
     let mut io = DeadlineIo::new(&mut socket, transaction_deadline)?;
+    let message = wire::read(&mut io)?;
+    if let Incoming::Watch {
+        version: 1,
+        ide_pid,
+        after,
+    } = message
+    {
+        if xcode {
+            return Err(denied());
+        }
+        return watch(b, &mut socket, ide_pid, &after);
+    }
     let Incoming::Hello {
         version,
         ide,
+        automatic,
+        prepared,
+        captured_at_unix_ms,
         session,
         ide_pid,
         document,
@@ -164,7 +179,7 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         start,
         end,
         length,
-    } = wire::read(&mut io)?
+    } = message
     else {
         return Err(wire::invalid());
     };
@@ -176,19 +191,38 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         end,
         length,
     };
-    if version != 1 || !c.valid() || ide != if xcode { "xcode" } else { "jetbrains" } {
+    if version != 1
+        || !c.valid()
+        || (xcode && automatic)
+        || (automatic && !prepared.as_deref().is_some_and(wire::id))
+        || (!automatic && (prepared.is_some() || captured_at_unix_ms.is_some()))
+        || (automatic && captured_at_unix_ms.is_none())
+        || ide != if xcode { "xcode" } else { "jetbrains" }
+    {
         return Err(wire::invalid());
     }
     let peer = auth::authenticate_editor(&socket, xcode, ide_pid)?;
+    if b.clients.fetch_add(1, Ordering::AcqRel) >= 4 {
+        b.clients.fetch_sub(1, Ordering::AcqRel);
+        return Err(denied());
+    }
+    struct Edit<'a>(&'a Broker);
+    impl Drop for Edit<'_> {
+        fn drop(&mut self) {
+            self.0.clients.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    let _editing = Edit(b);
     let mut io = DeadlineIo::new(&mut socket, transaction_deadline)?;
     let p = {
         let mut pending = b.pending.lock().map_err(|_| denied())?;
         if pending.as_ref().is_some_and(|p| {
-            !peer.matches(
-                p.target.process.pid,
-                &p.target.process.bundle_id,
-                p.target.process.launch_time_bits,
-            )
+            !automatic_request_matches(p, automatic, prepared.as_deref(), captured_at_unix_ms)
+                || !peer.matches(
+                    p.target.process.pid,
+                    &p.target.process.bundle_id,
+                    p.target.process.launch_time_bits,
+                )
         }) {
             drop(pending);
             return reject(&mut io, "changed");
@@ -203,7 +237,8 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         p.target.process.pid,
         &p.target.process.bundle_id,
         p.target.process.launch_time_bits,
-    ) || !live(app, b, &p)
+    ) || !automatic_current(&p, automatic)
+        || !live(app, b, &p)
     {
         return reject(&mut io, "changed");
     }
@@ -219,11 +254,59 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
                 p.target.process.pid,
                 &p.target.process.bundle_id,
                 p.target.process.launch_time_bits,
-            ) && live(app, b, &p)
+            ) && automatic_current(&p, automatic)
+                && live(app, b, &p)
         },
     )?;
     notify_result(app, &p, outcome.code());
     Ok(())
+}
+
+// This metadata-only wait never takes a pending edit and never reserves Escape.
+fn watch(b: &Broker, socket: &mut UnixStream, pid: i32, after: &str) -> io::Result<()> {
+    if !after.is_empty() && !wire::id(after) {
+        return Err(wire::invalid());
+    }
+    let peer = auth::authenticate_editor(socket, false, pid)?;
+    if b.watchers.fetch_add(1, Ordering::AcqRel) >= 4 {
+        b.watchers.fetch_sub(1, Ordering::AcqRel);
+        return Err(denied());
+    }
+    struct Waiter<'a>(&'a Broker);
+    impl Drop for Waiter<'_> {
+        fn drop(&mut self) {
+            self.0.watchers.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    let _waiter = Waiter(b);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let id = loop {
+        let candidate = b
+            .pending
+            .lock()
+            .map_err(|_| denied())?
+            .as_ref()
+            .filter(|p| {
+                p.id != after
+                    && Instant::now() < p.expires
+                    && b.epoch.load(Ordering::Acquire) == p.epoch
+                    && peer.matches(
+                        p.target.process.pid,
+                        &p.target.process.bundle_id,
+                        p.target.process.launch_time_bits,
+                    )
+            })
+            .map(|p| p.id.clone());
+        if candidate.is_some() || Instant::now() >= deadline {
+            break candidate;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let mut io = DeadlineIo::new(socket, Instant::now() + Duration::from_secs(1))?;
+    wire::write(
+        &mut io,
+        &serde_json::json!({"type":"availability","version":1,"available":u8::from(id.is_some()),"edit":id.unwrap_or_default()}),
+    )
 }
 
 fn notify_result(app: &AppHandle, pending: &Pending, status: &str) {

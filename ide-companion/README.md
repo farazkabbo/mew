@@ -4,7 +4,19 @@ These optional companions let **Xcode and JetBrains editors apply one prepared s
 They are part of the same Neb app and reuse its account, consent, capture and generation flow.
 They do not run a second backend or need API keys of their own.
 
-## How the feature works
+## Automatic JetBrains mode
+
+Install the rebuilt JetBrains plugin, then enable **Tools → Automatically Apply Neb Edits** and
+verify your trusted Neb.app. Keep the writable local source editor focused before asking Neb.
+The plugin snapshots that source before waiting; a valid new preparation can apply automatically
+without a second command. Disable the toggle or reset trust to stop automatic work.
+
+Document/caret/selection/tab changes, intervening input, cancellation and stale source ownership
+refuse the automatic edit. Each prepared ID is attempted once; it cannot be retried in another
+file. A preparation made before the watcher had a valid source snapshot uses explicit Apply
+instead. Rebuilding Neb invalidates its saved build pins. See [details](../docs/MAC_AUTOMATIC_CONTROL.md).
+
+## Explicit Apply (JetBrains and Xcode)
 
 1. Enable Screen Coach and its explicit click/type permission. Keep the supported IDE's source
    window in front. Ask Hand to type or Write to prepare the replacement you want.
@@ -19,7 +31,7 @@ They do not run a second backend or need API keys of their own.
 
 Press Escape while waiting to cancel. Preparing another edit replaces the old pending one.
 A successful preparation stops Hand's planner; it does not continue clicking an unchanged IDE.
-The apply command is intentionally user invoked. Xcode's public extension API supplies its
+The explicit Apply command remains user invoked; JetBrains automatic mode is a separate opt-in. Xcode's public extension API supplies its
 buffer only during this command, so automatic background typing is not the Xcode workflow.
 
 A lost acknowledgment can mean the edit happened. Check the source before trying again;

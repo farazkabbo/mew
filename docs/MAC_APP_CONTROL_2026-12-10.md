@@ -100,3 +100,10 @@ Unknown applications, unsupported Accessibility trees and arbitrary browser fork
 inherit grants. Public macOS Now Playing does not establish a foreign-session reader
 matching Windows GSMTC, and the inspected native-player dictionaries do not expose the
 same dynamic skip-availability flags. Those remain explicit platform/API boundaries.
+
+## Subsequent automatic editing and navigation
+
+The later [automatic-control closeout](MAC_AUTOMATIC_CONTROL.md) adds opt-in automatic JetBrains
+editing and verified ordinary-folder double clicks/Back. The selection-only Finder restrictions
+and explicit-only JetBrains workflow described earlier in this dated review are superseded by
+that implementation. Xcode remains user invoked. Earlier test counts describe the earlier tree.

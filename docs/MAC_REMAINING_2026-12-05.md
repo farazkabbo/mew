@@ -1,5 +1,8 @@
 # Remaining Mac features: December 5 checkpoint
 
+This is a dated implementation/review record. For current behavior and remaining limits, use
+[the parity ledger](MAC_PARITY.md) and [automatic-edit/app-control closeout](MAC_AUTOMATIC_CONTROL.md).
+
 The approved December 10 display implementation supersedes the pending-capture section below.
 See [the current review](MAC_CAPTURE_2026-12-10.md).
 

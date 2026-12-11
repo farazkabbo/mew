@@ -29,6 +29,13 @@ and Neb's hand: its own cursor clicks for the student when asked). Desktop relea
 are built. Spec, decisions, measured numbers and the manual checklist are in
 [CURSOR_MODES.md](CURSOR_MODES.md). New device routes: `/api/screen/plan`, `/api/screen/recipe`.
 
+**2026-12-10, `feature/macbook` (not merged to main):** the Mac implementation and browser/IDE
+companions are in the same desktop project. JetBrains supports opt-in automatic source editing;
+Xcode retains its public source command. Finder includes verified ordinary-folder opening.
+Start with [MAC_APP.md](MAC_APP.md), [MAC_PARITY.md](MAC_PARITY.md) and
+[the control closeout](MAC_AUTOMATIC_CONTROL.md). Manual testing, Apple signing, provisioning
+and extension activation remain owner steps; source/build verification is recorded separately.
+
 ## 1. Working agreement (from the project owner)
 
 - Build **one milestone at a time**. After each: run it, verify the acceptance criteria, and

@@ -5,10 +5,22 @@ pub const MAX_FRAME: usize = 131072;
 #[derive(Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum Incoming {
+    #[serde(rename = "watch", rename_all = "camelCase")]
+    Watch {
+        version: u32,
+        ide_pid: i32,
+        after: String,
+    },
     #[serde(rename = "hello", rename_all = "camelCase")]
     Hello {
         version: u32,
         ide: String,
+        #[serde(default)]
+        automatic: bool,
+        #[serde(default)]
+        prepared: Option<String>,
+        #[serde(default)]
+        captured_at_unix_ms: Option<u64>,
         session: String,
         ide_pid: i32,
         document: String,
@@ -117,6 +129,18 @@ pub fn write<T: Serialize>(w: &mut impl Write, message: &T) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn watch_and_explicit_auto_hello_have_distinct_strict_shapes() {
+        assert!(serde_json::from_str::<Incoming>(
+            r#"{"type":"watch","version":1,"idePid":42,"after":""}"#
+        )
+        .is_ok());
+        assert!(serde_json::from_str::<Incoming>(
+            r#"{"type":"watch","version":1,"idePid":42,"text":"forbidden"}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<Incoming>(r#"{"type":"hello","version":1,"ide":"jetbrains","idePid":42,"session":"x","document":"x","revision":"x","start":0,"end":0,"length":0,"automatic":true}"#).is_ok());
+    }
     #[test]
     fn strict_context_and_text_bounds() {
         let mut c = Context {

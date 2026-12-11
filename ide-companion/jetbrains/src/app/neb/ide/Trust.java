@@ -71,6 +71,17 @@ final class Trust {
     return new Pin(app, helper, inspect(app, APP_ID), inspect(helper, HELPER_ID));
   }
 
+  static Pin saved() throws Exception {
+    PropertiesComponent props = PropertiesComponent.getInstance();
+    String path = props.getValue("neb.ide.app");
+    Core.require(path != null);
+    Pin pin = resolve(Path.of(path));
+    Core.require(
+        pin.appHash.equals(props.getValue("neb.ide.app.hash"))
+            && pin.helperHash.equals(props.getValue("neb.ide.helper.hash")));
+    return pin;
+  }
+
   static Pin select(Project project) throws Exception {
     PropertiesComponent props = PropertiesComponent.getInstance();
     String path = props.getValue("neb.ide.app");
@@ -90,7 +101,7 @@ final class Trust {
     String notice =
         RELEASE_TEAM.isEmpty()
             ? "DEVELOPMENT TRUST: no release publisher is configured. Only continue if you built"
-                  + " and trust this app. Updates require clearing the saved pin.\n"
+                + " and trust this app. Updates require clearing the saved pin.\n"
             : "Trust this signed Neb app?\n";
     int answer =
         Messages.showYesNoDialog(
@@ -111,9 +122,13 @@ final class Trust {
   }
 
   static Process launch(Pin pin) throws Exception {
+    return launch(pin, false);
+  }
+
+  static Process launch(Pin pin, boolean watch) throws Exception {
     Pin current = resolve(pin.app);
     Core.require(current.equals(pin));
-    return new ProcessBuilder(pin.helper.toString(), "--editor")
+    return new ProcessBuilder(pin.helper.toString(), watch ? "--editor-watch" : "--editor")
         .redirectError(ProcessBuilder.Redirect.DISCARD)
         .start();
   }

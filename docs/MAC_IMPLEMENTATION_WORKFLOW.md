@@ -1,5 +1,9 @@
 # Completing Windows feature parity on Mac
 
+Current continuation: [automatic JetBrains editing and Finder navigation](MAC_AUTOMATIC_CONTROL.md)
+and [the parity ledger](MAC_PARITY.md) supersede earlier capture-only/explicit-only status.
+The owner retains manual testing and Apple signing; historical milestone evidence below remains historical.
+
 Integration base: `e275d69`, branch `feature/macbook`, including `origin/main` through `07bcb37` (refreshed 2026-12-02). Owner authorization: implement every Windows desktop feature in the same shared app, automate tests, run code/security review, then commit verified work. Manual Mac acceptance follows. No placeholder, compiled-but-unused adapter or intentionally unavailable handler counts as implemented.
 
 ## Execution and verification checklist
