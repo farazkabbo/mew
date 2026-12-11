@@ -65,6 +65,50 @@ fn region(rect: Rect, area: Rect, width: u32, height: u32, safe: bool) -> PixelR
     }
     rect
 }
+/// Attribute only pixels wholly owned by one approved source in this exact composite.
+/// The first intersecting outer region owns the decision, including its black border;
+/// a partially intersecting front window must never fall through to a lower source.
+pub(crate) fn crop_owner<'a>(
+    monitor: &Monitor,
+    approved: &'a [Target],
+    primary: &Target,
+    width: u32,
+    height: u32,
+    crop: PixelRect,
+) -> Option<&'a Target> {
+    if !bound(monitor, approved, primary)
+        || width == 0
+        || height == 0
+        || crop.left >= crop.right
+        || crop.top >= crop.bottom
+        || crop.right > width
+        || crop.bottom > height
+    {
+        return None;
+    }
+    for window in monitor
+        .windows
+        .iter()
+        .filter(|w| intersects(w.bounds, monitor.bounds))
+    {
+        let outer = region(window.bounds, monitor.bounds, width, height, false);
+        if crop.left >= outer.right
+            || crop.right <= outer.left
+            || crop.top >= outer.bottom
+            || crop.bottom <= outer.top
+        {
+            continue;
+        }
+        let owner = approved.iter().find(|t| t.window_id == window.id)?;
+        let inner = region(window.bounds, monitor.bounds, width, height, true);
+        return (crop.left >= inner.left
+            && crop.top >= inner.top
+            && crop.right <= inner.right
+            && crop.bottom <= inner.bottom)
+            .then_some(owner);
+    }
+    None
+}
 fn size(
     primary: &Target,
     monitor: &Monitor,
@@ -323,6 +367,88 @@ mod tests {
     fn rgb(image: &Pixels, x: u32, y: u32) -> &[u8] {
         let start = ((y * image.width + x) * 4) as usize;
         &image.data.as_slice()[start..start + 3]
+    }
+    fn crop(left: u32, top: u32, right: u32, bottom: u32) -> PixelRect {
+        PixelRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+    #[test]
+    fn crop_owner_refuses_mixed_windows_and_unknown_front_occluders() {
+        let (primary, other, monitor) = fixture();
+        let approved = [primary.clone(), other.clone()];
+        assert_eq!(
+            crop_owner(&monitor, &approved, &primary, 8, 4, crop(4, 0, 8, 4)),
+            Some(&primary)
+        );
+        assert_eq!(
+            crop_owner(&monitor, &approved, &primary, 8, 4, crop(0, 0, 1, 4)),
+            Some(&other)
+        );
+        assert!(crop_owner(&monitor, &approved, &primary, 8, 4, crop(3, 0, 5, 4)).is_none());
+        assert!(crop_owner(&monitor, &approved, &primary, 8, 4, crop(0, 0, 4, 4)).is_none());
+        assert!(crop_owner(&monitor, &approved, &primary, 8, 4, crop(1, 1, 2, 2)).is_none());
+    }
+    #[test]
+    fn crop_owner_never_skips_a_partially_intersecting_approved_front_window() {
+        let (primary, mut other, mut monitor) = fixture();
+        monitor.windows.remove(0);
+        other.quartz_points = Rect::new(-8., 0., 4., 4.).unwrap();
+        monitor.windows[1].bounds = other.quartz_points;
+        let approved = [primary.clone(), other.clone()];
+        assert_eq!(
+            crop_owner(&monitor, &approved, &primary, 8, 4, crop(4, 0, 6, 4)),
+            Some(&primary)
+        );
+        // Lower window contains this crop, but its right-hand pixels belong to primary.
+        assert!(crop_owner(&monitor, &approved, &primary, 8, 4, crop(3, 0, 5, 4)).is_none());
+    }
+    #[test]
+    fn crop_owner_matches_fractional_black_borders_exactly() {
+        let (primary, mut other, mut monitor) = fixture();
+        monitor.windows.remove(0);
+        other.quartz_points = Rect::new(-9.75, 0.25, 3.5, 3.5).unwrap();
+        monitor.windows[1].bounds = other.quartz_points;
+        let approved = [primary.clone(), other.clone()];
+        assert_eq!(
+            crop_owner(&monitor, &approved, &primary, 8, 4, crop(1, 1, 3, 3)),
+            Some(&other)
+        );
+        for border in [
+            crop(0, 1, 1, 2),
+            crop(3, 1, 4, 2),
+            crop(1, 0, 2, 1),
+            crop(1, 3, 2, 4),
+        ] {
+            assert!(crop_owner(&monitor, &approved, &primary, 8, 4, border).is_none());
+        }
+    }
+    #[test]
+    fn crop_owner_accepts_full_single_source_and_rejects_invalid_crop_or_binding() {
+        let (primary, _, mut monitor) = fixture();
+        monitor.bounds = primary.quartz_points;
+        monitor.windows.retain(|w| w.id == primary.window_id);
+        let approved = [primary.clone()];
+        assert_eq!(
+            crop_owner(&monitor, &approved, &primary, 4, 4, crop(0, 0, 4, 4)),
+            Some(&primary)
+        );
+        for invalid in [
+            crop(0, 0, 0, 4),
+            crop(0, 2, 4, 2),
+            crop(3, 0, 2, 4),
+            crop(0, 0, 5, 4),
+            crop(0, 0, 4, 5),
+        ] {
+            assert!(crop_owner(&monitor, &approved, &primary, 4, 4, invalid).is_none());
+        }
+        assert!(crop_owner(&monitor, &approved, &primary, 0, 4, crop(0, 0, 1, 1)).is_none());
+        let mut changed = primary.clone();
+        changed.process.pid += 1;
+        assert!(crop_owner(&monitor, &[changed], &primary, 4, 4, crop(0, 0, 4, 4)).is_none());
     }
     #[test]
     fn separately_bound_windows_from_one_app_compose_beyond_four_sources() {

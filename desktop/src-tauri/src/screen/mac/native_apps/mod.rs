@@ -164,6 +164,14 @@ fn matches_pin(pin: &Pin, peer: &NativePeer) -> bool {
 /// still refuses unknown metadata. No installed-app accessibility acceptance is implied.
 // Scrivener identity and native text/outline contract: first-party preference reset guide
 // and developer AppKit implementation notes, recorded in the adapter closeout docs.
+// iA Writer's released Mac identity is documented in its sandbox container and preferences:
+// https://ia.net/writer/support/help/trouble-shooting
+// https://ia.net/writer/support/preview/custom-templates
+// Native editor and macOS VoiceOver contract (inspected 2026-12-11):
+// https://ia.net/writer/support/basics/features
+// https://ia.net/writer/support/help/accessibility?platform=mac
+// Its HTML preview/publishing UI does not inherit control: every event still needs the
+// existing full-window and ordinary native-control proof. Installed AX acceptance is pending.
 fn control_supported(bundle: &str) -> bool {
     matches!(
         bundle,
@@ -173,6 +181,7 @@ fn control_supported(bundle: &str) -> bool {
             | "org.libreoffice.script"
             | "com.bean-osx.Bean"
             | "com.literatureandlatte.scrivener3"
+            | "pro.writer.mac"
     )
 }
 fn eligible(bundle: &str) -> bool {
@@ -403,6 +412,20 @@ pub fn mac_native_apps(window: tauri::Webview, request: Request) -> Result<View,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ia_writer_has_exact_document_producer_identity() {
+        assert!(eligible("pro.writer.mac"));
+        assert!(control_supported("pro.writer.mac"));
+        for bundle in [
+            "pro.writer.mac.fake",
+            "pro.writer.Mac",
+            "pro.writer",
+            "com.informationarchitects.Writer",
+            "pro.writer.ios",
+        ] {
+            assert!(!control_supported(bundle), "{bundle}");
+        }
+    }
     #[test]
     fn scrivener_three_has_exact_document_producer_identity() {
         assert!(eligible("com.literatureandlatte.scrivener3"));

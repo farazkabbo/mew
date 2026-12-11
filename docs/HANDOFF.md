@@ -1,8 +1,10 @@
 # Handoff: state of the build
 
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
 Current adapter closeout: [Scrivener, LibreWolf/Zen/Waterfox, Cog and verification boundaries](MAC_ADAPTER_CLOSEOUT.md). Owner testing and publisher signing remain separate.
 
-2026-12-11, `feature/macbook`: [additional native app approvals and guarded controls](MAC_NATIVE_APPS.md) extend the existing Mac adapters. Unknown eligible signed apps are read-only; six document producers can opt in to editing. The owner has explicitly authorized this continuation, tests, reviews, commit and push; the older default working agreement below does not supersede that authorization.
+2026-12-11, `feature/macbook`: [additional native app approvals and guarded controls](MAC_NATIVE_APPS.md) extend the existing Mac adapters. Unknown eligible signed apps are read-only; seven document producers can opt in to editing. The owner has explicitly authorized this continuation, tests, reviews, commit and push; the older default working agreement below does not supersede that authorization.
 
 Context for a new working session. Read this, then [BUILD_BRIEF.md](BUILD_BRIEF.md) (the
 product brief), then the root [README.md](../README.md) and [backend/README.md](../backend/README.md).

@@ -18,7 +18,7 @@ use crate::screen::{
 };
 
 #[path = "display_composite.rs"]
-mod display_composite;
+pub(super) mod display_composite;
 
 const MAX_RAW_BYTES: usize = 128 * 1024 * 1024;
 const MAX_JPEG_BYTES: usize = 16 * 1024 * 1024;

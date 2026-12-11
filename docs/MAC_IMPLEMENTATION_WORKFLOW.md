@@ -1,5 +1,7 @@
 # Completing Windows feature parity on Mac
 
+Current source attribution and app catalogue: [crop attribution](MAC_SOURCE_ATTRIBUTION.md) and [native apps](MAC_NATIVE_APPS.md).
+
 Current continuation: [automatic JetBrains editing and Finder navigation](MAC_AUTOMATIC_CONTROL.md)
 and [the parity ledger](MAC_PARITY.md) supersede earlier capture-only/explicit-only status.
 The owner retains manual testing and Apple signing; historical milestone evidence below remains historical.
@@ -18,7 +20,7 @@ Integration base: `e275d69`, branch `feature/macbook`, including `origin/main` t
 - [x] Hand/typing, public native target/action adapters, user approval and actual execution limits/cancellation.
 - [x] SHOW ME, DO IT chores/rule renaming/theme/replay/undo and CATCH ME's five rules with consent/local state.
 - [x] Handoff behind its existing flag: protected local timeline, preview/redaction/Send, receiver/deep links and safe Pick up.
-- [ ] Exact browser/player support equivalence: inspected Chrome/Brave, paired Chromium/Firefox companion profiles and native Spotify/Music/TV/VLC/QuickTime adapters exist; Safari native transport and generic system-wide media remain explicit platform gaps.
+- [ ] Exact browser/player support equivalence: inspected Chrome/Brave, paired Chromium/Firefox companion profiles and native Spotify/Music/TV/VLC/QuickTime adapters exist; Safari native transport is implemented with owner activation/signing pending; generic system-wide media remains an explicit platform boundary.
 - [x] Scoped whole-branch correctness/security reviews (see each dated record for scope); focused regression fixes; full repository and native checks; package from exact source; commit verified result.
 
 For each checkbox record implementing files, normal-app entry points, denial/cancellation behavior, automated evidence and review result. Runtime-only checks belong to the owner's manual acceptance list and must not hide missing implementation.

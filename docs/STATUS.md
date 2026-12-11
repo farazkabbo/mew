@@ -1,5 +1,7 @@
 # neb build status (master plan, 2026-12-05)
 
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
 Current Mac adapter closeout: [supported paths, verification and boundaries](MAC_ADAPTER_CLOSEOUT.md).
 
 The December 11 continuation also adds Monaco editor variants, opt-in Bean controls and multi-profile browser selection; see [current compatibility](MAC_NATIVE_APPS.md).

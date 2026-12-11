@@ -18,7 +18,7 @@ fn display_reply_matches(before: &wire::Window, after: &wire::Window, expected: 
         && bounds_match(after, expected.quartz_points)
 }
 #[derive(Clone, Copy)]
-enum DisplayUse {
+pub(crate) enum DisplaySourceUse {
     Capture,
     StoredMetadata,
 }
@@ -43,7 +43,7 @@ fn display_on_main(
     primary: &Target,
     expected: &Target,
     generation: u64,
-    purpose: DisplayUse,
+    purpose: DisplaySourceUse,
     browser: Option<wire::Window>,
     deadline: Instant,
 ) -> bool {
@@ -59,12 +59,14 @@ fn display_on_main(
                 return;
             }
             let primary_current = match purpose {
-                DisplayUse::Capture => capture_session::display_capture_target_current_main(
+                DisplaySourceUse::Capture => capture_session::display_capture_target_current_main(
                     &handle, &primary, &expected, generation,
                 ),
-                DisplayUse::StoredMetadata => capture_session::display_stored_target_current_main(
-                    &handle, &primary, &expected, generation,
-                ),
+                DisplaySourceUse::StoredMetadata => {
+                    capture_session::display_stored_target_current_main(
+                        &handle, &primary, &expected, generation,
+                    )
+                }
             };
             let valid = Instant::now() < deadline
                 && live(&handle, generation)
@@ -103,88 +105,153 @@ fn bound_connection_matches(connections: &[broker::ConnectionStatus], binding: &
     matching.next().is_some() && matching.next().is_none()
 }
 
-fn display_probe(
+/// Copy one unambiguous prior native binding, then verify that exact immutable source.
+/// This does not discover a background tab or grant any pixel acquisition authority.
+pub(crate) fn capture_display_source(
     app: &AppHandle,
     primary: &Target,
     expected: &Target,
     generation: u64,
-    purpose: DisplayUse,
     deadline: Instant,
     current: &dyn Fn() -> bool,
-) -> bool {
+) -> Option<CapturedSource> {
     if objc2::MainThreadMarker::new().is_some()
         || !current()
         || !live(app, generation)
         || Instant::now() >= deadline
     {
-        return false;
+        return None;
     }
-    let Ok(account) = service_call::credential_stamp(app) else {
-        return false;
-    };
+    let source = pin_display_source(app, expected, generation)?;
+    refresh_display_source(
+        app,
+        &source,
+        primary,
+        expected,
+        generation,
+        DisplaySourceUse::Capture,
+        deadline,
+        current,
+    )?;
+    Some(source)
+}
+
+fn pin_display_source(
+    app: &AppHandle,
+    expected: &Target,
+    generation: u64,
+) -> Option<CapturedSource> {
+    let account = service_call::credential_stamp(app).ok()?;
+    let bridge = app.try_state::<Bridge>()?;
+    let bindings = bridge.bindings.lock().ok()?;
+    let mut matching = bindings
+        .iter()
+        .filter(|binding| display_binding_matches(binding, expected, &account));
+    let binding = matching.next()?.clone();
+    if matching.next().is_some() {
+        return None;
+    }
+    Some(CapturedSource {
+        binding,
+        generation,
+    })
+}
+
+/// Refresh only the frame-owned profile/window/tab/document. Mutable discovery bindings
+/// are never consulted, so a new mapping cannot retarget this source's saved pixels.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refresh_display_source(
+    app: &AppHandle,
+    source: &CapturedSource,
+    primary: &Target,
+    expected: &Target,
+    generation: u64,
+    purpose: DisplaySourceUse,
+    deadline: Instant,
+    current: &dyn Fn() -> bool,
+) -> Option<wire::Window> {
+    if objc2::MainThreadMarker::new().is_some() || Instant::now() >= deadline {
+        return None;
+    }
+    let bridge = app.try_state::<Bridge>()?;
+    let binding = &source.binding;
     let valid = || {
         Instant::now() < deadline
             && current()
             && live(app, generation)
-            && service_call::credential_stamp(app).ok() == Some(account)
+            && source.matches(
+                expected,
+                generation,
+                service_call::credential_stamp(app).ok(),
+                &binding.window,
+            )
+            && bound_connection_matches(&bridge.server.status(), binding)
     };
-    let Some(bridge) = app.try_state::<Bridge>() else {
-        return false;
-    };
-    let Some(binding) = bridge.bindings.lock().ok().and_then(|bindings| {
-        bindings
-            .iter()
-            .find(|binding| display_binding_matches(binding, expected, &account))
-            .cloned()
-    }) else {
-        return false;
-    };
-    // Refresh only the exact prior profile; a sibling cannot supply this mapping.
-    if !bound_connection_matches(&bridge.server.status(), &binding)
-        || !valid()
+    if !valid()
         || !display_on_main(app, primary, expected, generation, purpose, None, deadline)
+        || !valid()
     {
-        return false;
+        return None;
     }
-    let scope = broker::Target {
-        window_id: Some(binding.window.id),
-        tab_id: Some(binding.window.tab.id),
-        document_id: Some(binding.window.tab.document_id.clone()),
-        ..Default::default()
-    };
-    let Ok(reply) = bridge.server.request_before(
-        &binding.connection,
+    let reply = bridge
+        .server
+        .request_before(
+            &binding.connection,
+            generation,
+            wire::Operation::Probe,
+            source_scope(&binding.window),
+            deadline,
+        )
+        .ok()?;
+    let window = reply.window.filter(|_| reply.status == wire::Status::Ok)?;
+    if !source.matches(
+        expected,
         generation,
-        wire::Operation::Probe,
-        scope,
-        deadline,
-    ) else {
-        return false;
-    };
-    let Some(window) = reply.window.filter(|_| reply.status == wire::Status::Ok) else {
-        return false;
-    };
-    valid()
-        && display_reply_matches(&binding.window, &window, expected)
-        && display_on_main(
+        service_call::credential_stamp(app).ok(),
+        &window,
+    ) || !display_reply_matches(&binding.window, &window, expected)
+        || !valid()
+        || !display_on_main(
             app,
             primary,
             expected,
             generation,
             purpose,
-            Some(window),
+            Some(window.clone()),
             deadline,
         )
-        && bound_connection_matches(&bridge.server.status(), &binding)
-        && bridge.bindings.lock().is_ok_and(|bindings| {
-            bindings.iter().any(|now| {
-                now.connection == binding.connection
-                    && now.target == binding.target
-                    && now.account == Some(account)
-                    && display_reply_matches(&binding.window, &now.window, expected)
-            })
-        })
-        && valid()
+        || !valid()
+    {
+        return None;
+    }
+    Some(window)
+}
+
+fn display_probe(
+    app: &AppHandle,
+    primary: &Target,
+    expected: &Target,
+    generation: u64,
+    purpose: DisplaySourceUse,
+    deadline: Instant,
+    current: &dyn Fn() -> bool,
+) -> bool {
+    // Existing policy callers have no frame provenance. They still pin a single binding for
+    // this check; retained frame callers use refresh_display_source with their owned source.
+    if matches!(purpose, DisplaySourceUse::Capture) {
+        return capture_display_source(app, primary, expected, generation, deadline, current)
+            .is_some();
+    }
+    if objc2::MainThreadMarker::new().is_some() || !current() || Instant::now() >= deadline {
+        return false;
+    }
+    let Some(source) = pin_display_source(app, expected, generation) else {
+        return false;
+    };
+    refresh_display_source(
+        app, &source, primary, expected, generation, purpose, deadline, current,
+    )
+    .is_some()
 }
 /// Fresh read-only normal/private evidence for an explicitly opted-in display capture. This
 /// cannot discover an unmapped browser window and cannot substitute a retained Card grant.
@@ -201,7 +268,7 @@ pub(crate) fn display_capture_probe(
         primary,
         expected,
         generation,
-        DisplayUse::Capture,
+        DisplaySourceUse::Capture,
         deadline,
         current,
     )
@@ -221,7 +288,7 @@ pub(crate) fn display_stored_probe(
         primary,
         expected,
         generation,
-        DisplayUse::StoredMetadata,
+        DisplaySourceUse::StoredMetadata,
         deadline,
         current,
     )
@@ -303,6 +370,22 @@ mod tests {
                 },
             },
         };
+        let captured = CapturedSource {
+            binding: binding.clone(),
+            generation: 7,
+        };
+        let mut unfocused = binding.window.clone();
+        unfocused.focused = false;
+        assert!(captured.matches(&source, 7, Some([1; 32]), &unfocused));
+        // Later mutable discoveries cannot replace the captured document or account.
+        let mut replacement = binding.clone();
+        replacement.window.tab.document_id = "2".repeat(32);
+        assert!(!captured.matches(&source, 7, Some([1; 32]), &replacement.window));
+        assert!(!captured.matches(&source, 7, Some([2; 32]), &unfocused));
+        assert!(!captured.matches(&source, 8, Some([1; 32]), &unfocused));
+        let mut relaunched = source.clone();
+        relaunched.process.launch_time_bits += 1;
+        assert!(!captured.matches(&relaunched, 7, Some([1; 32]), &unfocused));
         assert!(display_binding_matches(&binding, &source, &[1; 32]));
         assert!(!display_binding_matches(&binding, &source, &[2; 32]));
         let mut changed = source.clone();

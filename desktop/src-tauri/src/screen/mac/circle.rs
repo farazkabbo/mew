@@ -661,7 +661,7 @@ pub fn mark_bound_checked(
     if !current_retained(app, &frame) {
         return Err("The drawing target changed.".into());
     }
-    let b = frame.target.quartz_points;
+    let b = frame.captured.metadata.quartz_points;
     let size = frame.captured.metadata.captured_pixels;
     if points.is_empty()
         || points.len() > 4000
@@ -737,7 +737,7 @@ pub fn drawing_view(app: &AppHandle, display: Rect) -> (Value, Vec<[f32; 4]>) {
         return (json!([]), vec![]);
     };
     let frame = &s.frame;
-    let b = frame.target.quartz_points;
+    let b = frame.captured.metadata.quartz_points;
     let size = frame.captured.metadata.captured_pixels;
     let point = |(x, y): Pt| {
         [
@@ -819,7 +819,7 @@ fn show_for(app: &AppHandle, view: Value, serial: u64) {
                             && valid(&handle, s)
                     })
                     .filter(|_| service_call::credential_stamp(&handle).ok() == Some(stamp))
-                    .map(|s| s.frame.target.quartz_points)
+                    .map(|s| s.frame.captured.metadata.quartz_points)
             })
         });
         if let Some(bounds) = bounds {
@@ -1239,7 +1239,7 @@ pub fn read_selected_question_checked(
     }
     let focus = selection_pixels(
         region,
-        frame.target.quartz_points,
+        frame.captured.metadata.quartz_points,
         frame.captured.metadata.captured_pixels,
     )
     .ok_or("Select a question inside the captured window.")?;
@@ -1338,7 +1338,16 @@ fn ask_for(app: &AppHandle, question: String, ticket: ActionTicket) -> Result<()
     show_for(app, json!({"mode":"thinking"}), serial);
     let result: Result<(), String> = (|| {
         let (jpeg, width, height) = focus_image(&frame, focus)?;
-        let source = super::source_meta::read(app, &frame);
+        let source = super::source_meta::read_crop(
+            app,
+            &frame,
+            crate::screen::privacy::redact::PixelRect {
+                left: focus.left,
+                top: focus.top,
+                right: focus.right,
+                bottom: focus.bottom,
+            },
+        );
         let head = AskHead {
             session_id: id,
             question: if question.is_empty() {

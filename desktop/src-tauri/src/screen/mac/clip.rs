@@ -318,10 +318,13 @@ pub fn screen_clip_ready(window: WebviewWindow) -> Result<PreviewInfo, String> {
             .collect(),
         cards: d.ink.cards.clone(),
         source: PreviewSource {
-            app: d.frame.target.process.bundle_id.clone(),
+            app: d.source.app.clone(),
             title: d.source.title.clone(),
             link: d.source.url.clone(),
-            include_link: d.source.url.is_some(),
+            include_link: d.source.url.is_some()
+                || d.frame.is_display_capture()
+                    && runtime::of(window.app_handle())
+                        .is_ok_and(|r| r.snapshot().0.circle.include_source_link),
         },
         place: d.destination.as_ref().map(Place::label),
         expires_in_ms: d
@@ -464,7 +467,16 @@ fn save(
         pixel_ratio: 1.,
         strokes: kept.into_iter().map(|(_, stroke)| stroke).collect(),
         source: {
-            let mut source = draft.source.clone();
+            let mut source = super::source_meta::read_crop(
+                app,
+                &draft.frame,
+                crate::screen::privacy::redact::PixelRect {
+                    left: crop.0,
+                    top: crop.1,
+                    right: crop.2,
+                    bottom: crop.3,
+                },
+            );
             if !_include_link {
                 source.url = None;
                 source.timestamp_sec = None;

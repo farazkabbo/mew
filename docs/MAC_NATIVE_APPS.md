@@ -1,6 +1,8 @@
 # Additional native Mac applications
 
-Scrivener 3 now joins the explicit control catalogue. Named focused native tables/outlines accept vertical navigation only; see [the adapter closeout](MAC_ADAPTER_CLOSEOUT.md).
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
+iA Writer (`pro.writer.mac`) now joins the explicit control catalogue. Its exact identity and macOS accessibility support are documented by [iA troubleshooting](https://ia.net/writer/support/help/trouble-shooting) and [iA accessibility](https://ia.net/writer/support/help/accessibility?platform=mac). Named focused native tables/outlines accept vertical navigation only; see [the adapter closeout](MAC_ADAPTER_CLOSEOUT.md).
 
 Updated 2026-12-11 on `feature/macbook`. Windows baseline: `origin/main` through `52c6e66`.
 This adds a device-local approval path to the existing app, rather than a separate Mac product.
@@ -9,7 +11,7 @@ This adds a device-local approval path to the existing app, rather than a separa
 
 Open Neb Settings → Privacy → Other native apps. Start the app you want to use, choose
 **List running apps**, select it and approve the native confirmation. Reading is the default.
-For CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3, a separate checkbox enables the supported
+For CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3 and iA Writer, a separate checkbox enables the supported
 editing controls. Removal cancels active work. An app update changes its code hash and requires
 approval again. A saved approval is permission to attempt verification, not permission to read
 any window belonging to that app.
@@ -26,7 +28,7 @@ focus; double-clicking a row, link, button or readonly text is refused. It does 
 The additional approval catalogue is separate from the built-in adapters. TextEdit, Preview,
 Pages, Numbers, Keynote, Word, Excel and PowerPoint retain their existing standard native paths.
 Finder, VS Code/Cursor and their supported variants, JetBrains and Xcode retain their dedicated
-capture/control or companion contracts. Six optional document producers is not the total app list.
+capture/control or companion contracts. Seven optional document producers is not the total app list.
 
 ## How permission stays tied to the app
 
@@ -49,7 +51,7 @@ invalidates pending work. Nothing treats a bundle ID or a settings checkbox as l
 ## Support limits
 
 Unknown signed apps receive read-only approval. The control catalogue is positively restricted
-to the six document producers above. Known terminal, system, sensitive and browser families are
+to the seven document producers above. Known terminal, system, sensitive and browser families are
 excluded from this optional route. Bundle metadata cannot identify every possible unknown app's
 purpose: an unrecognized terminal could qualify for read-only approval if it exposes an otherwise
 eligible native tree. It cannot receive control through this path. Browser approval still requires

@@ -100,7 +100,9 @@ function showSource({ source, place }: PreviewInfo): void {
   if (linkLine) linkLine.textContent = source.link ?? "";
   if (linkToggle) {
     linkToggle.checked = source.includeLink;
-    linkToggle.disabled = source.link === null;
+    // A display crop is resolved natively only after Save. This checkbox requests a
+    // verified link; it cannot grant attribution to mixed or unproved pixels.
+    linkToggle.disabled = source.link === null && source.app !== "display.exe";
   }
 }
 

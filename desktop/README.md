@@ -1,10 +1,12 @@
 # Mew desktop app
 
+Current source update: [verified crop attribution](../docs/MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
 Current app/browser/player additions and review boundaries: [adapter closeout](../docs/MAC_ADAPTER_CLOSEOUT.md).
 
 VS Code Insiders and VSCodium stable/Insiders share the source-editor proof. Browser capture supports uniquely bound profiles when several profiles are connected.
 
-Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
+Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3 and iA Writer. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
 
 The Mac build shares this Tauri project with Windows. [Mac setup](../docs/MAC_APP.md),
 [parity](../docs/MAC_PARITY.md), [automatic editing/app control](../docs/MAC_AUTOMATIC_CONTROL.md)

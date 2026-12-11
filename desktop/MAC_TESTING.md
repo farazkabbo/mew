@@ -26,7 +26,7 @@ See [the media guide](../docs/MAC_MEDIA_PLAYERS.md) and
    opening Settings does not grant anything. Cancel the native approval once and verify no grant.
 2. With disposable content, approve a signed native app for screen questions. Verify foreground
    Ask, Circle/Clip and optional multi-window behavior; embedded web/secure/unknown windows refuse.
-3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3, opt in to editing and test a small insertion,
+3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3 and iA Writer, opt in to editing and test a small insertion,
    navigation, scrolling and named click. Undo afterward. Unsupported controls must refuse.
 4. Remove the approval while an answer/input is pending. Verify old work stops. Repeat with pause,
    sign-out, focus/source changes and app restart/update; changed code requires reapproval.
@@ -59,7 +59,7 @@ automated fixtures do not prove real application compatibility.
    revocation. Old frame identity must not be replaced by a newer discovery binding.
 3. With a companion-backed frame that remains on A, verify the correct permitted A source still
    saves. In a legacy Chrome/Brave capture without a captured companion document identity, expect
-   generic source attribution rather than a guessed title/link. Multi-source captures stay generic.
+   generic source attribution rather than a guessed title/link. Whole-frame display previews stay generic; final crops follow the attribution cases below.
 4. Enable Handoff timeline with disposable local repositories in VSCodium stable/Insiders. Verify
    source context follows the existing VS Code metadata policy and respects family blocklists.
 
@@ -288,8 +288,10 @@ and synthetic media. These are manual OS checks; unit tests use fake windows and
    revoke permission, disable the additional-window option, pause, or press Escape. No old
    composite should appear afterward. Repeat while a retained Circle card owns keyboard focus.
 6. Save a multi-window selection. The clip should contain only the previewed/redacted pixels.
-   It must not claim one foreground URL/video moment for another window's content; multi-source
-   provenance is intentionally generic until exact per-region ownership is available.
+   A crop wholly inside one verified browser source may have its exact pinned title/link;
+   crossing sources or black borders stays generic. Navigate after capture: no new tab link
+   may be substituted. Verify a secondary crop never inherits the primary player's time.
+   Follow [all source-attribution cases](../docs/MAC_SOURCE_ATTRIBUTION.md#owner-acceptance).
 7. In each paired browser profile, grant media permission to a synthetic test site. Play it in
    the active tab, switch to TextEdit, then open Neb Music. Its visible background browser window
    should be discoverable without activating it. Confirm title/artwork and exact play/pause/skip

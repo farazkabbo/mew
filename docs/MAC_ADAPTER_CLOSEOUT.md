@@ -1,12 +1,38 @@
 # Mac adapter closeout and remaining boundaries
 
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
 Windows baseline: `origin/main` through `52c6e66`, included in `feature/macbook` after a fresh
 fetch. This records code paths and automated verification, not owner installed-app acceptance.
+
+## Source attribution continuation
+
+iA Writer now joins the seven optional native control producers. Labels for all seven remain
+metadata only: they do not change native app classification or bypass signed local approval.
+[Final crop attribution](MAC_SOURCE_ATTRIBUTION.md) uses exact compositor geometry and immutable
+captured browser identities. Display previews remain generic; their source-link checkbox asks
+the native save path to include a link only when the final crop proves one verified owner.
+Circle selection and overlay coordinates now use full captured display bounds.
+
+Separate delegated correctness and privacy/security reviews found and resolved missing primary
+browser provenance, single-source monitor ownership bypass, Circle coordinate mismatches and a
+disabled preview-link checkbox. No remaining blockers were found in the reviewed scope. Native
+source metadata never reads an arbitrary background Accessibility title. Multi-source metadata
+refresh has a shared bounded batch deadline; slow/ambiguous replies refuse. Real installed-app
+acceptance and multi-source latency remain owner verification.
+
+The continuation passed 782 app + 21 helper native tests (two opt-in tests ignored), strict
+Clippy/formatting, 2,470 workspace tests
+(including 415 Python tests), lint/type checks, 29 real-browser overlay cases and synthetic native
+capture/OCR/authentication checks. The new browser case verifies generic display presentation
+and the verified-link save request. Initial sandboxed OCR/Python socket checks were rerun with
+their required runtime access; test assertions and production policy were not weakened. Earlier
+full-UI results below remain historical; this continuation does not claim a new full UI run.
 
 ## Completed adapter work
 
 - Additional native control: explicitly approved Scrivener 3 joins CotEditor, TextMate, BBEdit,
-  LibreOffice and Bean. Exact signed executable/hash/publisher pins and complete standard native
+  LibreOffice, Bean and iA Writer. Exact signed executable/hash/publisher pins and complete standard native
   window proofs remain mandatory. Named focused tables/outlines support vertical navigation;
   typing, Enter, Backspace, Tab and execution shortcuts do not inherit that permission.
 - Browser support: LibreWolf, Zen and Waterfox have fixed registration choices, exact signed identities,
@@ -29,15 +55,15 @@ by this closeout. A matching family is not a guarantee of identical OS behavior 
 
 ## Specific differences that remain
 
-| Difference                                          | Classification                                                                                                                                           |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Generic foreign native media-session enumeration    | No verified public system-wide equivalent is implemented; the six native adapters and approved browser adapters are the actual coverage.                 |
-| Dynamic native next/previous availability           | Some public dictionaries supply commands without Windows-equivalent enabled flags. Supported commands are retained without fabricated state.             |
-| Universal hiding from third-party recording         | No general public guarantee established; visible-overlay consent remains explicit.                                                                       |
-| Unattended Xcode buffers                            | The supported XcodeKit path remains the explicit source command. No verified safe background-buffer ownership adapter is claimed.                        |
-| Unrestricted monitor pixels and unknown app control | Deliberately outside the current privacy/input policy. macOS display APIs exist; this is not described as an OS inability.                               |
-| Missing exact browser source for legacy captures    | Without captured companion identity, saves use generic attribution rather than attaching an unproved later URL/title.                                    |
-| Per-region source links within display composites   | Generic display attribution is intentional until crop-to-owner identity is established; not claimed as a Windows feature independently implemented here. |
+| Difference                                          | Classification                                                                                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Generic foreign native media-session enumeration    | No verified public system-wide equivalent is implemented; the six native adapters and approved browser adapters are the actual coverage.                        |
+| Dynamic native next/previous availability           | Some public dictionaries supply commands without Windows-equivalent enabled flags. Supported commands are retained without fabricated state.                    |
+| Universal hiding from third-party recording         | No general public guarantee established; visible-overlay consent remains explicit.                                                                              |
+| Unattended Xcode buffers                            | The supported XcodeKit path remains the explicit source command. No verified safe background-buffer ownership adapter is claimed.                               |
+| Unrestricted monitor pixels and unknown app control | Deliberately outside the current privacy/input policy. macOS display APIs exist; this is not described as an OS inability.                                      |
+| Missing exact browser source for legacy captures    | Without captured companion identity, saves use generic attribution rather than attaching an unproved later URL/title.                                           |
+| Per-region source links within display composites   | Implemented for wholly owned crops with pinned browser provenance; mixed or unproved sources remain generic. See [crop attribution](MAC_SOURCE_ATTRIBUTION.md). |
 
 Additional third-party apps, forks, sites or players are optional integrations requiring their
 own verified contracts; an unlimited list of hypothetical integrations is not an unfinished

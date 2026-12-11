@@ -213,6 +213,32 @@ test("the clip preview shows the picture from mewclip:// and saves only the crop
   expect(shell.violations).toEqual([]);
 });
 
+test("a display preview requests a verified crop link without claiming a foreground URL", async ({
+  page,
+}) => {
+  const shell = await openShellPage(page, "clip-preview.html", {
+    screen_clip_ready: {
+      imageUrl: "http://mewclip.localhost/0123456789abcdef0123456789abcdef/frame.jpg",
+      frame: [1600, 900],
+      crop: [100, 100, 600, 300],
+      strokes: [],
+      cards: [],
+      source: { app: "display.exe", title: null, link: null, includeLink: true },
+      place: null,
+      expiresInMs: 60_000,
+    },
+  });
+  await shell.dispatch("mew:clip-open", {});
+  await expect(page.locator("#source")).toHaveText("display");
+  await expect(page.locator("#link")).toHaveText("");
+  await expect(page.locator("#include-link")).toBeEnabled();
+  await expect(page.locator("#include-link")).toBeChecked();
+  await page.getByRole("button", { name: "Save" }).click();
+  const save = (await shell.calls()).find((c) => c.cmd === "screen_clip_save");
+  expect(save?.args).toMatchObject({ includeLink: true });
+  expect(shell.violations).toEqual([]);
+});
+
 test("the clip preview refuses an image from anywhere but mewclip://", async ({ page }) => {
   const shell = await openShellPage(page, "clip-preview.html", {
     screen_clip_ready: {

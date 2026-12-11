@@ -12,6 +12,85 @@ use tauri::AppHandle;
 pub fn read(app: &AppHandle, frame: &NativeFrame) -> ClipSource {
     read_context(app, frame, false)
 }
+/// Attribute only the final captured-pixel crop. Composite previews remain generic.
+pub fn read_crop(
+    app: &AppHandle,
+    frame: &NativeFrame,
+    crop: crate::screen::privacy::redact::PixelRect,
+) -> ClipSource {
+    if !frame.is_display_capture() {
+        return read(app, frame);
+    }
+    let mut out = read(app, frame);
+    let Some(target) = frame.crop_owner(crop) else {
+        return out;
+    };
+    let retained = super::circle::retained_grant(app, frame);
+    let current = || match retained.as_ref() {
+        Some(grant) => capture_session::retained_current(app, frame, grant),
+        None => capture_session::is_current(app, frame),
+    };
+    if !current() {
+        return out;
+    }
+    out.app = super::app_policy::wire_name(&target.process.bundle_id)
+        .unwrap_or("unknown.exe")
+        .into();
+    // Native background focus/title reads are not implied by pixel ownership. Browser
+    // metadata must come from the exact document pinned before these pixels existed.
+    let window = if *target == frame.target {
+        frame.browser_source().and_then(|source| {
+            super::browser_bridge::refresh_source(
+                app,
+                source,
+                target,
+                frame.generation,
+                retained.is_some(),
+            )
+        })
+    } else {
+        frame.display_source(target).and_then(|source| {
+            super::browser_bridge::refresh_display_source(
+                app,
+                source,
+                &frame.target,
+                target,
+                frame.generation,
+                if retained.is_some() {
+                    super::browser_bridge::DisplaySourceUse::StoredMetadata
+                } else {
+                    super::browser_bridge::DisplaySourceUse::Capture
+                },
+                Instant::now() + Duration::from_millis(450),
+                &|| true,
+            )
+        })
+    };
+    let Some(window) = window else {
+        return out;
+    };
+    if !current() {
+        return out;
+    }
+    let Ok(runtime) = runtime::of(app) else {
+        return out;
+    };
+    let config = runtime.snapshot().0;
+    out.title = source::clean_title(&window.tab.title, &out.app).filter(|title| {
+        crate::screen::privacy::detect::find_sensitive(title, &config.privacy.redaction).is_empty()
+    });
+    // Composite playback is not independently pinned per window. Do not infer a moment
+    // from the foreground player's clock or another source's OCR.
+    out.url = source::saved_link(
+        Some(&window.tab.url),
+        "",
+        None,
+        None,
+        config.circle.include_source_link,
+    )
+    .0;
+    out
+}
 pub fn notes_source(
     app: &AppHandle,
     frame: &NativeFrame,
@@ -36,7 +115,7 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
     };
     // A composite has several source owners. Without an exact crop-to-owner proof, a
     // foreground URL or playback moment could falsely attribute another window's content.
-    if frame.has_multiple_sources() {
+    if frame.is_display_capture() {
         out.app = "display.exe".into();
         return out;
     }

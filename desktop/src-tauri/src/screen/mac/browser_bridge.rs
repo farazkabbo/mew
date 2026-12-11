@@ -25,7 +25,10 @@ mod source;
 pub(crate) use source::{capture_source, refresh_source, refresh_source_before, CapturedSource};
 #[path = "browser_display.rs"]
 mod display;
-pub(crate) use display::{display_candidates, display_capture_probe, display_stored_probe};
+pub(crate) use display::{
+    capture_display_source, display_candidates, display_capture_probe, display_stored_probe,
+    refresh_display_source, DisplaySourceUse,
+};
 
 pub fn setup(app: &AppHandle) -> Result<(), String> {
     let server = broker::start().map_err(|_| "Couldn't start the local browser companion.")?;

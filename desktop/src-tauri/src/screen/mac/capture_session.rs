@@ -70,6 +70,7 @@ pub struct NativeFrame {
     content_stamp: ContentStamp,
     playback: Option<super::media::PlaybackSnapshot>,
     browser_source: Option<super::browser_bridge::CapturedSource>,
+    display_sources: Vec<(Target, super::browser_bridge::CapturedSource)>,
     tutor_position: AtomicU32,
 }
 /// A lease is minted only while native Circle takes ownership of a fresh redacted frame.
@@ -289,17 +290,61 @@ impl NativeFrame {
     pub(crate) fn browser_source(&self) -> Option<&super::browser_bridge::CapturedSource> {
         self.browser_source.as_ref()
     }
+    /// Geometry only: this grants no metadata or pixel access.
+    pub(crate) fn crop_owner(
+        &self,
+        crop: crate::screen::privacy::redact::PixelRect,
+    ) -> Option<&Target> {
+        let monitor = self.request.monitor.as_ref()?;
+        pipeline::display_composite::crop_owner(
+            monitor,
+            &monitor.approved,
+            &self.target,
+            self.captured.pixels.width,
+            self.captured.pixels.height,
+            crop,
+        )
+    }
+    pub(crate) fn display_source(
+        &self,
+        target: &Target,
+    ) -> Option<&super::browser_bridge::CapturedSource> {
+        self.display_sources
+            .iter()
+            .find(|(owner, _)| owner == target)
+            .map(|(_, source)| source)
+    }
     fn browser_source_current(&self, app: &AppHandle, retained: bool) -> bool {
-        self.browser_source.as_ref().is_none_or(|source| {
-            super::browser_bridge::refresh_source(
+        // One metadata budget for the batch, rather than one full timeout per window.
+        let deadline = Instant::now() + SAMPLE_BUDGET;
+        let display_current = self.display_sources.iter().all(|(target, source)| {
+            super::browser_bridge::refresh_display_source(
                 app,
                 source,
                 &self.target,
+                target,
                 self.generation,
-                retained,
+                if retained {
+                    super::browser_bridge::DisplaySourceUse::StoredMetadata
+                } else {
+                    super::browser_bridge::DisplaySourceUse::Capture
+                },
+                deadline,
+                &|| Instant::now() < deadline,
             )
             .is_some()
-        })
+        });
+        display_current
+            && self.browser_source.as_ref().is_none_or(|source| {
+                super::browser_bridge::refresh_source(
+                    app,
+                    source,
+                    &self.target,
+                    self.generation,
+                    retained,
+                )
+                .is_some()
+            })
     }
     /// True only when the sampled input counters match. This is an invalidation hint,
     /// not proof against animations, remote updates, or every application content change.
@@ -311,6 +356,9 @@ impl NativeFrame {
     }
     pub fn expires_at(&self) -> Instant {
         self.request.issued_at + crate::screen::frame::FRAME_TTL
+    }
+    pub(crate) fn is_display_capture(&self) -> bool {
+        self.request.monitor.is_some()
     }
     pub(crate) fn has_multiple_sources(&self) -> bool {
         self.request
@@ -1103,15 +1151,52 @@ pub fn capture_window(
         .is_some_and(|m| m.approved.len() > 1);
     // Pin source identity before pixels. A later normal tab in this native window cannot
     // become the provenance or retained authority for the captured document.
-    let browser_source = if !multiple_sources
-        && app_policy::classify_app(&target.process.bundle_id) == app_policy::AppClass::Browser
-    {
-        super::browser_bridge::capture_source(app, &target, generation)
+    let browser_source =
+        if app_policy::classify_app(&target.process.bundle_id) == app_policy::AppClass::Browser {
+            super::browser_bridge::capture_source(app, &target, generation)
+        } else {
+            None
+        };
+    let display_sources = if multiple_sources {
+        request
+            .monitor
+            .as_ref()
+            .into_iter()
+            .flat_map(|m| &m.approved)
+            .filter(|owner| {
+                **owner != target
+                    && app_policy::classify_app(&owner.process.bundle_id)
+                        == app_policy::AppClass::Browser
+            })
+            .filter_map(|owner| {
+                super::browser_bridge::capture_display_source(
+                    app,
+                    &target,
+                    owner,
+                    generation,
+                    request.issued_at + request.timeout,
+                    &|| true,
+                )
+                .map(|source| (owner.clone(), source))
+            })
+            .collect::<Vec<_>>()
     } else {
-        None
+        Vec::new()
     };
     let source_current = || {
-        browser_source.as_ref().is_none_or(|source| {
+        display_sources.iter().all(|(owner, source)| {
+            super::browser_bridge::refresh_display_source(
+                app,
+                source,
+                &target,
+                owner,
+                generation,
+                super::browser_bridge::DisplaySourceUse::Capture,
+                request.issued_at + request.timeout,
+                &|| true,
+            )
+            .is_some()
+        }) && browser_source.as_ref().is_none_or(|source| {
             super::browser_bridge::refresh_source_before(
                 app,
                 source,
@@ -1189,6 +1274,7 @@ pub fn capture_window(
         content_stamp: input_stamp,
         playback,
         browser_source,
+        display_sources,
         tutor_position: AtomicU32::new(0),
     })
 }
@@ -1346,8 +1432,102 @@ mod tests {
             content_stamp: ContentStamp([0; 4]),
             playback: None,
             browser_source: None,
+            display_sources: vec![],
             tutor_position: AtomicU32::new(0),
         })
+    }
+    fn display_crop_fixture() -> NativeFrame {
+        let mut frame = Arc::try_unwrap(retained_fixture(Instant::now()))
+            .ok()
+            .unwrap();
+        frame.target.quartz_points = Rect::new(-6., 1., 4., 2.).unwrap();
+        frame.request.target = frame.target.clone();
+        let bounds = Rect::new(-10., 0., 8., 4.).unwrap();
+        frame.request.monitor = Some(pipeline::Monitor {
+            id: 1,
+            bounds,
+            windows: vec![pipeline::VisibleWindow {
+                id: frame.target.window_id,
+                pid: frame.target.process.pid,
+                bounds: frame.target.quartz_points,
+                layer: 0,
+            }],
+            approved: vec![frame.target.clone()],
+        });
+        frame.captured.pixels.width = 16;
+        frame.captured.pixels.height = 8;
+        frame.captured.pixels.data = crate::screen::secret::SecretBytes::zeroed(16 * 8 * 4);
+        frame.captured.metadata.quartz_points = bounds;
+        frame.captured.metadata.captured_pixels = (16, 8);
+        frame.captured.metadata.encoded_pixels = (8, 4);
+        frame
+    }
+    fn crop(
+        left: u32,
+        top: u32,
+        right: u32,
+        bottom: u32,
+    ) -> crate::screen::privacy::redact::PixelRect {
+        crate::screen::privacy::redact::PixelRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+    #[test]
+    fn one_source_monitor_stays_display_capture_with_monitor_local_crop_coordinates() {
+        let window = retained_fixture(Instant::now());
+        assert!(!window.is_display_capture());
+        assert!(window.crop_owner(crop(0, 0, 1, 1)).is_none());
+        let frame = display_crop_fixture();
+        assert!(frame.is_display_capture());
+        assert!(!frame.has_multiple_sources());
+        // Retina captured-image pixels, offset from monitor origin, not window-local
+        // coordinates or the smaller JPEG's encoded dimensions.
+        assert_eq!(frame.crop_owner(crop(8, 2, 16, 6)), Some(&frame.target));
+        assert!(frame.crop_owner(crop(0, 0, 8, 4)).is_none());
+        assert!(frame.crop_owner(crop(0, 0, 16, 8)).is_none());
+    }
+    #[test]
+    fn display_frame_crop_owner_falls_back_for_mixed_or_occluded_pixels() {
+        let mut frame = display_crop_fixture();
+        frame.target.quartz_points = Rect::new(-6., 0., 4., 4.).unwrap();
+        frame.request.target = frame.target.clone();
+        let mut other = frame.target.clone();
+        other.window_id += 1;
+        other.process.pid += 1;
+        other.quartz_points = Rect::new(-10., 0., 4., 4.).unwrap();
+        let monitor = frame.request.monitor.as_mut().unwrap();
+        monitor.approved = vec![frame.target.clone(), other.clone()];
+        monitor.windows = vec![
+            pipeline::VisibleWindow {
+                id: 999,
+                pid: 999,
+                bounds: Rect::new(-9., 1., 1., 1.).unwrap(),
+                layer: 1,
+            },
+            pipeline::VisibleWindow {
+                id: frame.target.window_id,
+                pid: frame.target.process.pid,
+                bounds: frame.target.quartz_points,
+                layer: 0,
+            },
+            pipeline::VisibleWindow {
+                id: other.window_id,
+                pid: other.process.pid,
+                bounds: other.quartz_points,
+                layer: 0,
+            },
+        ];
+        assert!(frame.is_display_capture());
+        assert!(frame.has_multiple_sources());
+        assert_eq!(frame.crop_owner(crop(8, 0, 16, 8)), Some(&frame.target));
+        assert_eq!(frame.crop_owner(crop(0, 0, 2, 8)), Some(&other));
+        assert!(frame.crop_owner(crop(6, 0, 10, 8)).is_none());
+        assert!(frame.crop_owner(crop(0, 0, 8, 8)).is_none());
+        assert!(frame.crop_owner(crop(2, 2, 4, 4)).is_none());
+        assert!(frame.crop_owner(crop(0, 0, 17, 8)).is_none());
     }
     #[test]
     fn source_callbacks_scope_browser_checks_without_mutating_the_original_batch() {

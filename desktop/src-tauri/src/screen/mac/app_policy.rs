@@ -205,6 +205,14 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
 pub fn wire_name(bundle: &str) -> Option<&'static str> {
     match bundle.to_ascii_lowercase().as_str() {
         "com.apple.textedit" => Some("textedit.exe"),
+        // Metadata labels only: optional apps still need their explicit signed grants.
+        "com.coteditor.coteditor" => Some("coteditor.exe"),
+        "com.macromates.textmate" => Some("textmate.exe"),
+        "com.barebones.bbedit" => Some("bbedit.exe"),
+        "org.libreoffice.script" => Some("libreoffice.exe"),
+        "com.bean-osx.bean" => Some("bean.exe"),
+        "com.literatureandlatte.scrivener3" => Some("scrivener.exe"),
+        "pro.writer.mac" => Some("iawriter.exe"),
         "com.apple.finder" => Some("explorer.exe"),
         "com.microsoft.vscode" => Some("code.exe"),
         "com.microsoft.vscodeinsiders" => Some("code-insiders.exe"),
@@ -258,6 +266,23 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_app_labels_never_grant_native_or_private_state_authority() {
+        for (bundle, label) in [
+            ("com.coteditor.CotEditor", "coteditor.exe"),
+            ("com.macromates.TextMate", "textmate.exe"),
+            ("com.barebones.bbedit", "bbedit.exe"),
+            ("org.libreoffice.script", "libreoffice.exe"),
+            ("com.bean-osx.Bean", "bean.exe"),
+            ("com.literatureandlatte.scrivener3", "scrivener.exe"),
+            ("pro.writer.mac", "iawriter.exe"),
+        ] {
+            assert_eq!(wire_name(bundle), Some(label));
+            assert_eq!(classify_app(bundle), AppClass::Unknown);
+            assert_eq!(private_state(bundle), PrivateState::Unknown);
+            assert_eq!(wire_name(&format!("{bundle}.other")), None);
+        }
+    }
 
     #[test]
     fn additional_source_channels_keep_capture_aliases_and_wire_labels_exact() {

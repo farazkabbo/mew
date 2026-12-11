@@ -1,8 +1,10 @@
 # Windows and Mac desktop feature ledger
 
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
 Current closeout: [completed adapter work and exact remaining differences](MAC_ADAPTER_CLOSEOUT.md). Cog and LibreWolf/Zen/Waterfox now extend the existing media/browser paths.
 
-The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3. Complete window proofs remain mandatory; unsupported contexts still refuse.
+The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3 and iA Writer. Complete window proofs remain mandatory; unsupported contexts still refuse.
 
 Updated 2026-12-11. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
 
@@ -134,9 +136,10 @@ See [the closeout review](MAC_REVIEW_2026-12-02.md) for scope and verification, 
 - **Fresh ownership:** the ordered native inventory and full approved PID/launch/window/bounds
   set are checked through delivery and retained Circle use. Changed sources or opt-out cancel
   the composite. No raw display capture is used to infer permission for other contexts.
-- **Truthful provenance:** multi-source frames omit a single app's URL/playback attribution;
-  saves use a generic display source rather than attach the foreground video's moment to
-  another window's content. Per-region source attribution is not implemented.
+- **Truthful provenance:** display previews and whole-frame study requests stay generic.
+  Final clip/Circle crops can carry a proven single owner's app and pinned browser title/link.
+  Mixed, black or stale sources stay generic; no primary playback moment is borrowed.
+  See [crop source attribution](MAC_SOURCE_ATTRIBUTION.md).
 - **Background browser discovery:** a media-only operation can find permitted active-tab players
   in visible normal windows behind another app, across approved profiles. It does not create
   capture grants or relax the foreground browser capture path. Normal internal tabs and

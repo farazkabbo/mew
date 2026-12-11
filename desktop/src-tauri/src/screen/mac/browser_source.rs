@@ -5,11 +5,11 @@ use crate::screen::mac::service_call;
 /// mutable discovery cache. It carries no renderer/model-provided authority.
 #[derive(Clone)]
 pub(crate) struct CapturedSource {
-    binding: Binding,
-    generation: u64,
+    pub(super) binding: Binding,
+    pub(super) generation: u64,
 }
 impl CapturedSource {
-    fn matches(
+    pub(super) fn matches(
         &self,
         target: &Target,
         generation: u64,
