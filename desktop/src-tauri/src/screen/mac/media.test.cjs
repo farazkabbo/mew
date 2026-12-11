@@ -60,6 +60,18 @@ function fixture(players = [], onDiscover = () => {}) {
             },
           };
         },
+        currentEntry() {
+          if (p.entryError) throw { errorNumber: p.entryError };
+          return {
+            url: () => p.source,
+            title: () => p.title,
+            artist: () => p.artist,
+            length: () => p.duration,
+          };
+        },
+        pause() {
+          command(pid, "pause");
+        },
         playing: () => p.state === "playing",
         nameOfCurrentItem: () => p.title,
         pathOfCurrentItem: () => p.source,
@@ -429,5 +441,105 @@ test("uncertain native mutation reports failure after exactly one dispatch", () 
     );
     assert.deepEqual(f.commands, [[12, "next"]]);
     assert.ok(f.calls.every((pid) => pid === 12));
+  }
+});
+
+const cog = () => ({
+  ...spotify(),
+  app: "org.cogx.cog",
+  pid: 34,
+  source: "file:///Users/synthetic/Album/Song.flac",
+  duration: 180,
+});
+test("Cog public currentEntry is a private identity with explicit playback and skip commands", () => {
+  for (const state of ["playing", "paused"]) {
+    for (const action of ["play_pause", "next", "previous"]) {
+      const f = fixture([{ ...cog(), state }]);
+      const selected = f.run("read").now;
+      assert.ok(selected, "Cog must be selected through its public dictionary");
+      assert.match(selected.track, /^cog:[a-f0-9]{64}$/);
+      assert.equal(selected.playing, state === "playing");
+      assert.equal(selected.artist, "Artist");
+      assert.ok(!JSON.stringify(selected).includes("/Users/"));
+      assert.equal(f.run("control", JSON.stringify(selected), action).now, null);
+      assert.deepEqual(f.commands, [
+        [34, action === "play_pause" && state === "playing" ? "pause" : action],
+      ]);
+    }
+  }
+});
+test("Cog refuses unknown playback and unsafe or incomplete sources", () => {
+  for (const change of [
+    { state: "buffering" },
+    { state: "stopped" },
+    { duration: -1 },
+    { duration: Infinity },
+    { source: "screen://" },
+    { source: "file:///Users/synthetic/../private.flac" },
+    { title: undefined },
+    { title: null },
+    { title: "/Users/synthetic/private.flac" },
+    { artist: "https://example.com/private" },
+  ]) {
+    const f = fixture([{ ...cog(), ...change }]);
+    assert.ok(f.run("read").now == null);
+    assert.deepEqual(f.commands, []);
+  }
+});
+test("Cog revalidates source state and process before controls and isolates denied providers", () => {
+  for (const change of [
+    { source: "file:///Users/synthetic/Other.flac" },
+    { state: "paused" },
+    { pid: 99 },
+    { launch: "999" },
+  ]) {
+    const p = cog(),
+      f = fixture([p, { ...music(), error: -1743 }]);
+    const selected = f.run("read").now;
+    assert.ok(selected);
+    Object.assign(p, change);
+    assert.equal(f.run("control", JSON.stringify(selected), "next").error, "changed");
+    assert.deepEqual(f.commands, []);
+    assert.ok(f.calls.every((pid) => pid === 34 || pid === 99));
+  }
+});
+test("Cog public property errors and uncertain mutations never retry", () => {
+  for (const code of [-1743, -1712]) {
+    const p = cog(),
+      f = fixture([p]);
+    p.entryError = code;
+    assert.equal(f.run("read").error, code === -1712 ? "timeout" : "denied");
+    delete p.entryError;
+    const selected = f.run("read").now;
+    assert.ok(selected);
+    p.commandError = code;
+    assert.equal(
+      f.run("control", JSON.stringify(selected), "next").error,
+      code === -1712 ? "timeout" : "denied",
+    );
+    assert.deepEqual(f.commands, [[34, "next"]]);
+  }
+});
+
+test("Cog permits missing artist metadata without exposing path-shaped labels", () => {
+  for (const artist of ["", undefined, null]) {
+    const f = fixture([{ ...cog(), artist }]);
+    const selected = f.run("read").now;
+    assert.ok(selected);
+    assert.equal(selected.artist, "");
+  }
+});
+
+test("Cog loaded audio entries support tracker formats and duration-unknown live streams", () => {
+  for (const source of [
+    "file:///Users/synthetic/Song.mod",
+    "file:///Volumes/Music/Track.vgm",
+    "https://radio.example/live",
+  ]) {
+    const f = fixture([{ ...cog(), source, duration: 0 }]);
+    const selected = f.run("read").now;
+    assert.ok(selected);
+    assert.match(selected.track, /^cog:[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(selected).includes(source));
   }
 });

@@ -5,6 +5,6 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Neb uses your microphone when you ask a question or give an instruction by voice.</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Neb controls Spotify or Apple Music only when you open music controls or choose a playback action.</string>
+	<string>Neb uses Automation for file and appearance tasks you request and browser privacy checks for screen questions. Opening music controls reads playback details; playback actions control your selected supported player.</string>
 </dict>
 </plist>

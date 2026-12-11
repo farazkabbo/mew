@@ -1,6 +1,8 @@
 # Neb on macOS
 
-The 2026-12-11 continuation adds [explicit native app approvals](MAC_NATIVE_APPS.md), including additional read-only apps and guarded editing in five document producers. Start there for setup and the exact compatibility boundary.
+For the completed adapter scope, supported media players and specific remaining differences, read [the closeout](MAC_ADAPTER_CLOSEOUT.md).
+
+The 2026-12-11 continuation adds [explicit native app approvals](MAC_NATIVE_APPS.md), including additional read-only apps and guarded editing in six document producers. Start there for setup and the exact compatibility boundary.
 
 Neb's Mac app is built in the **same Tauri project as Windows**. It is a normal downloadable
 `.app`/DMG distribution, not a separate Mac App Store product. The shared notebook, account,

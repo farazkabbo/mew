@@ -205,6 +205,9 @@ acceptance results.
 | Edge Beta / Dev / Canary              | `Microsoft Edge Beta/NativeMessagingHosts`, `Microsoft Edge Dev/NativeMessagingHosts`, `Microsoft Edge Canary/NativeMessagingHosts` | `com.microsoft.edgemac.Beta`, `com.microsoft.edgemac.Dev`, `com.microsoft.edgemac.Canary` |
 | Chromium                              | `Chromium/NativeMessagingHosts`                                                                                                     | `org.chromium.Chromium`                                                                   |
 | Firefox / Developer Edition / Nightly | `Mozilla/NativeMessagingHosts`                                                                                                      | `org.mozilla.firefox`, `org.mozilla.firefoxdeveloperedition`, `org.mozilla.nightly`       |
+| LibreWolf (signed builds)             | `LibreWolf/NativeMessagingHosts`                                                                                                    | `net.librewolf.librewolf`                                                                 |
+| Waterfox                              | `Waterfox/NativeMessagingHosts`                                                                                                     | `net.waterfox.waterfox`                                                                   |
+| Zen                                   | `Mozilla/NativeMessagingHosts` (shared with Firefox)                                                                                | `app.zen-browser.zen`                                                                     |
 | Opera                                 | `Google/Chrome/NativeMessagingHosts`                                                                                                | `com.operasoftware.Opera`                                                                 |
 | Vivaldi                               | `Vivaldi/NativeMessagingHosts`                                                                                                      | `com.vivaldi.Vivaldi`                                                                     |
 | Arc                                   | `Arc/User Data/NativeMessagingHosts`                                                                                                | `company.thebrowser.Browser`                                                              |
@@ -226,7 +229,7 @@ extension APIs fail closed; missing MAIN-world MediaSession hook support disable
 Safari retains its separate containing-app, signed App Group and Apple platform identity rules.
 
 The implemented list is bounded. Chrome for Testing, Opera GX/developer channels, Vivaldi
-Snapshot, Firefox forks and other Chromium derivatives are not enabled by an engine match.
+Snapshot, other Firefox forks and other Chromium derivatives are not enabled by an engine match.
 Custom browser user-data directories are not accepted as registration paths. Browser policies,
 minimum extension API versions and release extension signing can still prevent installation.
 Live pairing, focus/window mapping, private-mode refusal and media behavior for every row remain
@@ -241,3 +244,38 @@ Registration evidence:
 - [Opera native messaging documentation](https://help.opera.com/en/extensions/message-passing/) specifies Chrome's shared macOS host directory.
 - [Brave channel identity documentation](https://support.brave.app/hc/en-us/articles/360039248271-Group-Policy) identifies Beta and Nightly bundles; [Bitwarden's maintained native integration](https://github.com/bitwarden/clients/blob/main/apps/desktop/src/main/native-messaging.main.ts) explicitly registers Brave channel and Vivaldi directories.
 - [KeePassXC-Browser's maintained integration guide](https://github.com/keepassxreboot/keepassxc-browser/wiki/Troubleshooting-guide#macos) specifies Vivaldi and Arc's macOS host directories.
+
+## LibreWolf, Zen and Waterfox continuation
+
+The three additional settings choices use the existing Firefox companion build and configured
+Firefox add-on IDs. No new extension permissions are requested. They require valid Apple-anchored
+browser signatures, explicit profile pairing and the same native window/private-state/account
+and immutable captured-document checks as the other companion browsers. Unsigned/ad-hoc builds,
+unavailable extension APIs and ambiguous evidence refuse. This is implemented compatibility;
+installed browser acceptance is still an owner test.
+
+LibreWolf registers in its own fixed directory. A pre-existing symlink is refused by the existing
+installer policy; Neb does not replace or delete the user's unrelated browser configuration.
+Zen uses Mozilla's shared host location: installing/removing that registration affects the host
+file Firefox also discovers, while saved per-browser/profile pairings remain separate. LibreWolf's
+separate registration is unaffected. Brand-specific and `firefox.exe` family blocklist aliases
+are enforced. Source labels remain LibreWolf/Zen rather than silently renaming them Firefox.
+
+Sources: [Apple browser identity data](https://github.com/apple/password-manager-resources/blob/main/quirks/web-browser-extension-distribution-information.json),
+[LibreWolf native messaging FAQ](https://librewolf.net/docs/faq/),
+[Zen native-host lookup discussion](https://github.com/zen-browser/desktop/issues/10622).
+
+Waterfox is explicitly present in the Windows browser-family inventory, so the Mac closeout also
+adds its exact signed identifier and separate fixed `Waterfox/NativeMessagingHosts` location.
+The upstream macOS directory provider explicitly chooses Waterfox for user native manifests;
+it is not inferred from Firefox's engine. Its brand and Firefox-family blocklist aliases and
+source labels follow the same native policy. The test-only Windows inventory is reconciled
+against exact Mac companion identities so future named-family omissions fail the native suite.
+Source: [Waterfox directory provider](https://github.com/BrowserWorks/Waterfox/blob/current/toolkit/xre/nsXREDirProvider.cpp),
+[native manifest loader](https://github.com/BrowserWorks/Waterfox/blob/current/toolkit/components/extensions/NativeManifests.sys.mjs),
+and the Apple browser identity data linked above.
+
+Waterfox's upstream loader also supports a Mozilla compatibility fallback. Neb installs/removes
+only its primary Waterfox host file and never removes another browser's shared registration.
+To disable trust rather than merely remove one discovery path, revoke that profile in Neb;
+removing a manifest alone does not erase profile pairing.

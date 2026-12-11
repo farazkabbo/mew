@@ -97,6 +97,7 @@ impl Track {
             "com.spotify.client" => "Spotify",
             "com.apple.Music" => "Apple Music",
             "com.apple.TV" => "Apple TV",
+            "org.cogx.cog" if hashed_native_key(&self.track, "cog:") => "Cog",
             "org.videolan.vlc" if hashed_native_key(&self.track, "vlc:") => "VLC",
             "com.apple.QuickTimePlayerX" if hashed_native_key(&self.track, "quicktime:") => {
                 "QuickTime Player"
@@ -827,6 +828,14 @@ mod tests {
             "vlc:/Users/synthetic/private.mov",
             "vlc:"
         ));
+        track.app = "org.cogx.cog".into();
+        assert!(track.view().is_none());
+        track.track = format!("cog:{}", "c".repeat(64));
+        let now = track.view().unwrap();
+        assert_eq!(now.player, Some("Cog"));
+        assert!(now.can_next && now.can_previous);
+        track.track = "cog:/Users/synthetic/private.flac".into();
+        assert!(track.view().is_none());
     }
     #[test]
     fn parses_actual_state_and_names_apple_music() {

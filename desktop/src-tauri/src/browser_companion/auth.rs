@@ -354,6 +354,9 @@ fn relay_browser_identifier(id: &str) -> bool {
             | "org.mozilla.firefox"
             | "org.mozilla.firefoxdeveloperedition"
             | "org.mozilla.nightly"
+            | "net.librewolf.librewolf"
+            | "app.zen-browser.zen"
+            | "net.waterfox.waterfox"
             | "com.vivaldi.Vivaldi"
             | "com.operasoftware.Opera"
             | "company.thebrowser.Browser"
@@ -682,6 +685,9 @@ mod tests {
     #[test]
     fn companion_channels_require_exact_browser_identity() {
         for id in [
+            "net.librewolf.librewolf",
+            "app.zen-browser.zen",
+            "net.waterfox.waterfox",
             "com.google.Chrome.dev",
             "com.brave.Browser.beta",
             "com.brave.Browser.nightly",

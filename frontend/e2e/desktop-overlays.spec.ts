@@ -1102,6 +1102,16 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
     cmd: "mac_browser_companion",
     args: { action: { action: "approve", id: "1".repeat(32) } },
   });
+  for (const browser of ["libreWolf", "zen", "waterfox"]) {
+    await page.locator("#browser-kind").selectOption(browser);
+    await page
+      .getByRole("button", { name: "Install local browser connection", exact: true })
+      .click();
+    await expect.poll(shell.calls).toContainEqual({
+      cmd: "mac_browser_companion",
+      args: { action: { action: "install", browser } },
+    });
+  }
   await page.locator("#browser-kind").selectOption("firefox");
   await page.getByRole("button", { name: "Install local browser connection", exact: true }).click();
   await expect.poll(shell.calls).toContainEqual({

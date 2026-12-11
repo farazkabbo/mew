@@ -162,6 +162,8 @@ fn matches_pin(pin: &Pin, peer: &NativePeer) -> bool {
 /// VoiceOver controls are documented at https://www.bean-osx.com/bean_help/index.html
 /// (inspected 2026-12-11). This identity only permits opting in; runtime window/control proof
 /// still refuses unknown metadata. No installed-app accessibility acceptance is implied.
+// Scrivener identity and native text/outline contract: first-party preference reset guide
+// and developer AppKit implementation notes, recorded in the adapter closeout docs.
 fn control_supported(bundle: &str) -> bool {
     matches!(
         bundle,
@@ -170,6 +172,7 @@ fn control_supported(bundle: &str) -> bool {
             | "com.barebones.bbedit"
             | "org.libreoffice.script"
             | "com.bean-osx.Bean"
+            | "com.literatureandlatte.scrivener3"
     )
 }
 fn eligible(bundle: &str) -> bool {
@@ -400,6 +403,19 @@ pub fn mac_native_apps(window: tauri::Webview, request: Request) -> Result<View,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scrivener_three_has_exact_document_producer_identity() {
+        assert!(eligible("com.literatureandlatte.scrivener3"));
+        assert!(control_supported("com.literatureandlatte.scrivener3"));
+        for bundle in [
+            "com.literatureandlatte.scrivener",
+            "com.literatureandlatte.scrivener3.fake",
+            "com.literatureandlatte.Scrivener3",
+            "com.literatureandlatte.scapple",
+        ] {
+            assert!(!control_supported(bundle), "{bundle}");
+        }
+    }
     #[test]
     fn bean_document_control_catalogue_has_exact_identity() {
         assert!(eligible("com.bean-osx.Bean"));

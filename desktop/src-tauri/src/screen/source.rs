@@ -23,6 +23,9 @@ pub fn is_browser(app: &str) -> bool {
             | "opera.exe"
             | "arc.exe"
             | "firefox.exe"
+            | "librewolf.exe"
+            | "zen.exe"
+            | "waterfox.exe"
     )
 }
 
@@ -39,6 +42,12 @@ pub fn clean_title(raw: &str, app: &str) -> Option<String> {
         " - Opera",
         " — Mozilla Firefox",
         " - Mozilla Firefox",
+        " - LibreWolf",
+        " — LibreWolf",
+        " - Zen Browser",
+        " — Zen Browser",
+        " - Waterfox",
+        " — Waterfox",
     ] {
         if is_browser(app) {
             if let Some(stripped) = title.strip_suffix(suffix) {
@@ -317,6 +326,13 @@ mod tests {
             clean_title(&"x".repeat(500), "notepad.exe").map(|t| t.len()),
             Some(TITLE_CHARS)
         );
+        for app in ["librewolf.exe", "zen.exe", "waterfox.exe"] {
+            assert!(is_browser(app));
+            assert_eq!(
+                clean_title("Lesson - Zen Browser", app),
+                Some("Lesson".into())
+            );
+        }
         assert!(is_browser("chrome.exe") && !is_browser("acrobat.exe"));
     }
 }

@@ -50,6 +50,9 @@ pub fn classify_app(bundle_id: &str) -> AppClass {
         | "org.mozilla.firefox"
         | "org.mozilla.firefoxdeveloperedition"
         | "org.mozilla.nightly"
+        | "net.librewolf.librewolf"
+        | "app.zen-browser.zen"
+        | "net.waterfox.waterfox"
         | "org.chromium.chromium"
         | "com.microsoft.edgemac"
         | "com.microsoft.edgemac.beta"
@@ -162,6 +165,9 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
         "org.mozilla.firefox" | "org.mozilla.firefoxdeveloperedition" | "org.mozilla.nightly" => {
             &["firefox.exe"]
         }
+        "net.librewolf.librewolf" => &["librewolf.exe", "firefox.exe"],
+        "app.zen-browser.zen" => &["zen.exe", "firefox.exe"],
+        "net.waterfox.waterfox" => &["waterfox.exe", "firefox.exe"],
         "com.microsoft.edgemac"
         | "com.microsoft.edgemac.beta"
         | "com.microsoft.edgemac.dev"
@@ -229,6 +235,9 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
         | "com.microsoft.edgemac.beta"
         | "com.microsoft.edgemac.dev"
         | "com.microsoft.edgemac.canary" => Some("msedge.exe"),
+        "net.librewolf.librewolf" => Some("librewolf.exe"),
+        "app.zen-browser.zen" => Some("zen.exe"),
+        "net.waterfox.waterfox" => Some("waterfox.exe"),
         "com.vivaldi.vivaldi" => Some("vivaldi.exe"),
         "com.operasoftware.opera" => Some("opera.exe"),
         "company.thebrowser.browser" => Some("arc.exe"),
@@ -314,6 +323,52 @@ mod tests {
             assert_eq!(blocked_app(bundle, &[alias.into()]), Some(alias.into()));
             assert_eq!(wire_name(bundle), Some(alias));
             assert_eq!(classify_app(&format!("{bundle}.fake")), AppClass::Unknown);
+        }
+    }
+    #[test]
+    fn every_windows_browser_family_has_a_verified_mac_companion_contract() {
+        let mappings = [
+            ("com.microsoft.edgemac", "msedge.exe"),
+            ("com.google.Chrome", "chrome.exe"),
+            ("org.mozilla.firefox", "firefox.exe"),
+            ("com.brave.Browser", "brave.exe"),
+            ("com.operasoftware.Opera", "opera.exe"),
+            ("com.vivaldi.Vivaldi", "vivaldi.exe"),
+            ("net.librewolf.librewolf", "librewolf.exe"),
+            ("net.waterfox.waterfox", "waterfox.exe"),
+            ("company.thebrowser.Browser", "arc.exe"),
+        ];
+        for windows in crate::screen::privacy::private_window::browser_inventory() {
+            let (bundle, _) = mappings
+                .iter()
+                .find(|(_, wire)| wire == windows)
+                .expect("a Windows browser family needs an explicit Mac adapter");
+            assert_eq!(classify_app(bundle), AppClass::Browser);
+            assert!(crate::browser_companion_auth::browser_identifier(bundle));
+            assert_eq!(wire_name(bundle), Some(*windows));
+            assert_eq!(
+                blocked_app(bundle, &[(*windows).into()]).as_deref(),
+                Some(*windows)
+            );
+        }
+    }
+    #[test]
+    fn additional_gecko_brands_require_companion_proof_and_preserve_family_refusal() {
+        for (id, label) in [
+            ("net.librewolf.librewolf", "librewolf.exe"),
+            ("app.zen-browser.zen", "zen.exe"),
+            ("net.waterfox.waterfox", "waterfox.exe"),
+        ] {
+            assert_eq!(classify_app(id), AppClass::Browser);
+            assert_eq!(private_state(id), PrivateState::RequiresBrowserEvidence);
+            assert_eq!(wire_name(id), Some(label));
+            for alias in [label, "firefox.exe"] {
+                assert_eq!(blocked_app(id, &[alias.into()]).as_deref(), Some(alias));
+                assert!(blocked_app(&format!("{id}.fake"), &[alias.into()]).is_none());
+            }
+            assert!(!has_inspected_browser_dictionary(id));
+            assert!(!is_capture_native(id));
+            assert_eq!(classify_app(&format!("{id}.fake")), AppClass::Unknown);
         }
     }
     #[test]

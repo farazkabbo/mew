@@ -1,5 +1,7 @@
 # How neb is built
 
+Additional browser brands reuse exact paired transport; approved document apps reuse strict native controls; Cog reuses the bounded player worker. See [adapter architecture and review](MAC_ADAPTER_CLOSEOUT.md).
+
 The browser bridge selects one uniquely matching profile from a bounded stable connection set. Retained/display checks preserve the existing exact profile. Editor variants share the existing source ancestry contract; see [compatibility details](MAC_NATIVE_APPS.md).
 
 Mac native-app approvals live in `desktop/src-tauri/src/screen/mac/native_apps/`. Capture and input consume fresh signed grants through separate window/control proofs. See [native app architecture](MAC_NATIVE_APPS.md).

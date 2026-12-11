@@ -96,7 +96,7 @@ function run(argv) {
   function equal(a, b) {
     return a && b && a.app === b.app && a.pid === b.pid && a.launch === b.launch;
   }
-  function mediaSource(raw) {
+  function mediaSource(raw, loadedAudio) {
     if (typeof raw !== "string" || raw.length > 2000 || /[\x00-\x1f\x7f]/.test(raw)) return null;
     var source = raw;
     if (source.indexOf("file:///") === 0) {
@@ -109,6 +109,9 @@ function run(argv) {
     var local = /^\/(Users|Volumes)\//.test(source);
     var remote = /^https:\/\/[A-Za-z0-9.-]+\//.test(source) && !/\s/.test(source);
     if ((!local && !remote) || /(?:^|\/)\.\.(?:\/|$)|[\x00-\x1f\x7f]/.test(source)) return null;
+    // Cog's currentEntry already identifies loaded audio. Tracker/radio entries need not
+    // have a movie extension; their validated source is hashed, never opened or returned.
+    if (loadedAudio === true) return source;
     return /\.(mp3|m4a|wav|aac|flac|ogg|opus|mp4|m4v|mov|mkv|webm|avi|mpeg|mpg|aiff|aif|caf|wma|wmv)(?:\?[^#]*)?$/i.test(
       source,
     )
@@ -116,6 +119,7 @@ function run(argv) {
       : null;
   }
   function privateTitle(value) {
+    if (value == null) return null;
     var name = String(value).slice(0, 512);
     return !name || /file:|https?:\/\/|\/Users\/|\/Volumes\/|[\x00-\x1f\x7f]/.test(name)
       ? null
@@ -223,6 +227,24 @@ function run(argv) {
     var state = String(app.playerState());
     if (state === "stopped") return null;
     if (state !== "playing" && state !== "paused") throw new Error("unavailable");
+    if (identity.app === "org.cogx.cog") {
+      // Cog's public Cog.sdef exposes currentEntry, not currentTrack, and separate
+      // play/pause commands. URL never leaves this process; no network/file reads.
+      var entry = app.currentEntry();
+      var source = mediaSource(String(entry.url()), true);
+      var title = privateTitle(entry.title()),
+        artistValue = entry.artist(),
+        artist = artistValue == null || artistValue === "" ? "" : privateTitle(artistValue),
+        duration = Number(entry.length());
+      if (!source || !title || artist === null || !isFinite(duration) || duration < 0) return null;
+      return base(
+        identity,
+        "cog:" + mediaHash(JSON.stringify([source, title, artist, duration])),
+        title,
+        artist,
+        state === "playing",
+      );
+    }
     var track = app.currentTrack();
     var key = String(identity.app === "com.spotify.client" ? track.id() : track.persistentID());
     var title = String(track.name()).slice(0, 512);
@@ -256,6 +278,7 @@ function run(argv) {
       "com.apple.TV",
       "org.videolan.vlc",
       "com.apple.QuickTimePlayerX",
+      "org.cogx.cog",
     ];
     // One read-only provider per bounded native subprocess. Cross-player selection and
     // permission suspension belong to the native worker, never to scripting state.
@@ -301,6 +324,15 @@ function run(argv) {
     if (selected.app === "org.videolan.vlc") {
       if (argv[2] === "play_pause") target.play();
       else if (argv[2] === "next") target.next();
+      else if (argv[2] === "previous") target.previous();
+      else return result({ error: "unavailable" });
+      return result({ now: null });
+    }
+    if (selected.app === "org.cogx.cog") {
+      if (argv[2] === "play_pause") {
+        if (fresh.playing) target.pause();
+        else target.play();
+      } else if (argv[2] === "next") target.next();
       else if (argv[2] === "previous") target.previous();
       else return result({ error: "unavailable" });
       return result({ now: null });

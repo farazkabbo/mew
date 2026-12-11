@@ -1,6 +1,8 @@
 # Windows and Mac desktop feature ledger
 
-The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit, LibreOffice and Bean. Complete window proofs remain mandatory; unsupported contexts still refuse.
+Current closeout: [completed adapter work and exact remaining differences](MAC_ADAPTER_CLOSEOUT.md). Cog and LibreWolf/Zen/Waterfox now extend the existing media/browser paths.
+
+The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3. Complete window proofs remain mandatory; unsupported contexts still refuse.
 
 Updated 2026-12-11. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
 
@@ -46,7 +48,7 @@ The Windows modules remain Windows-gated because they contain Win32/WinRT implem
 - Known-call/microphone checks are limited evidence. They do not establish universal absence of recording/sharing. Overlay visibility in external recordings is explicitly disclosed and opt-in.
 - Display capture defaults to the foreground window. A separate default-off option, with renewed versioned consent, includes up to 128 independently checked standard windows, including several from one process; supported native document apps and inspected Chrome/Brave backgrounds can contribute; previously foreground-mapped paired browsers also qualify after fresh account/profile/native-window checks. Other contexts stay black. This remains narrower than unrestricted Windows monitor capture.
 - Input sampling, AX names, content notifications, focus/Spaces/mixed-display behavior, microphone lifecycle and actual input delivery require installed-app testing. Unsupported notifications have a conservative visible-ink timeout.
-- Player controls depend on public scripting/AX evidence. Native Spotify, Music, TV, VLC, QuickTime and permitted website media through approved Chromium/Firefox companion profiles are implemented, alongside the legacy verified YouTube adapter. Private, ambiguous, unsupported or changed sources can refuse. Artwork can be absent.
+- Player controls depend on public scripting/AX evidence. Native Spotify, Music, TV, VLC, QuickTime, Cog and permitted website media through approved Chromium/Firefox companion profiles are implemented, alongside the legacy verified YouTube adapter. Private, ambiguous, unsupported or changed sources can refuse. Artwork can be absent.
 - Metadata that cannot be safely resolved is omitted. Public release signing/notarization, real signed updates, Windows native build/runtime and paid-provider integration are not established by the local synthetic suite.
 
 ## Organization and review

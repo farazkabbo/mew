@@ -2,13 +2,31 @@
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
 
+## Final adapter acceptance cases
+
+1. Approve Scrivener 3 for editing from Privacy → Other native apps. Use a disposable project.
+   Verify ordinary text and named table/outline Up/Down/Home/End/PageUp/PageDown navigation.
+   Enter, Backspace, typing into a collection, unsupported subroles and risky ancestors must refuse.
+2. Install/pair the Firefox companion in signed LibreWolf, Zen and Waterfox. Choose the matching host
+   option in Neb. Verify ordinary/private refusal, exact profile/window binding, media grants,
+   revocation and brand/Firefox family blocklists. Unsigned builds should refuse.
+3. Zen and Firefox share Mozilla's host registration; remove/reinstall and confirm this is
+   reflected without silently granting/revoking profile approvals. LibreWolf's real directory
+   remains separate; pre-existing symlinks are refused rather than replaced.
+4. Test Cog with disposable normal audio, missing artist metadata and a tracker/live source.
+   Verify display, play/pause/next/previous, no file paths shown, source changes, two-player
+   ambiguity, denied Automation, quit/relaunch and failed commands. No failed mutation may retry.
+
+See [the media guide](../docs/MAC_MEDIA_PLAYERS.md) and
+[closeout boundaries](../docs/MAC_ADAPTER_CLOSEOUT.md). These are owner-run installed-app checks.
+
 ## Additional native app acceptance
 
 1. Open Settings → Privacy → Other native apps. Confirm the list is queried only when requested;
    opening Settings does not grant anything. Cancel the native approval once and verify no grant.
 2. With disposable content, approve a signed native app for screen questions. Verify foreground
    Ask, Circle/Clip and optional multi-window behavior; embedded web/secure/unknown windows refuse.
-3. In CotEditor, TextMate, BBEdit, LibreOffice and Bean, opt in to editing and test a small insertion,
+3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3, opt in to editing and test a small insertion,
    navigation, scrolling and named click. Undo afterward. Unsupported controls must refuse.
 4. Remove the approval while an answer/input is pending. Verify old work stops. Repeat with pause,
    sign-out, focus/source changes and app restart/update; changed code requires reapproval.

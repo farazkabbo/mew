@@ -19,6 +19,8 @@ export function ShortcutsSheet({ open, onClose }: { open: boolean; onClose(): vo
   const dialog = useRef<HTMLDialogElement>(null);
   const keys = useShortcutKeys();
   const mac = useMacKeyboard();
+  // State drives close(). Its queued native close event can arrive after reopening, so
+  // Cancel and the Close button notify the parent directly; native close is not fed back.
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -67,7 +69,6 @@ export function ShortcutsSheet({ open, onClose }: { open: boolean; onClose(): vo
     <dialog
       ref={dialog}
       aria-labelledby="shortcuts-title"
-      onClose={onClose}
       onCancel={(event) => {
         event.preventDefault();
         onClose();

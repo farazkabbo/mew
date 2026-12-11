@@ -29,6 +29,20 @@ export default defineConfig({
   expect: { timeout: ci ? 15_000 : 5_000 },
   // On CI, "github" also turns each failure into an annotation on the run (readable without the logs).
   reporter: ci ? [["list"], ["github"], ["html", { open: "never" }]] : [["list"]],
+  // Performance gets a fresh worker/browser after functional tests. Tracing records every
+  // automation action and DOM snapshot, so keep it out of the measured rendering workload.
+  // The benchmark's refresh-relative p95/drop budgets remain unchanged.
+  projects: [
+    {
+      name: "functional",
+      grepInvert: /drawing on a page with 1,500 strokes keeps up with the display/,
+    },
+    {
+      name: "drawing-performance",
+      grep: /drawing on a page with 1,500 strokes keeps up with the display/,
+      use: { trace: "off" },
+    },
+  ],
   use: {
     ...devices["Desktop Edge"],
     channel: process.env.E2E_CHANNEL ?? "msedge",

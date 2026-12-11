@@ -77,6 +77,9 @@ impl Metadata {
         let text = self.editable
             && matches!(self.role.as_str(), "AXTextField" | "AXTextArea")
             && self.subrole.is_none();
+        let collection = self.name().is_some()
+            && self.subrole.is_none()
+            && matches!(self.role.as_str(), "AXTable" | "AXOutline");
         match action {
             Action::Move(_) | Action::Scroll { .. } => true,
             Action::Text(value) => {
@@ -87,16 +90,14 @@ impl Metadata {
             }
             Action::Key(PlainKey::Enter) => text && self.role == "AXTextArea",
             Action::Key(
-                PlainKey::Backspace
-                | PlainKey::Up
+                PlainKey::Up
                 | PlainKey::Down
-                | PlainKey::Left
-                | PlainKey::Right
                 | PlainKey::PageUp
                 | PlainKey::PageDown
                 | PlainKey::Home
                 | PlainKey::End,
-            ) => text,
+            ) => text || collection,
+            Action::Key(PlainKey::Backspace | PlainKey::Left | PlainKey::Right) => text,
             // Traversal can activate arbitrary custom handlers; only ordinary editable focus.
             Action::Key(PlainKey::Tab)
             | Action::Shortcut(
@@ -325,6 +326,56 @@ pub(super) fn matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_native_document_collections_allow_only_vertical_selection_navigation() {
+        for role in ["AXTable", "AXOutline"] {
+            let mut node = metadata(role);
+            for key in [
+                PlainKey::Up,
+                PlainKey::Down,
+                PlainKey::Home,
+                PlainKey::End,
+                PlainKey::PageUp,
+                PlainKey::PageDown,
+            ] {
+                assert!(!node.allows(&Action::Key(key), None), "unnamed {role}");
+                node.title = Some("Document sections".into());
+                assert!(node.allows(&Action::Key(key), None), "{role} {key:?}");
+                node.title = None;
+            }
+            node.title = Some("Document sections".into());
+            for key in [
+                PlainKey::Enter,
+                PlainKey::Backspace,
+                PlainKey::Tab,
+                PlainKey::Left,
+                PlainKey::Right,
+                PlainKey::Escape,
+                PlainKey::Refresh,
+            ] {
+                assert!(!node.allows(&Action::Key(key), None), "{role} {key:?}");
+            }
+            assert!(!node.allows(&Action::Text("replacement".into()), None));
+            for shortcut in [Shortcut::ShiftTab, Shortcut::DocumentStart, Shortcut::Save] {
+                assert!(!node.allows(&Action::Shortcut(shortcut), None));
+            }
+            assert!(!node.allows(&Action::Key(PlainKey::Down), Some("Other sections")));
+            node.identifier = Some("RunCommand".into());
+            assert!(!node.allows(&Action::Key(PlainKey::Down), None));
+        }
+        for role in [
+            "AXRow",
+            "AXCell",
+            "AXList",
+            "AXBrowser",
+            "AXTabGroup",
+            "AXButton",
+        ] {
+            let mut node = metadata(role);
+            node.title = Some("Document sections".into());
+            assert!(!node.allows(&Action::Key(PlainKey::Down), None), "{role}");
+        }
+    }
     fn metadata(role: &str) -> Metadata {
         Metadata {
             role: role.into(),

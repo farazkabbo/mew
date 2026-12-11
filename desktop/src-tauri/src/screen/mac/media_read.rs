@@ -2,12 +2,13 @@
 //! adapter owns its own permission/timeout suspension until an explicit panel reopen.
 use super::{select, Failure, Track};
 use std::time::Instant;
-pub(super) const NATIVE_IDS: [&str; 5] = [
+pub(super) const NATIVE_IDS: [&str; 6] = [
     "com.spotify.client",
     "com.apple.Music",
     "com.apple.TV",
     "org.videolan.vlc",
     "com.apple.QuickTimePlayerX",
+    "org.cogx.cog",
 ];
 #[derive(Default)]
 pub(super) struct Providers {

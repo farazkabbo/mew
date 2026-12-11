@@ -1,5 +1,7 @@
 # neb build status (master plan, 2026-12-05)
 
+Current Mac adapter closeout: [supported paths, verification and boundaries](MAC_ADAPTER_CLOSEOUT.md).
+
 The December 11 continuation also adds Monaco editor variants, opt-in Bean controls and multi-profile browser selection; see [current compatibility](MAC_NATIVE_APPS.md).
 
 Branch continuation, 2026-12-11: `feature/macbook` adds [broader native app support](MAC_NATIVE_APPS.md). The main-branch baseline below is historical and does not include this branch. Owner manual acceptance and Apple signing remain separate.

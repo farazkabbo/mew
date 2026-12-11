@@ -14,8 +14,10 @@ architecture](docs/MAC_APP.md), [current parity and limits](docs/MAC_PARITY.md),
 include opt-in automatic JetBrains source editing and Xcode's explicit source command.
 Local builds/tests are separate from owner Apple signing, extension activation and distribution.
 
-Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice and Bean also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
+Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean and Scrivener 3 also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
 VS Code Insiders and VSCodium stable/Insiders reuse the guarded source-editor adapter; paired browsers support multiple profiles in one process.
+
+See [the adapter closeout](docs/MAC_ADAPTER_CLOSEOUT.md) for Scrivener controls, LibreWolf/Zen/Waterfox companions, Cog playback and the exact remaining boundaries.
 
 ## Repository layout
 

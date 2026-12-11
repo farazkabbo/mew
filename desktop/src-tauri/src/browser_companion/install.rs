@@ -32,6 +32,9 @@ pub enum Browser {
     EdgeCanary,
     Chromium,
     Firefox,
+    LibreWolf,
+    Zen,
+    Waterfox,
     Opera,
     Vivaldi,
     Arc,
@@ -51,7 +54,9 @@ impl Browser {
             Self::EdgeDev => "Microsoft Edge Dev/NativeMessagingHosts",
             Self::EdgeCanary => "Microsoft Edge Canary/NativeMessagingHosts",
             Self::Chromium => "Chromium/NativeMessagingHosts",
-            Self::Firefox => "Mozilla/NativeMessagingHosts",
+            Self::Firefox | Self::Zen => "Mozilla/NativeMessagingHosts",
+            Self::LibreWolf => "LibreWolf/NativeMessagingHosts",
+            Self::Waterfox => "Waterfox/NativeMessagingHosts",
             // Opera's documented macOS lookup is shared with Chrome. The registration
             // remains exact/idempotent; pairing still binds the actual browser publisher.
             Self::Opera => "Google/Chrome/NativeMessagingHosts",
@@ -114,7 +119,10 @@ fn manifest(browser: Browser, host: &Path) -> io::Result<serde_json::Value> {
         .map_err(|_| refused())?;
     config.validate().map_err(|_| refused())?;
     let mut value = serde_json::json!({"name":HOST,"description":"Neb local browser companion", "path":host,"type":"stdio"});
-    if matches!(browser, Browser::Firefox) {
+    if matches!(
+        browser,
+        Browser::Firefox | Browser::LibreWolf | Browser::Zen | Browser::Waterfox
+    ) {
         value["allowed_extensions"] = serde_json::json!(config.firefox_addon_ids);
     } else {
         value["allowed_origins"] = serde_json::json!(config
@@ -265,6 +273,9 @@ mod tests {
             ),
             ("chromium", "Chromium/NativeMessagingHosts", false),
             ("firefox", "Mozilla/NativeMessagingHosts", true),
+            ("libreWolf", "LibreWolf/NativeMessagingHosts", true),
+            ("zen", "Mozilla/NativeMessagingHosts", true),
+            ("waterfox", "Waterfox/NativeMessagingHosts", true),
             ("opera", "Google/Chrome/NativeMessagingHosts", false),
             ("vivaldi", "Vivaldi/NativeMessagingHosts", false),
             ("arc", "Arc/User Data/NativeMessagingHosts", false),
@@ -279,6 +290,28 @@ mod tests {
             assert!(!path.exists(), "{name}");
         }
         assert!(serde_json::from_value::<Browser>(serde_json::json!("arbitraryBrowser")).is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn zen_and_firefox_share_one_manifest_without_adopting_foreign_registrations() {
+        let base = std::env::temp_dir().join(format!("neb-gecko-host-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        let host = Path::new("/Applications/Neb.app/Contents/MacOS/neb-browser-host");
+        registration(&base, Browser::Firefox, host, true).unwrap();
+        let path = base
+            .join(Browser::Firefox.directory())
+            .join(format!("{HOST}.json"));
+        let original = fs::read(&path).unwrap();
+        registration(&base, Browser::Zen, host, true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        registration(&base, Browser::Zen, host, false).unwrap();
+        assert!(!path.exists());
+        registration(&base, Browser::LibreWolf, host, true).unwrap();
+        assert!(!path.exists());
+        registration(&base, Browser::Firefox, host, true).unwrap();
+        fs::write(&path, b"{}").unwrap();
+        assert!(registration(&base, Browser::Zen, host, true).is_err());
         fs::remove_dir_all(base).unwrap();
     }
     #[test]
