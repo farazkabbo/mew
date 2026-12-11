@@ -1,5 +1,7 @@
 # Mac automatic editing and app control closeout
 
+The broader document continuation adds named row/cell/disclosure selection, focused writable text word selection, Bean approval, VS Code Insiders and VSCodium variants. See [current native-app support](MAC_NATIVE_APPS.md).
+
 For the 2026-12-11 broader-app continuation, see [native app approvals and controls](MAC_NATIVE_APPS.md). This page records the earlier JetBrains/Finder closeout.
 
 This continuation builds on `50fb717`, with Windows baseline `52c6e66`. The owner requested

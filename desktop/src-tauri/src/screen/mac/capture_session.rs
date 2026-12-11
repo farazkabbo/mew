@@ -69,6 +69,7 @@ pub struct NativeFrame {
     displays: Vec<Display>,
     content_stamp: ContentStamp,
     playback: Option<super::media::PlaybackSnapshot>,
+    browser_source: Option<super::browser_bridge::CapturedSource>,
     tutor_position: AtomicU32,
 }
 /// A lease is minted only while native Circle takes ownership of a fresh redacted frame.
@@ -149,7 +150,7 @@ pub fn retained_current(app: &AppHandle, frame: &NativeFrame, grant: &CircleGran
             && super::service_call::credential_stamp(app).ok() == Some(owned.credential)
             && current_config(app, frame.generation).is_ok()
     };
-    if !current() {
+    if !current() || !frame.browser_source_current(app, true) {
         return false;
     }
     let mut request = frame.request.clone();
@@ -161,11 +162,14 @@ pub fn retained_current(app: &AppHandle, frame: &NativeFrame, grant: &CircleGran
         })
         .is_ok()
             && current()
+            && frame.browser_source_current(app, true)
         {
             return true;
         }
     }
     retained_stored_current(app, owned.clone(), &current)
+        && frame.browser_source_current(app, true)
+        && current()
 }
 fn retained_stored_current(
     app: &AppHandle,
@@ -178,8 +182,10 @@ fn retained_stored_current(
     }
     let browser =
         app_policy::classify_app(&frame.target.process.bundle_id) == app_policy::AppClass::Browser;
-    let companion =
-        super::browser_bridge::probe(app, &frame.target, frame.generation, true).is_some();
+    let companion = frame.browser_source.as_ref().is_some_and(|source| {
+        super::browser_bridge::refresh_source(app, source, &frame.target, frame.generation, true)
+            .is_some()
+    });
     let browser_mode = if companion {
         super::browser_mode::Mode::Normal
     } else if app_policy::has_inspected_browser_dictionary(&frame.target.process.bundle_id) {
@@ -280,6 +286,21 @@ fn retained_stored_current(
     result && current()
 }
 impl NativeFrame {
+    pub(crate) fn browser_source(&self) -> Option<&super::browser_bridge::CapturedSource> {
+        self.browser_source.as_ref()
+    }
+    fn browser_source_current(&self, app: &AppHandle, retained: bool) -> bool {
+        self.browser_source.as_ref().is_none_or(|source| {
+            super::browser_bridge::refresh_source(
+                app,
+                source,
+                &self.target,
+                self.generation,
+                retained,
+            )
+            .is_some()
+        })
+    }
     /// True only when the sampled input counters match. This is an invalidation hint,
     /// not proof against animations, remote updates, or every application content change.
     pub fn input_is_unchanged(&self) -> bool {
@@ -1080,6 +1101,28 @@ pub fn capture_window(
         .monitor
         .as_ref()
         .is_some_and(|m| m.approved.len() > 1);
+    // Pin source identity before pixels. A later normal tab in this native window cannot
+    // become the provenance or retained authority for the captured document.
+    let browser_source = if !multiple_sources
+        && app_policy::classify_app(&target.process.bundle_id) == app_policy::AppClass::Browser
+    {
+        super::browser_bridge::capture_source(app, &target, generation)
+    } else {
+        None
+    };
+    let source_current = || {
+        browser_source.as_ref().is_none_or(|source| {
+            super::browser_bridge::refresh_source_before(
+                app,
+                source,
+                &target,
+                generation,
+                false,
+                request.issued_at + request.timeout,
+            )
+            .is_some()
+        })
+    };
     let before_playback = if multiple_sources {
         None
     } else {
@@ -1111,8 +1154,15 @@ pub fn capture_window(
                 pipeline::Checkpoint::DuringSourceCapture(id) => Some(id),
                 _ => None,
             };
-            sample_at(app, r, &displays, Some(check), source_id)
-                .map_err(|_| pipeline::Error::PolicyUnavailable)
+            if !source_current() {
+                return Err(pipeline::Error::PolicyUnavailable);
+            }
+            let proof = sample_at(app, r, &displays, Some(check), source_id)
+                .map_err(|_| pipeline::Error::PolicyUnavailable)?;
+            if !source_current() {
+                return Err(pipeline::Error::PolicyUnavailable);
+            }
+            Ok(proof)
         },
     )
     .map_err(policy_error)?;
@@ -1125,8 +1175,10 @@ pub fn capture_window(
             .filter(|after| before.same_source(after))
             .map(|_| before)
     });
-    if content_stamp() != input_stamp {
-        return Err("The screen content changed during capture metadata checks.".into());
+    if content_stamp() != input_stamp || !source_current() {
+        return Err(
+            "The screen content or browser document changed during capture metadata checks.".into(),
+        );
     }
     Ok(NativeFrame {
         captured,
@@ -1136,6 +1188,7 @@ pub fn capture_window(
         displays,
         content_stamp: input_stamp,
         playback,
+        browser_source,
         tutor_position: AtomicU32::new(0),
     })
 }
@@ -1179,7 +1232,9 @@ pub fn is_current(app: &AppHandle, frame: &NativeFrame) -> bool {
     let Ok(runtime) = runtime::of(app) else {
         return false;
     };
-    if frame.request.issued_at.elapsed() >= crate::screen::frame::FRAME_TTL {
+    if frame.request.issued_at.elapsed() >= crate::screen::frame::FRAME_TTL
+        || !frame.browser_source_current(app, false)
+    {
         return false;
     }
     let mut request = frame.request.clone();
@@ -1188,6 +1243,7 @@ pub fn is_current(app: &AppHandle, frame: &NativeFrame) -> bool {
         sample(app, r, &frame.displays, None).map_err(|_| pipeline::Error::PolicyUnavailable)
     })
     .is_ok()
+        && frame.browser_source_current(app, false)
         && Instant::now() < frame.expires_at()
 }
 
@@ -1289,6 +1345,7 @@ mod tests {
             displays: vec![],
             content_stamp: ContentStamp([0; 4]),
             playback: None,
+            browser_source: None,
             tutor_position: AtomicU32::new(0),
         })
     }

@@ -158,6 +158,10 @@ fn matches_pin(pin: &Pin, peer: &NativePeer) -> bool {
 }
 /// A signature/owner approval is not proof that an unknown program is a document editor.
 /// These independently identified document producers may opt in to the strict control path.
+/// Bean's exact preference domain, Cocoa document windows, NSTextView implementation and
+/// VoiceOver controls are documented at https://www.bean-osx.com/bean_help/index.html
+/// (inspected 2026-12-11). This identity only permits opting in; runtime window/control proof
+/// still refuses unknown metadata. No installed-app accessibility acceptance is implied.
 fn control_supported(bundle: &str) -> bool {
     matches!(
         bundle,
@@ -165,6 +169,7 @@ fn control_supported(bundle: &str) -> bool {
             | "com.macromates.TextMate"
             | "com.barebones.bbedit"
             | "org.libreoffice.script"
+            | "com.bean-osx.Bean"
     )
 }
 fn eligible(bundle: &str) -> bool {
@@ -395,6 +400,20 @@ pub fn mac_native_apps(window: tauri::Webview, request: Request) -> Result<View,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bean_document_control_catalogue_has_exact_identity() {
+        assert!(eligible("com.bean-osx.Bean"));
+        assert!(control_supported("com.bean-osx.Bean"));
+        for bundle in [
+            "com.bean-osx.Bean.fake",
+            "com.bean-osx.bean",
+            "org.bean-osx.Bean",
+        ] {
+            assert!(!control_supported(bundle));
+        }
+        // The source default is not evidence for the official signed release identity.
+        assert!(!control_supported("de.opensource.SubEthaEdit"));
+    }
     #[test]
     fn unknown_and_unlisted_terminal_producers_never_inherit_editing() {
         for id in [

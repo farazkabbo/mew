@@ -1,5 +1,7 @@
 # How neb is built
 
+The browser bridge selects one uniquely matching profile from a bounded stable connection set. Retained/display checks preserve the existing exact profile. Editor variants share the existing source ancestry contract; see [compatibility details](MAC_NATIVE_APPS.md).
+
 Mac native-app approvals live in `desktop/src-tauri/src/screen/mac/native_apps/`. Capture and input consume fresh signed grants through separate window/control proofs. See [native app architecture](MAC_NATIVE_APPS.md).
 
 A map for a developer joining the project: what each folder holds, how the pieces talk, and

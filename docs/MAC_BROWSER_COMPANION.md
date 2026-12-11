@@ -29,6 +29,35 @@ permissions, ordinary rather than password focus, call checks, target revalidati
 redaction. Pairing does not grant any of those permissions. Missing, private, ambiguous,
 changed or disconnected evidence refuses the operation.
 
+## Multiple profiles in one browser
+
+Each profile still pairs independently. Opening a second approved profile no longer makes
+capture/Hand fail solely because the browser process has more than one companion connection.
+A fresh probe inspects a stable bounded set of up to eight exact trusted connections under one
+two-second deadline. One focused nonprivate profile window must uniquely match the actual
+native window; a second match, changed profile/connection set, invalid reply, missing reply or
+deadline expiry refuses. The selected window/tab/document is refreshed before the final native
+check so earlier replies cannot survive changes while sibling profiles were queried.
+
+Retained operations refresh their existing exact profile/connection/window/tab/document mapping
+and never fall back to a sibling. Display checks likewise accept an exact existing binding when
+an unrelated approved sibling is connected. This adds no private-window access, website grants
+or ability to discover arbitrary background content. Hung or unknown sibling evidence can still
+refuse a fresh probe; the implementation does not guess which window the sibling owns.
+
+## Browser source attached to a captured frame
+
+A companion-backed frame owns an immutable copy of its connection, profile, native target,
+account/generation and browser window/tab/document identity. Capture checks that identity before
+and after pixel processing. Later Circle/Clip/source metadata refreshes that exact identity;
+a mutable discovery cache for a newer page cannot retarget an older screenshot.
+
+A changed page, revoked/replaced connection, account change or mismatched document refuses the
+saved browser source. Legacy Chrome/Brave capture can still use its inspected dictionary privacy
+adapter without the companion, but browser title/URL attribution is omitted when no immutable
+companion document identity was captured. Generic attribution is preferable to linking old pixels
+to a newer page. Display composites keep their existing generic multi-source attribution.
+
 ## Local installation and pairing
 
 1. Build the companion with `pnpm --filter @mew/browser-companion build`.

@@ -2,7 +2,10 @@
 pub fn producer(bundle: &str) -> Option<&'static str> {
     Some(match bundle {
         "com.apple.Terminal" | "com.googlecode.iterm2" => "windowsterminal.exe",
-        "com.microsoft.VSCode" | "com.microsoft.VSCodeInsiders" => "code.exe",
+        "com.microsoft.VSCode"
+        | "com.microsoft.VSCodeInsiders"
+        | "com.vscodium"
+        | "com.vscodium.VSCodiumInsiders" => "code.exe",
         "com.todesktop.230313mzl4w4u92" => "cursor.exe",
         "com.apple.dt.Xcode" => "xcode.exe",
         "com.jetbrains.intellij" | "com.jetbrains.intellij.ce" => "idea64.exe",
@@ -46,6 +49,13 @@ mod tests {
             "",
         ] {
             assert!(producer(id).is_none());
+        }
+    }
+    #[test]
+    fn codium_metadata_is_exact_and_does_not_admit_unknown_forks() {
+        for bundle in ["com.vscodium", "com.vscodium.VSCodiumInsiders"] {
+            assert_eq!(producer(bundle), Some("code.exe"));
+            assert_eq!(producer(&format!("{bundle}.fake")), None);
         }
     }
     #[test]

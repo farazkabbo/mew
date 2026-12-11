@@ -35,6 +35,9 @@ pub fn classify_app(bundle_id: &str) -> AppClass {
         | "com.microsoft.powerpoint" => AppClass::SupportedNative,
         "com.apple.finder"
         | "com.microsoft.vscode"
+        | "com.microsoft.vscodeinsiders"
+        | "com.vscodium"
+        | "com.vscodium.vscodiuminsiders"
         | "com.todesktop.230313mzl4w4u92"
         | "com.jetbrains.intellij.ce"
         | "com.apple.dt.xcode" => AppClass::CaptureNative,
@@ -135,6 +138,9 @@ pub fn blocked_app(bundle_id: &str, blocked: &[String]) -> Option<String> {
         "com.apple.textedit" => &["notepad.exe"],
         "com.apple.finder" => &["explorer.exe", "finder.exe"],
         "com.microsoft.vscode" => &["code.exe"],
+        "com.microsoft.vscodeinsiders" => &["code.exe", "code-insiders.exe"],
+        "com.vscodium" => &["code.exe", "vscodium.exe"],
+        "com.vscodium.vscodiuminsiders" => &["code.exe", "vscodium.exe", "vscodium-insiders.exe"],
         "com.todesktop.230313mzl4w4u92" => &["cursor.exe"],
         "com.jetbrains.intellij.ce" => &["idea64.exe"],
         "com.apple.dt.xcode" => &["xcode.exe"],
@@ -195,6 +201,9 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
         "com.apple.textedit" => Some("textedit.exe"),
         "com.apple.finder" => Some("explorer.exe"),
         "com.microsoft.vscode" => Some("code.exe"),
+        "com.microsoft.vscodeinsiders" => Some("code-insiders.exe"),
+        "com.vscodium" => Some("vscodium.exe"),
+        "com.vscodium.vscodiuminsiders" => Some("vscodium-insiders.exe"),
         "com.todesktop.230313mzl4w4u92" => Some("cursor.exe"),
         "com.jetbrains.intellij" | "com.jetbrains.intellij.ce" => Some("idea64.exe"),
         "com.jetbrains.pycharm" | "com.jetbrains.pycharm.ce" => Some("pycharm64.exe"),
@@ -240,6 +249,47 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn additional_source_channels_keep_capture_aliases_and_wire_labels_exact() {
+        for (bundle, label, alias) in [
+            (
+                "com.microsoft.VSCodeInsiders",
+                "code-insiders.exe",
+                "code.exe",
+            ),
+            ("com.vscodium", "vscodium.exe", "vscodium.exe"),
+            (
+                "com.vscodium.VSCodiumInsiders",
+                "vscodium-insiders.exe",
+                "vscodium.exe",
+            ),
+        ] {
+            assert_eq!(classify_app(bundle), AppClass::CaptureNative);
+            assert!(is_capture_native(bundle));
+            assert_eq!(
+                private_state(bundle),
+                PrivateState::NotApplicableSupportedNative
+            );
+            assert_eq!(wire_name(bundle), Some(label));
+            assert_eq!(blocked_app(bundle, &[alias.into()]).as_deref(), Some(alias));
+            assert_eq!(blocked_app(bundle, &[label.into()]).as_deref(), Some(label));
+            assert_eq!(
+                blocked_app(bundle, &["code.exe".into()]).as_deref(),
+                Some("code.exe")
+            );
+            let custom = format!("{}.exe", bundle.to_ascii_lowercase());
+            assert_eq!(
+                blocked_app(bundle, std::slice::from_ref(&custom)),
+                Some(custom)
+            );
+            let fake = format!("{bundle}.fake");
+            assert_eq!(classify_app(&fake), AppClass::Unknown);
+            assert_eq!(wire_name(&fake), None);
+            assert_eq!(blocked_app(&fake, &[alias.into()]), None);
+            assert_eq!(blocked_app(&fake, &["code.exe".into()]), None);
+        }
+    }
 
     #[test]
     fn finder_capture_is_separate_from_unrestricted_native_input() {

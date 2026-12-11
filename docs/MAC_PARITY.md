@@ -1,8 +1,8 @@
 # Windows and Mac desktop feature ledger
 
-The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit and LibreOffice. Complete window proofs remain mandatory; unsupported contexts still refuse.
+The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit, LibreOffice and Bean. Complete window proofs remain mandatory; unsupported contexts still refuse.
 
-Updated 2026-12-10. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
+Updated 2026-12-11. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
 
 This ledger records reachable implementation, not a claim that synthetic tests establish real macOS acceptance. Follow [the manual testing guide](../desktop/MAC_TESTING.md) on the packaged build. Historical foundation-only audits are available in Git history; their “unavailable” statuses do not describe the new implementation.
 
@@ -260,3 +260,17 @@ file execution or arbitrary process/terminal authority is introduced.
 
 See [the final control architecture and classified boundaries](MAC_AUTOMATIC_CONTROL.md),
 [IDE setup](../ide-companion/README.md) and [manual acceptance](../desktop/MAC_TESTING.md).
+
+## Document and multi-profile browser continuation (2026-12-11)
+
+VS Code Insiders and VSCodium stable/Insiders now use the main-source proof already applied to
+VS Code/Cursor. Explicitly approved Bean joins the strict native document control catalogue.
+Named document rows/cells and disclosure triangles support single clicks; ordinary writable
+text supports focused word selection by double-click. Unknown apps remain read-only.
+
+Fresh companion capture/Hand can select one native-bound profile among up to eight trusted
+connections in the same process. Retained/display paths keep their exact bound profile without
+rejecting unrelated siblings. Stable inventory, account/generation, unique geometry, normal mode
+and exact selected document refresh remain required. This is a concrete multi-profile support
+fix, not a claim of arbitrary browser/site automation. See [the current native-app guide](MAC_NATIVE_APPS.md)
+and [browser companion guide](MAC_BROWSER_COMPANION.md).

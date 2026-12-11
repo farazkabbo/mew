@@ -1,6 +1,8 @@
 # Mew desktop app
 
-Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit and LibreOffice. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
+VS Code Insiders and VSCodium stable/Insiders share the source-editor proof. Browser capture supports uniquely bound profiles when several profiles are connected.
+
+Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit, LibreOffice and Bean. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
 
 The Mac build shares this Tauri project with Windows. [Mac setup](../docs/MAC_APP.md),
 [parity](../docs/MAC_PARITY.md), [automatic editing/app control](../docs/MAC_AUTOMATIC_CONTROL.md)

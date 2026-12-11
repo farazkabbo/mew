@@ -86,6 +86,7 @@ fn display_on_main(
 fn connection_matches(connection: &broker::ConnectionStatus, binding: &Binding) -> bool {
     connection.trusted
         && connection.connection_id == binding.connection
+        && connection.profile_id == binding.profile
         && connection.browser_pid == binding.target.process.pid
         && connection.browser_identifier == binding.target.process.bundle_id
 }
@@ -94,17 +95,14 @@ fn display_binding_matches(binding: &Binding, expected: &Target, account: &[u8; 
         && binding.account.as_ref() == Some(account)
         && !binding.window.incognito
 }
-fn sole_connection_matches(connections: &[broker::ConnectionStatus], binding: &Binding) -> bool {
-    let mut matching = connections.iter().filter(|connection| {
-        connection.trusted
-            && connection.browser_pid == binding.target.process.pid
-            && connection.browser_identifier == binding.target.process.bundle_id
-    });
-    matching
-        .next()
-        .is_some_and(|connection| connection_matches(connection, binding))
-        && matching.next().is_none()
+fn bound_connection_matches(connections: &[broker::ConnectionStatus], binding: &Binding) -> bool {
+    // A sibling profile does not revoke an exact prior mapping. Duplicate matches still refuse.
+    let mut matching = connections
+        .iter()
+        .filter(|c| connection_matches(c, binding));
+    matching.next().is_some() && matching.next().is_none()
 }
+
 fn display_probe(
     app: &AppHandle,
     primary: &Target,
@@ -141,8 +139,8 @@ fn display_probe(
     }) else {
         return false;
     };
-    // Multiple profiles in the process remain ambiguous, even when one prior mapping exists.
-    if !sole_connection_matches(&bridge.server.status(), &binding)
+    // Refresh only the exact prior profile; a sibling cannot supply this mapping.
+    if !bound_connection_matches(&bridge.server.status(), &binding)
         || !valid()
         || !display_on_main(app, primary, expected, generation, purpose, None, deadline)
     {
@@ -177,7 +175,7 @@ fn display_probe(
             Some(window),
             deadline,
         )
-        && sole_connection_matches(&bridge.server.status(), &binding)
+        && bound_connection_matches(&bridge.server.status(), &binding)
         && bridge.bindings.lock().is_ok_and(|bindings| {
             bindings.iter().any(|now| {
                 now.connection == binding.connection
@@ -274,7 +272,7 @@ mod tests {
         }
     }
     #[test]
-    fn display_binding_requires_same_account_launch_and_one_approved_profile() {
+    fn display_binding_requires_exact_profile_but_allows_other_approved_profiles() {
         let source = Target {
             window_id: 7,
             process: crate::screen::mac::privacy::ProcessIdentity {
@@ -286,6 +284,7 @@ mod tests {
         };
         let binding = Binding {
             connection: "connection".into(),
+            profile: "1".repeat(32),
             target: source.clone(),
             account: Some([1; 32]),
             window: wire::Window {
@@ -322,23 +321,31 @@ mod tests {
             profile_id: "1".repeat(32),
             trusted: true,
         };
-        assert!(sole_connection_matches(
+        assert!(bound_connection_matches(
             std::slice::from_ref(&profile),
             &binding
         ));
-        assert!(!sole_connection_matches(&[], &binding));
+        assert!(!bound_connection_matches(&[], &binding));
         let mut other = profile.clone();
         other.connection_id = "replacement".into();
-        assert!(!sole_connection_matches(
+        assert!(!bound_connection_matches(
             std::slice::from_ref(&other),
             &binding
         ));
-        assert!(!sole_connection_matches(
+        other.profile_id = "2".repeat(32);
+        assert!(bound_connection_matches(
             &[profile.clone(), other],
+            &binding
+        ));
+        let mut changed_profile = profile.clone();
+        changed_profile.profile_id = "3".repeat(32);
+        assert!(!bound_connection_matches(&[changed_profile], &binding));
+        assert!(!bound_connection_matches(
+            &[profile.clone(), profile.clone()],
             &binding
         ));
         let mut revoked = profile;
         revoked.trusted = false;
-        assert!(!sole_connection_matches(&[revoked], &binding));
+        assert!(!bound_connection_matches(&[revoked], &binding));
     }
 }

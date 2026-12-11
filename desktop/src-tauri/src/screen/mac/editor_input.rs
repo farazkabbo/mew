@@ -8,12 +8,19 @@
 //! https://github.com/microsoft/vscode/blob/main/src/vs/editor/browser/controller/editContext/native/nativeEditContext.ts
 //! https://github.com/microsoft/vscode/blob/main/src/vs/editor/browser/view.ts
 //! https://github.com/chromium/chromium/blob/main/ui/accessibility/platform/ax_platform_node_cocoa.mm
+//! Additional producer identifiers inspected 2026-12-11:
+//! https://github.com/microsoft/vscode/blob/main/copilot_shim/REQUIREMENTS.md
+//! https://github.com/VSCodium/vscodium/blob/master/prepare_vscode.sh
 //! Missing/changed AX metadata denies input; these fixtures do not prove installed-app behavior.
 
 pub(super) fn supports_bundle(bundle: &str) -> bool {
     matches!(
         bundle.to_ascii_lowercase().as_str(),
-        "com.microsoft.vscode" | "com.todesktop.230313mzl4w4u92"
+        "com.microsoft.vscode"
+            | "com.microsoft.vscodeinsiders"
+            | "com.vscodium"
+            | "com.vscodium.vscodiuminsiders"
+            | "com.todesktop.230313mzl4w4u92"
     )
 }
 
@@ -208,6 +215,46 @@ mod tests {
     fn writable_main_source_editor_has_positive_input_contract() {
         for bundle in ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92"] {
             assert!(allows_path(bundle, &path(), true, true));
+        }
+    }
+    #[test]
+    fn additional_editor_channels_keep_the_complete_source_input_contract() {
+        for bundle in [
+            "com.microsoft.VSCodeInsiders",
+            "com.vscodium",
+            "com.vscodium.VSCodiumInsiders",
+        ] {
+            assert!(allows_path(bundle, &path(), true, true), "{bundle}");
+            let mut native = path();
+            native[0].classes = vec!["native-edit-context".into()];
+            assert!(allows_path(bundle, &native, true, true));
+            assert!(!allows_path(bundle, &path(), true, false));
+            assert!(!allows_path(&format!("{bundle}.fake"), &path(), true, true));
+            for class in ["terminal", "repl", "webview", "debug", "chat"] {
+                let mut unsafe_path = path();
+                unsafe_path.insert(1, node("AXGroup", &[class], ""));
+                assert!(!allows_path(bundle, &unsafe_path, true, true));
+            }
+            for role in ["AXTextField", "AXButton", "AXLink", "AXWebArea"] {
+                let mut wrong_role = path();
+                wrong_role[0].role = role.into();
+                assert!(!allows_path(bundle, &wrong_role, true, true));
+            }
+            for ancestor in [1, 2, 3, 4] {
+                let mut incomplete = path();
+                incomplete.remove(ancestor);
+                assert!(!allows_path(bundle, &incomplete, true, true));
+            }
+            let mut secure = path();
+            secure[0].subrole = Some("AXSecureTextField".into());
+            assert!(!allows_path(bundle, &secure, true, true));
+        }
+        for guessed in [
+            "org.vscodium",
+            "com.vscodium.insiders",
+            "com.microsoft.VSCode.Exploration",
+        ] {
+            assert!(!supports_bundle(guessed));
         }
     }
     #[test]

@@ -110,12 +110,29 @@ impl Metadata {
                 self.name().is_some()
                     && matches!(
                         self.role.as_str(),
-                        "AXButton" | "AXCheckBox" | "AXRadioButton" | "AXTextField" | "AXTextArea"
+                        "AXButton"
+                            | "AXCheckBox"
+                            | "AXRadioButton"
+                            | "AXTextField"
+                            | "AXTextArea"
+                            | "AXRow"
+                            | "AXCell"
+                            | "AXDisclosureTriangle"
                     )
             }
+            // In a verified document text control a double click selects a word. Rows,
+            // links, buttons and readonly text do not inherit this activation gesture.
+            Action::Click {
+                button: Button::Primary,
+                click_count: 2,
+                ..
+            } => text && self.name().is_some(),
             _ => false,
         }
     }
+}
+fn click_focus_matches(action: &Action, target_focused: bool) -> bool {
+    !matches!(action, Action::Click { click_count: 2, .. }) || target_focused
 }
 /// Bounded real ancestor traversal. Cycles, changed windows, opaque metadata and gaps fail closed.
 fn walk<N>(
@@ -265,7 +282,9 @@ pub(super) fn matches(
         }
         _ => None,
     };
-    if point.is_none() && !ax::equal(&focus, target) {
+    if !click_focus_matches(action, ax::equal(&focus, target))
+        || point.is_none() && !ax::equal(&focus, target)
+    {
         return Some(false);
     }
     if !target_path.first()?.1.allows(action, label) {
@@ -563,6 +582,52 @@ mod tests {
         button.title = Some("Bold".into());
         button.description = Some("Run command".into());
         assert!(!button.allows(&click, None));
+    }
+    #[test]
+    fn document_selection_is_named_single_click_or_writable_text_word_selection() {
+        let click = |count, button| Action::Click {
+            point: target::Point { x: 10., y: 10. },
+            button,
+            click_count: count,
+        };
+        for role in ["AXRow", "AXCell", "AXDisclosureTriangle"] {
+            let mut node = metadata(role);
+            assert!(!node.allows(&click(1, Button::Primary), None));
+            node.title = Some("Chapter one".into());
+            assert!(
+                node.allows(&click(1, Button::Primary), Some("Chapter one")),
+                "{role}"
+            );
+            assert!(!node.allows(&click(2, Button::Primary), None));
+            assert!(!node.allows(&click(1, Button::Secondary), None));
+            assert!(!node.allows(&Action::Key(PlainKey::Enter), None));
+            node.title = Some("Run command".into());
+            assert!(!node.allows(&click(1, Button::Primary), None));
+        }
+        for role in ["AXTextArea", "AXTextField"] {
+            let mut node = metadata(role);
+            node.description = Some("Document text".into());
+            assert!(node.allows(&click(2, Button::Primary), None));
+            assert!(!node.allows(&click(3, Button::Primary), None));
+            assert!(!node.allows(&click(2, Button::Secondary), None));
+            node.editable = false;
+            assert!(!node.allows(&click(2, Button::Primary), None));
+        }
+        let mut link = metadata("AXLink");
+        link.title = Some("Chapter one".into());
+        assert!(!link.allows(&click(1, Button::Primary), None));
+        assert!(!link.allows(&click(2, Button::Primary), None));
+    }
+    #[test]
+    fn word_selection_requires_the_exact_text_target_to_already_hold_focus() {
+        let click = |count| Action::Click {
+            point: target::Point { x: 10., y: 10. },
+            button: Button::Primary,
+            click_count: count,
+        };
+        assert!(click_focus_matches(&click(1), false));
+        assert!(!click_focus_matches(&click(2), false));
+        assert!(click_focus_matches(&click(2), true));
     }
     #[test]
     fn repeated_real_paths_detect_reused_identity_and_ancestor_or_writability_races() {

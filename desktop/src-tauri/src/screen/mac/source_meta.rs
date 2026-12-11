@@ -47,10 +47,27 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
     {
         return out;
     }
-    // Worker-only native request; never block the AppKit queue on browser IPC.
-    let companion_source =
-        super::browser_bridge::probe(app, &frame.target, frame.generation, retained.is_some())
-            .map(|window| (Some(window.tab.title), Some(window.tab.url)));
+    // The frame owns browser provenance. A mutable discovery mapping for a newer tab is
+    // never a substitute; a source-less legacy capture keeps generic attribution only.
+    let companion_source = if super::app_policy::classify_app(&frame.target.process.bundle_id)
+        == super::app_policy::AppClass::Browser
+    {
+        let Some(source) = frame.browser_source() else {
+            return out;
+        };
+        let Some(window) = super::browser_bridge::refresh_source(
+            app,
+            source,
+            &frame.target,
+            frame.generation,
+            retained.is_some(),
+        ) else {
+            return out;
+        };
+        Some((Some(window.tab.title), Some(window.tab.url)))
+    } else {
+        None
+    };
     let generic_playback_current = if frame
         .media_source_url()
         .is_some_and(|url| !source::sanitize_url(url).is_some_and(|u| source::is_video_page(&u)))
@@ -60,6 +77,19 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
     } else {
         true
     };
+    if frame.browser_source().is_some_and(|source| {
+        super::browser_bridge::refresh_source(
+            app,
+            source,
+            &frame.target,
+            frame.generation,
+            retained.is_some(),
+        )
+        .is_none()
+    }) {
+        return out;
+    }
+    let retained_use = retained.is_some();
     let target = frame.target.clone();
     let generation = frame.generation;
     let app = app.clone();
@@ -78,16 +108,6 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
         }
         let result = if companion_source.is_some() {
             companion_source
-        } else if super::app_policy::has_inspected_browser_dictionary(&target.process.bundle_id) {
-            let request = super::browser_mode::FocusRequest {
-                bundle: target.process.bundle_id.clone(),
-                pid: target.process.pid,
-                launch: f64::from_bits(target.process.launch_time_bits).to_string(),
-                cg_window_id: target.window_id,
-                generation,
-            };
-            super::browser_mode::saved_source(&request, target.quartz_points, &valid)
-                .map(|(title, url)| (Some(title), Some(url)))
         } else {
             let title = (|| {
                 let app = ax::application(target.process.pid)?;
@@ -107,6 +127,18 @@ fn read_context(app: &AppHandle, frame: &NativeFrame, notes: bool) -> ClipSource
         }
     });
     if let Ok(Some((title, url))) = rx.recv_timeout(Duration::from_millis(500)) {
+        if frame.browser_source().is_some_and(|source| {
+            super::browser_bridge::refresh_source(
+                &app,
+                source,
+                &frame.target,
+                frame.generation,
+                retained_use,
+            )
+            .is_none()
+        }) {
+            return out;
+        }
         let current_video = url
             .as_deref()
             .and_then(source::sanitize_url)

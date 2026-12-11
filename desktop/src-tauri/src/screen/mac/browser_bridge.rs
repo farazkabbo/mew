@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager};
 #[derive(Clone)]
 struct Binding {
     connection: String,
+    profile: String,
     target: Target,
     window: wire::Window,
     // An account-bound prior foreground mapping is needed for new display capture authority.
@@ -19,6 +20,9 @@ pub struct Bridge {
     pub server: Arc<broker::Server>,
     bindings: Mutex<Vec<Binding>>,
 }
+#[path = "browser_source.rs"]
+mod source;
+pub(crate) use source::{capture_source, refresh_source, refresh_source_before, CapturedSource};
 #[path = "browser_display.rs"]
 mod display;
 pub(crate) use display::{display_candidates, display_capture_probe, display_stored_probe};
@@ -48,11 +52,12 @@ fn on_main(
     generation: u64,
     retained: bool,
     browser: Option<wire::Window>,
+    deadline: Instant,
 ) -> bool {
     let expected = expected.clone();
     let handle = app.clone();
     let (tx, rx) = mpsc::sync_channel(1);
-    let deadline = Instant::now() + Duration::from_millis(450);
+    let deadline = deadline.min(Instant::now() + Duration::from_millis(450));
     if app
         .run_on_main_thread(move || {
             let valid = Instant::now() < deadline
@@ -72,7 +77,8 @@ fn on_main(
     {
         return false;
     }
-    rx.recv_timeout(Duration::from_millis(450)).unwrap_or(false)
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or(false)
 }
 fn bounds_match(window: &wire::Window, bounds: target::Rect) -> bool {
     // WebExtension windows use global top-left logical pixels. Permit integer rounding only;
@@ -101,87 +107,201 @@ pub(crate) fn unique_mapping(
         .is_some_and(|w| w.id == expected.window_id && w.bounds == expected.quartz_points)
         && candidates.next().is_none()
 }
-/// Worker only. A fresh focused probe can establish a mapping; retained operations can only
-/// refresh an existing mapping to the same launch, CG window, browser tab and document.
+const MAX_PROFILES: usize = 8;
+/// Stable, bounded identity set. Duplicate profile connections are ambiguous during reconnect.
+fn profiles(
+    connections: &[broker::ConnectionStatus],
+    expected: &Target,
+) -> Option<Vec<(String, String)>> {
+    let mut profiles: Vec<_> = connections
+        .iter()
+        .filter(|c| {
+            c.trusted
+                && c.browser_pid == expected.process.pid
+                && c.browser_identifier == expected.process.bundle_id
+        })
+        .map(|c| (c.connection_id.clone(), c.profile_id.clone()))
+        .collect();
+    profiles.sort();
+    if profiles.is_empty()
+        || profiles.len() > MAX_PROFILES
+        || profiles.windows(2).any(|p| p[0].0 == p[1].0)
+        || profiles
+            .iter()
+            .enumerate()
+            .any(|(i, p)| profiles[..i].iter().any(|q| p.1 == q.1))
+    {
+        return None;
+    }
+    Some(profiles)
+}
+fn source_scope(window: &wire::Window) -> broker::Target {
+    broker::Target {
+        window_id: Some(window.id),
+        tab_id: Some(window.tab.id),
+        document_id: Some(window.tab.document_id.clone()),
+        ..Default::default()
+    }
+}
+fn same_source(before: &wire::Window, after: &wire::Window) -> bool {
+    before.id == after.id
+        && before.tab.id == after.tab.id
+        && before.tab.document_id == after.tab.document_id
+        && before.tab.url == after.tab.url
+}
+/// Pure orchestration shared with synthetic tests: read every profile or refresh one exact
+/// prior mapping, never fall back from a failed retained binding to another profile.
+fn probe_profiles(
+    profiles: &[(String, String)],
+    expected: &Target,
+    retained: Option<&Binding>,
+    deadline: Instant,
+    mut current: impl FnMut() -> bool,
+    mut request: impl FnMut(&str, broker::Target, Instant) -> Option<wire::Response>,
+) -> Option<(String, String, wire::Window)> {
+    let valid = |current: &mut dyn FnMut() -> bool| Instant::now() < deadline && current();
+    if let Some(binding) = retained {
+        if !profiles
+            .iter()
+            .any(|p| p.0 == binding.connection && p.1 == binding.profile)
+            || !valid(&mut current)
+        {
+            return None;
+        }
+        let response = request(&binding.connection, source_scope(&binding.window), deadline)?;
+        let window = response
+            .window
+            .filter(|_| response.status == wire::Status::Ok)?;
+        return (!window.incognito
+            && bounds_match(&window, expected.quartz_points)
+            && same_source(&binding.window, &window)
+            && valid(&mut current))
+        .then(|| (binding.connection.clone(), binding.profile.clone(), window));
+    }
+    let mut selected = None;
+    for (connection, profile) in profiles {
+        if !valid(&mut current) {
+            return None;
+        }
+        let response = request(connection, broker::Target::default(), deadline)?;
+        if !valid(&mut current) {
+            return None;
+        }
+        if response.status == wire::Status::Error {
+            if matches!(
+                response.error,
+                Some(wire::ErrorCode::Unfocused | wire::ErrorCode::Private)
+            ) {
+                continue;
+            }
+            return None;
+        }
+        let window = response.window?;
+        if window.incognito || !window.focused || !bounds_match(&window, expected.quartz_points) {
+            continue;
+        }
+        if selected.is_some() {
+            return None;
+        }
+        selected = Some((connection.clone(), profile.clone(), window));
+    }
+    let (connection, profile, before) = selected?;
+    // Earlier replies must not survive a tab/document change while siblings were queried.
+    if !valid(&mut current) {
+        return None;
+    }
+    let response = request(&connection, source_scope(&before), deadline)?;
+    let window = response
+        .window
+        .filter(|_| response.status == wire::Status::Ok)?;
+    (!window.incognito
+        && window.focused
+        && bounds_match(&window, expected.quartz_points)
+        && same_source(&before, &window)
+        && valid(&mut current))
+    .then_some((connection, profile, window))
+}
+/// Worker only. Fresh focused probes select one exact profile/window. Retained operations
+/// refresh their prior connection/profile/launch/window/tab/document and cannot discover another.
 pub fn probe(
     app: &AppHandle,
     expected: &Target,
     generation: u64,
     retained: bool,
 ) -> Option<wire::Window> {
+    let deadline = Instant::now() + Duration::from_secs(2);
     if objc2::MainThreadMarker::new().is_some()
         || !live(app, generation)
-        || !on_main(app, expected, generation, retained, None)
+        || !on_main(app, expected, generation, retained, None, deadline)
     {
         return None;
     }
     let account_before = super::service_call::credential_stamp(app).ok();
     let bridge = app.try_state::<Bridge>()?;
-    let connections = bridge.server.status();
-    let connections: Vec<_> = connections
-        .into_iter()
-        .filter(|c| {
-            c.trusted
-                && c.browser_pid == expected.process.pid
-                && c.browser_identifier == expected.process.bundle_id
-        })
-        .collect();
-    // Multiple profiles in one browser process must not inherit one another's proof.
-    let [connection] = connections.as_slice() else {
-        return None;
-    };
-    let previous = bridge
-        .bindings
-        .lock()
-        .ok()?
-        .iter()
-        .find(|b| b.connection == connection.connection_id && b.target == *expected)
-        .cloned();
-    let scope = if retained {
-        let b = previous?;
-        broker::Target {
-            window_id: Some(b.window.id),
-            tab_id: Some(b.window.tab.id),
-            document_id: Some(b.window.tab.document_id),
-            ..Default::default()
+    let connections = profiles(&bridge.server.status(), expected)?;
+    let previous = if retained {
+        let bindings = bridge.bindings.lock().ok()?;
+        let mut found = bindings
+            .iter()
+            .filter(|b| b.target == *expected && b.account == account_before);
+        let binding = found.next()?.clone();
+        if found.next().is_some() {
+            return None;
         }
+        Some(binding)
     } else {
-        broker::Target::default()
+        None
     };
-    let response = bridge
-        .server
-        .request(
-            &connection.connection_id,
-            generation,
-            wire::Operation::Probe,
-            scope,
-        )
-        .ok()?;
-    let window = response
-        .window
-        .filter(|_| response.status == wire::Status::Ok)?;
-    if window.incognito
-        || (!retained && !window.focused)
-        || !bounds_match(&window, expected.quartz_points)
-        || !on_main(app, expected, generation, retained, Some(window.clone()))
-        || !live(app, generation)
+    let current = || {
+        live(app, generation)
+            && Instant::now() < deadline
+            && super::service_call::credential_stamp(app).ok() == account_before
+            && profiles(&bridge.server.status(), expected).as_ref() == Some(&connections)
+    };
+    let (connection, profile, window) = probe_profiles(
+        &connections,
+        expected,
+        previous.as_ref(),
+        deadline,
+        current,
+        |connection, scope, deadline| {
+            bridge
+                .server
+                .request_before(
+                    connection,
+                    generation,
+                    wire::Operation::Probe,
+                    scope,
+                    deadline,
+                )
+                .ok()
+        },
+    )?;
+    if !on_main(
+        app,
+        expected,
+        generation,
+        retained,
+        Some(window.clone()),
+        deadline,
+    ) || !current()
     {
         return None;
     }
-    let account = account_before
-        .filter(|stamp| super::service_call::credential_stamp(app).ok().as_ref() == Some(stamp));
     let mut bindings = bridge.bindings.lock().ok()?;
+    // A native window has one owning profile; replace stale prior-profile hints too.
     bindings.retain(|b| {
-        b.connection != connection.connection_id || b.target.window_id != expected.window_id
+        b.target.process != expected.process || b.target.window_id != expected.window_id
     });
     if bindings.len() >= super::display_policy::MAX_SOURCES {
         bindings.remove(0);
     }
     bindings.push(Binding {
-        connection: connection.connection_id.clone(),
+        connection,
+        profile,
         target: expected.clone(),
         window: window.clone(),
-        account,
+        account: account_before,
     });
     Some(window)
 }
@@ -243,6 +363,286 @@ mod tests {
         w.left = f64::NAN;
         assert!(!bounds_match(&w, b));
     }
+    fn profile_target() -> Target {
+        Target {
+            window_id: 7,
+            process: super::super::privacy::ProcessIdentity {
+                pid: 42,
+                bundle_id: "com.google.Chrome".into(),
+                launch_time_bits: 123_f64.to_bits(),
+            },
+            quartz_points: target::Rect::new(0., 0., 800., 600.).unwrap(),
+        }
+    }
+    fn profile_window() -> wire::Window {
+        wire::Window {
+            id: 30,
+            focused: true,
+            incognito: false,
+            left: 0.,
+            top: 0.,
+            width: 800.,
+            height: 600.,
+            tab: wire::Tab {
+                id: 8,
+                url: "https://example.com/lesson".into(),
+                title: "Lesson".into(),
+                document_id: "1".repeat(32),
+            },
+        }
+    }
+    fn profile_response(
+        window: Option<wire::Window>,
+        error: Option<wire::ErrorCode>,
+    ) -> wire::Response {
+        wire::Response {
+            version: 1,
+            nonce: "1".repeat(32),
+            generation: 1,
+            sequence: 1,
+            profile_id: "2".repeat(32),
+            status: if error.is_some() {
+                wire::Status::Error
+            } else {
+                wire::Status::Ok
+            },
+            window,
+            media: None,
+            discovered: None,
+            error,
+        }
+    }
+    fn two_profiles() -> Vec<(String, String)> {
+        vec![
+            ("first".into(), "1".repeat(32)),
+            ("second".into(), "2".repeat(32)),
+        ]
+    }
+    #[test]
+    fn focused_probe_selects_one_profile_and_rechecks_exact_source_after_siblings() {
+        for sibling in [wire::ErrorCode::Unfocused, wire::ErrorCode::Private] {
+            let mut calls = vec![];
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let result = probe_profiles(
+                &two_profiles(),
+                &profile_target(),
+                None,
+                deadline,
+                || true,
+                |connection, scope, actual_deadline| {
+                    assert_eq!(deadline, actual_deadline);
+                    calls.push((
+                        connection.to_owned(),
+                        scope.window_id,
+                        scope.tab_id,
+                        scope.document_id,
+                    ));
+                    Some(if connection == "second" {
+                        profile_response(None, Some(sibling))
+                    } else {
+                        profile_response(Some(profile_window()), None)
+                    })
+                },
+            )
+            .unwrap();
+            assert_eq!(result.0, "first");
+            assert_eq!(
+                calls,
+                vec![
+                    ("first".into(), None, None, None),
+                    ("second".into(), None, None, None),
+                    ("first".into(), Some(30), Some(8), Some("1".repeat(32)))
+                ]
+            );
+        }
+    }
+    #[test]
+    fn focused_probe_refuses_two_matches_and_unknown_or_failed_sibling_evidence() {
+        for mode in 0..4 {
+            let mut calls = 0;
+            let result = probe_profiles(
+                &two_profiles(),
+                &profile_target(),
+                None,
+                Instant::now() + Duration::from_secs(1),
+                || true,
+                |connection, _, _| {
+                    calls += 1;
+                    if connection == "first" {
+                        return Some(profile_response(Some(profile_window()), None));
+                    }
+                    match mode {
+                        0 => Some(profile_response(Some(profile_window()), None)),
+                        1 => Some(profile_response(None, Some(wire::ErrorCode::Changed))),
+                        2 => Some(profile_response(None, Some(wire::ErrorCode::Unavailable))),
+                        _ => None,
+                    }
+                },
+            );
+            assert!(result.is_none());
+            assert_eq!(calls, 2);
+        }
+    }
+    #[test]
+    fn focused_probe_rejects_changed_document_private_window_geometry_or_focus_on_refresh() {
+        for mode in 0..5 {
+            let mut calls = 0;
+            assert!(probe_profiles(
+                &two_profiles(),
+                &profile_target(),
+                None,
+                Instant::now() + Duration::from_secs(1),
+                || true,
+                |connection, _, _| {
+                    calls += 1;
+                    if connection == "second" {
+                        return Some(profile_response(None, Some(wire::ErrorCode::Unfocused)));
+                    }
+                    let mut window = profile_window();
+                    if calls == 3 {
+                        match mode {
+                            0 => window.tab.document_id = "3".repeat(32),
+                            1 => window.incognito = true,
+                            2 => window.left += 2.,
+                            3 => window.focused = false,
+                            _ => window.tab.url = "https://example.com/changed".into(),
+                        }
+                    }
+                    Some(profile_response(Some(window), None))
+                }
+            )
+            .is_none());
+        }
+    }
+    #[test]
+    fn profile_probe_cancellation_and_absolute_deadline_stop_subsequent_dispatch() {
+        let alive = std::cell::Cell::new(true);
+        let mut calls = 0;
+        assert!(probe_profiles(
+            &two_profiles(),
+            &profile_target(),
+            None,
+            Instant::now() + Duration::from_secs(1),
+            || alive.get(),
+            |_, _, _| {
+                calls += 1;
+                alive.set(false);
+                Some(profile_response(Some(profile_window()), None))
+            }
+        )
+        .is_none());
+        assert_eq!(calls, 1);
+        assert!(probe_profiles(
+            &two_profiles(),
+            &profile_target(),
+            None,
+            Instant::now(),
+            || true,
+            |_, _, _| panic!("expired operation must not dispatch")
+        )
+        .is_none());
+    }
+    #[test]
+    fn retained_probe_uses_only_exact_profile_and_never_falls_back_after_failure() {
+        let source = profile_target();
+        let binding = Binding {
+            connection: "second".into(),
+            profile: "2".repeat(32),
+            target: source.clone(),
+            window: profile_window(),
+            account: Some([1; 32]),
+        };
+        let mut calls = vec![];
+        let result = probe_profiles(
+            &two_profiles(),
+            &source,
+            Some(&binding),
+            Instant::now() + Duration::from_secs(1),
+            || true,
+            |connection, scope, _| {
+                calls.push(connection.to_owned());
+                assert_eq!(scope.document_id, Some("1".repeat(32)));
+                let mut window = profile_window();
+                window.focused = false;
+                Some(profile_response(Some(window), None))
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, vec!["second"]);
+        assert!(!result.2.focused);
+        assert!(probe_profiles(
+            &two_profiles(),
+            &source,
+            Some(&binding),
+            Instant::now() + Duration::from_secs(1),
+            || true,
+            |_, _, _| None
+        )
+        .is_none());
+        let mut wrong_profile = binding.clone();
+        wrong_profile.profile = "3".repeat(32);
+        assert!(probe_profiles(
+            &two_profiles(),
+            &source,
+            Some(&wrong_profile),
+            Instant::now() + Duration::from_secs(1),
+            || true,
+            |_, _, _| panic!("profile changed")
+        )
+        .is_none());
+    }
+    #[test]
+    fn profile_inventory_is_bounded_stable_and_excludes_other_native_processes() {
+        let source = profile_target();
+        let first = broker::ConnectionStatus {
+            connection_id: "first".into(),
+            profile_id: "1".repeat(32),
+            browser_pid: 42,
+            browser_identifier: "com.google.Chrome".into(),
+            trusted: true,
+        };
+        let mut second = first.clone();
+        second.connection_id = "second".into();
+        second.profile_id = "2".repeat(32);
+        let baseline = profiles(&[first.clone(), second.clone()], &source).unwrap();
+        assert_eq!(
+            profiles(&[second.clone(), first.clone()], &source),
+            Some(baseline.clone())
+        );
+        let mut changed = second.clone();
+        changed.trusted = false;
+        assert_ne!(
+            profiles(&[first.clone(), changed], &source),
+            Some(baseline.clone())
+        );
+        changed = second.clone();
+        changed.profile_id = "3".repeat(32);
+        assert_ne!(
+            profiles(&[first.clone(), changed], &source),
+            Some(baseline.clone())
+        );
+        changed = second.clone();
+        changed.connection_id = "replacement".into();
+        assert_ne!(profiles(&[first.clone(), changed], &source), Some(baseline));
+        changed = second.clone();
+        changed.browser_pid = 43;
+        assert_eq!(
+            profiles(&[first.clone(), changed], &source).unwrap().len(),
+            1
+        );
+        changed = second;
+        changed.profile_id = first.profile_id.clone();
+        assert!(profiles(&[first.clone(), changed], &source).is_none());
+        assert!(profiles(&[first.clone(), first.clone()], &source).is_none());
+        let overflow: Vec<_> = (0..=MAX_PROFILES)
+            .map(|i| broker::ConnectionStatus {
+                connection_id: i.to_string(),
+                profile_id: format!("{i:032x}"),
+                ..first.clone()
+            })
+            .collect();
+        assert!(profiles(&overflow, &source).is_none());
+    }
 }
 
 /// Native-only connection lookup. A remote/model cannot supply this authority.
@@ -257,6 +657,7 @@ pub fn bound_connection(app: &AppHandle, expected: &Target) -> Option<String> {
         .any(|c| {
             c.trusted
                 && c.connection_id == binding.connection
+                && c.profile_id == binding.profile
                 && c.browser_pid == expected.process.pid
                 && c.browser_identifier == expected.process.bundle_id
         })
@@ -370,7 +771,14 @@ pub(crate) fn playback(
         return None;
     }
     let returned = response.window?;
-    if !on_main(app, expected, generation, retained, Some(returned.clone())) {
+    if !on_main(
+        app,
+        expected,
+        generation,
+        retained,
+        Some(returned.clone()),
+        Instant::now() + Duration::from_millis(450),
+    ) {
         return None;
     }
     if !bounds_match(&returned, expected.quartz_points) || returned.tab.url != window.tab.url {

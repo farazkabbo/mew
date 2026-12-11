@@ -8,7 +8,7 @@ This guide is for the Mac build on `feature/macbook`, synced with `origin/main` 
    opening Settings does not grant anything. Cancel the native approval once and verify no grant.
 2. With disposable content, approve a signed native app for screen questions. Verify foreground
    Ask, Circle/Clip and optional multi-window behavior; embedded web/secure/unknown windows refuse.
-3. In CotEditor, TextMate, BBEdit and LibreOffice, opt in to editing and test a small insertion,
+3. In CotEditor, TextMate, BBEdit, LibreOffice and Bean, opt in to editing and test a small insertion,
    navigation, scrolling and named click. Undo afterward. Unsupported controls must refuse.
 4. Remove the approval while an answer/input is pending. Verify old work stops. Repeat with pause,
    sign-out, focus/source changes and app restart/update; changed code requires reapproval.
@@ -17,6 +17,33 @@ This guide is for the Mac build on `feature/macbook`, synced with `origin/main` 
 
 See [support architecture and limits](../docs/MAC_NATIVE_APPS.md). These cases are owner-run;
 automated fixtures do not prove real application compatibility.
+
+## Editor variants and browser profiles
+
+1. In VS Code Insiders and VSCodium stable/Insiders, use a disposable writable main editor.
+   Verify normal insertion/navigation; switch to terminal, REPL, chat, preview and readonly buffers
+   and confirm those refuse. Verify family and exact-channel blocklist entries stop capture/input.
+2. In an approved native document app, select a named row/cell and expand a named disclosure
+   triangle. Focus a writable text control and double-click a word; readonly text, links, buttons,
+   table rows, secondary clicks and triple clicks must not inherit that double-click permission.
+3. Pair two ordinary profiles in the same supported browser. With one window focused, verify
+   questions and Hand use that exact profile. Repeat foreground selection after switching profiles.
+4. While a response is pending, change the selected tab/document, revoke or reconnect a profile,
+   or introduce ambiguous same-position windows. Old evidence must refuse. Retained/background
+   checks must not adopt a sibling profile. Test a disconnected or unresponsive sibling too.
+
+## Captured browser source identity
+
+1. Use two disposable nonmedia pages A and B. Capture Circle/Clip on A, then navigate to B in
+   the same native window (including a timed navigation without mouse/keyboard input).
+   An old frame must not be saved with B's title or URL.
+2. Repeat with profile switching, account sign-out, companion disconnect/reconnect and pairing
+   revocation. Old frame identity must not be replaced by a newer discovery binding.
+3. With a companion-backed frame that remains on A, verify the correct permitted A source still
+   saves. In a legacy Chrome/Brave capture without a captured companion document identity, expect
+   generic source attribution rather than a guessed title/link. Multi-source captures stay generic.
+4. Enable Handoff timeline with disposable local repositories in VSCodium stable/Insiders. Verify
+   source context follows the existing VS Code metadata policy and respects family blocklists.
 
 ## Automatic JetBrains and Finder acceptance
 

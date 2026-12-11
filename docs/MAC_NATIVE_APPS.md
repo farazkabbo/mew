@@ -7,7 +7,7 @@ This adds a device-local approval path to the existing app, rather than a separa
 
 Open Neb Settings → Privacy → Other native apps. Start the app you want to use, choose
 **List running apps**, select it and approve the native confirmation. Reading is the default.
-For CotEditor, TextMate, BBEdit and LibreOffice, a separate checkbox enables the supported
+For CotEditor, TextMate, BBEdit, LibreOffice and Bean, a separate checkbox enables the supported
 editing controls. Removal cancels active work. An app update changes its code hash and requires
 approval again. A saved approval is permission to attempt verification, not permission to read
 any window belonging to that app.
@@ -17,7 +17,9 @@ adapters. Xcode uses its explicit source command; JetBrains has opt-in automatic
 Additional eligible signed apps can be approved for screen questions, OCR, Circle/Clip, verified
 multi-window composition and cursor observation under their existing feature consent. Editing
 supports ordinary writable native text controls, conservative document navigation, scrolling and
-named primary clicks. It does not provide arbitrary menus, terminal commands or arbitrary key chords.
+named primary clicks. Named document rows/cells and disclosure triangles support single-click
+selection. Double-click word selection requires a named writable text control that already holds
+focus; double-clicking a row, link, button or readonly text is refused. It does not provide arbitrary menus, terminal commands or arbitrary key chords.
 
 ## How permission stays tied to the app
 
@@ -40,7 +42,7 @@ invalidates pending work. Nothing treats a bundle ID or a settings checkbox as l
 ## Support limits
 
 Unknown signed apps receive read-only approval. The control catalogue is positively restricted
-to the four document producers above. Known terminal, system, sensitive and browser families are
+to the five document producers above. Known terminal, system, sensitive and browser families are
 excluded from this optional route. Bundle metadata cannot identify every possible unknown app's
 purpose: an unrecognized terminal could qualify for read-only approval if it exposes an otherwise
 eligible native tree. It cannot receive control through this path. Browser approval still requires
@@ -75,7 +77,7 @@ See [the manual guide](../desktop/MAC_TESTING.md) for the owner-run checks.
 - [BBEdit preferences](https://barebones.com/support/bbedit/ExpertPreferences.html)
 - [LibreOffice build identifier](https://github.com/LibreOffice/core/blob/master/configure.ac)
 
-## Final branch verification, 2026-12-11
+## Initial native approval verification, commit `5d257c0` (2026-12-11)
 
 - Workspace lint/type checks and 2,464 package tests passed (including 415 backend tests).
 - Rust: 754 app tests and 21 helper tests passed; two opt-in tests ignored. Strict all-target
@@ -91,3 +93,59 @@ See [the manual guide](../desktop/MAC_TESTING.md) for the owner-run checks.
 - Shipped-output secret scanning and Git whitespace checks passed. Test servers stopped.
 - Fresh main fetch remained `52c6e66`, already included. Remote CI for the new commit is checked
   separately after push; earlier green runs do not establish the new commit's result.
+
+## Document and browser compatibility continuation
+
+VS Code Insiders (`com.microsoft.VSCodeInsiders`), VSCodium (`com.vscodium`) and VSCodium Insiders
+(`com.vscodium.VSCodiumInsiders`) now share the existing VS Code/Cursor main-source adapter.
+They require the same complete Monaco textarea/EditContext ancestry, writable value and exact
+focused native window. Terminals, REPLs, debug/chat, previews, webviews, missing ancestors and
+secure fields do not inherit editing permission. `code.exe` blocks all these variants; precise
+channel and VSCodium family aliases are also supported. Wire labels identify provenance only.
+
+Bean uses explicit local app approval, not this Electron source contract. Its public help
+identifies the exact preference domain and standard Cocoa text/document controls. Every signed
+runtime process, window and control must still pass the existing checks. SubEthaEdit is not
+added: a source-build default identifier did not establish the signed release identity.
+
+Paired browsers now support multiple profiles in one browser process. A fresh capture/Hand
+probe queries at most eight trusted exact-PID/bundle connections under one two-second deadline.
+Exactly one focused normal window must match native geometry, and its exact tab/document is
+refreshed after querying siblings. Duplicate, changed or ambiguous evidence refuses. Retained
+and display checks use their exact existing profile binding; a sibling cannot substitute.
+See [browser companion architecture](MAC_BROWSER_COMPANION.md).
+
+Producer references:
+
+- [Microsoft channel domains](https://github.com/microsoft/vscode/blob/main/copilot_shim/REQUIREMENTS.md)
+- [VSCodium product identities](https://github.com/VSCodium/vscodium/blob/master/prepare_vscode.sh)
+- [Bean native controls and identifier](https://www.bean-osx.com/bean_help/index.html)
+
+The review also identified an existing retained browser provenance defect: refreshing the mutable
+window cache after navigation could attach page B's source to page A's captured image. Frames now
+own the exact companion source identity and refresh it independently of discovery. Source-less
+legacy browser captures omit title/URL attribution. This is separate from their existing capture
+privacy adapter and does not grant new page access. VSCodium Handoff metadata also uses the
+existing guarded VS Code producer path, with the same account, blocklist and native-window checks.
+
+## Compatibility review and verification
+
+The follow-up independent review traced browser profile selection through the native broker,
+extension and retained/display consumers; editor variants through source ancestry and family
+blocks; native selections through repeated target/focus/hit proofs; and VSCodium Handoff through
+its existing metadata-only consent/account/native-window checks. It identified the retained
+provenance defect above and rechecked the frame-owned fix with no remaining actionable finding.
+The source module is separate (`browser_source.rs`) from discovery and display authority.
+
+The continuation's final checks are recorded in the implementation plan and PR. These checks
+remain synthetic/source/build verification. Unknown-app control, arbitrary browser/site automation,
+unrestricted monitor pixels, generic foreign media sessions, unavailable native skip flags,
+unattended Xcode buffers and universal recorder invisibility remain explicit boundaries.
+
+Final continuation verification: **769 app + 21 helper Rust tests** passed (two opt-in tests
+ignored), strict all-target Clippy, workspace lint/type checks, **2,464 package tests** and
+**28 desktop UI tests** passed. Native bridges/signed peers, 64 JetBrains and 36 Xcode synthetic
+assertions passed. The rebuilt Mac debug bundle passed deep/strict local ad-hoc signature
+verification; shipped-output secrets, formatting and whitespace checks passed. Test servers
+stopped. The [implementation record](superpowers/plans/2026-12-11-mac-compatibility.md) separates
+these results from remote CI and installed-app acceptance.
