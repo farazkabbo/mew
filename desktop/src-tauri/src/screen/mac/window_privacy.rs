@@ -10,7 +10,16 @@ struct Node {
     belongs: bool,
     modal: Option<bool>,
 }
-fn scan(deadline: Instant, mut read: impl FnMut(usize) -> Option<Node>) -> bool {
+#[derive(Clone, Copy)]
+enum Mode {
+    Existing,
+    StrictNative,
+}
+#[cfg(test)]
+fn scan(deadline: Instant, read: impl FnMut(usize) -> Option<Node>) -> bool {
+    scan_mode(deadline, Mode::Existing, read)
+}
+fn scan_mode(deadline: Instant, mode: Mode, mut read: impl FnMut(usize) -> Option<Node>) -> bool {
     let mut pending = vec![(0, 0)];
     let mut seen = HashSet::new();
     let mut content = false;
@@ -37,7 +46,13 @@ fn scan(deadline: Instant, mut read: impl FnMut(usize) -> Option<Node>) -> bool 
                 && node.modal == Some(false)
                 && !node.children.is_empty()
         } else {
-            ordinary_role(&node.role) && ordinary_subrole(&node.role, node.subrole.as_deref())
+            match mode {
+                Mode::Existing => {
+                    ordinary_role(&node.role)
+                        && ordinary_subrole(&node.role, node.subrole.as_deref())
+                }
+                Mode::StrictNative => native_node(&node.role, node.subrole.as_deref()),
+            }
         };
         if matches!(node.role.as_str(), "AXWebArea" | "AXScrollArea") && node.children.is_empty() {
             return false;
@@ -71,6 +86,13 @@ fn ordinary_subrole(role: &str, subrole: Option<&str>) -> bool {
                     )
                 )
         )
+}
+/// Strict native proof never inherits the browser/document semantic-group exceptions.
+pub(super) fn native_node(role: &str, subrole: Option<&str>) -> bool {
+    role != "AXWebArea"
+        && ordinary_role(role)
+        && !crate::screen::mac::accessibility_roles::document_group(role, subrole)
+        && ordinary_subrole(role, subrole)
 }
 fn ordinary_role(role: &str) -> bool {
     matches!(
@@ -155,11 +177,17 @@ fn select_window(app: &ax::Owned, target: &Target, deadline: Instant) -> Option<
     }
     matched
 }
+fn strict_metadata(role: &str, subrole: Option<&str>, dom: bool) -> bool {
+    !dom && native_node(role, subrole)
+}
 /// Only called on the native main queue, with a separately verified producer/browser mode.
 pub(super) fn current(target: &Target, deadline: Instant) -> bool {
-    checked(target, deadline).unwrap_or(false)
+    checked(target, deadline, Mode::Existing).unwrap_or(false)
 }
-fn checked(target: &Target, deadline: Instant) -> Option<bool> {
+pub(crate) fn native_current(target: &Target, deadline: Instant) -> bool {
+    checked(target, deadline, Mode::StrictNative).unwrap_or(false)
+}
+fn checked(target: &Target, deadline: Instant, mode: Mode) -> Option<bool> {
     if objc2::MainThreadMarker::new().is_none()
         || Instant::now() >= deadline
         || !privacy::accessibility_trusted()
@@ -173,7 +201,7 @@ fn checked(target: &Target, deadline: Instant) -> Option<bool> {
     }
     let root = select_window(&app, target, deadline)?;
     let mut nodes = vec![root];
-    let ordinary = scan(deadline, |id| {
+    let ordinary = scan_mode(deadline, mode, |id| {
         let element = nodes.get(id)?;
         if !ax::element(element.0, target.process.pid) {
             return None;
@@ -183,6 +211,13 @@ fn checked(target: &Target, deadline: Instant) -> Option<bool> {
             Some(v) => Some(ax::string(v.0)?),
             None => None,
         };
+        if matches!(mode, Mode::StrictNative) && id != 0 {
+            let dom = ax::optional_attr(element.0, "AXDOMIdentifier", deadline)?.is_some()
+                || ax::optional_attr(element.0, "AXDOMClassList", deadline)?.is_some();
+            if !strict_metadata(&role, subrole.as_deref(), dom) {
+                return None;
+            }
+        }
         if role == "AXSecureTextField" || subrole.as_deref() == Some("AXSecureTextField") {
             return Some(Node {
                 role,
@@ -284,6 +319,78 @@ mod tests {
             7 => node(secure_role.unwrap_or("AXStaticText"), &[]),
             _ => node("AXValueIndicator", &[]),
         }
+    }
+    #[test]
+    fn dom_markers_cannot_hide_behind_an_ordinary_native_role() {
+        assert!(strict_metadata("AXTextArea", None, false));
+        assert!(!strict_metadata("AXTextArea", None, true));
+        assert!(!strict_metadata("AXWebArea", None, false));
+    }
+    #[test]
+    fn strict_native_does_not_inherit_web_or_document_group_allowances() {
+        let future = || Instant::now() + Duration::from_secs(1);
+        assert!(scan(future(), |id| Some(browser_tree(id, None))));
+        assert!(!scan_mode(future(), Mode::StrictNative, |id| Some(
+            browser_tree(id, None)
+        )));
+        for subrole in [
+            "AXDocument",
+            "AXDocumentArticle",
+            "AXLandmarkMain",
+            "AXWebApplication",
+            "AXCodeStyleGroup",
+            "AXApplicationGroup",
+        ] {
+            let fixture = |id| {
+                Some(match id {
+                    0 => standard_window(&[1]),
+                    1 => Node {
+                        subrole: Some(subrole.into()),
+                        ..node("AXGroup", &[2])
+                    },
+                    _ => node("AXTextArea", &[]),
+                })
+            };
+            assert!(scan(future(), fixture), "{subrole}");
+            assert!(
+                !scan_mode(future(), Mode::StrictNative, fixture),
+                "{subrole}"
+            );
+        }
+        assert!(scan_mode(future(), Mode::StrictNative, |id| Some(
+            match id {
+                0 => standard_window(&[1]),
+                1 => node("AXGroup", &[2]),
+                _ => node("AXTextArea", &[]),
+            }
+        )));
+    }
+    #[test]
+    fn strict_native_refuses_unknown_secure_missing_and_cyclic_metadata() {
+        let future = || Instant::now() + Duration::from_secs(1);
+        for bad in ["AXSecureTextField", "AXUnknown", "AXSheet", "AXWebArea"] {
+            assert!(!scan_mode(future(), Mode::StrictNative, |id| Some(
+                if id == 0 {
+                    standard_window(&[1, 2])
+                } else if id == 1 {
+                    node("AXTextArea", &[])
+                } else {
+                    node(bad, &[3])
+                }
+            )));
+        }
+        assert!(!scan_mode(future(), Mode::StrictNative, |id| if id == 0 {
+            Some(standard_window(&[1]))
+        } else {
+            None
+        }));
+        assert!(!scan_mode(future(), Mode::StrictNative, |id| Some(
+            if id == 0 {
+                standard_window(&[1])
+            } else {
+                node("AXGroup", &[1])
+            }
+        )));
     }
     #[test]
     fn browser_landmarks_headings_links_and_scrollbars_are_fully_scanned() {

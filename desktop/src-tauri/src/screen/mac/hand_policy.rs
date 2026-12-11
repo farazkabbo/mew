@@ -27,12 +27,37 @@ impl BrowserLease {
         self.target == *target && self.issued.elapsed() < Duration::from_millis(100)
     }
 }
+/// Only minted after Hand's independent worker-side whole-window/privacy revalidation.
+pub(crate) struct NativeLease {
+    target: BoundTarget,
+    issued: Instant,
+    grant: crate::screen::mac::native_apps::Grant,
+}
+impl NativeLease {
+    pub(crate) fn after_verified_target(
+        target: &BoundTarget,
+        grant: crate::screen::mac::native_apps::Grant,
+    ) -> Self {
+        Self {
+            target: target.clone(),
+            issued: Instant::now(),
+            grant,
+        }
+    }
+    fn matches(&self, app: &AppHandle, target: &BoundTarget) -> bool {
+        self.target == *target
+            && self.issued.elapsed() < Duration::from_millis(100)
+            && self.grant.current(app, &target.process, true)
+            && self.issued.elapsed() < Duration::from_millis(100)
+    }
+}
 pub(crate) fn authorize(
     app: &AppHandle,
     expected: &BoundTarget,
     action: &Action,
     label: Option<&str>,
     browser: Option<&BrowserLease>,
+    native: Option<&NativeLease>,
 ) -> Result<Authorization, Error> {
     if objc2::MainThreadMarker::new().is_none() {
         return Err(Error::Denied);
@@ -55,11 +80,13 @@ pub(crate) fn authorize(
     let browser_valid = (app_policy::classify_app(&expected.process.bundle_id)
         == app_policy::AppClass::Browser)
         && browser.is_some_and(|lease| lease.matches(expected));
+    let native_valid = native.is_some_and(|lease| lease.matches(app, expected));
     if (app_policy::classify_app(&expected.process.bundle_id)
         != app_policy::AppClass::SupportedNative
         && !super::super::editor_input::supports_bundle(&expected.process.bundle_id)
         && !super::super::finder_input::supports_bundle(&expected.process.bundle_id)
-        && !browser_valid)
+        && !browser_valid
+        && !native_valid)
         || app_policy::blocked_app(&expected.process.bundle_id, &config.privacy.blocked_apps)
             .is_some()
     {
@@ -76,7 +103,9 @@ pub(crate) fn authorize(
     if window.id != expected.window_id || window.bounds != expected.bounds {
         return Err(Error::TargetChanged);
     }
-    let focus = if browser_valid {
+    let focus = if let Some(lease) = native.filter(|_| native_valid) {
+        privacy::approved_focus(&expected.process, &lease.grant, false)
+    } else if browser_valid {
         privacy::companion_focus(&expected.process, false)
     } else {
         privacy::snapshot(&expected.process)
@@ -111,7 +140,12 @@ pub(crate) fn authorize(
             return Err(Error::TargetChanged);
         }
     }
-    if !ax::matches(expected, point, label, action, deadline) {
+    let matched = if native_valid {
+        ax::matches_approved(expected, point, label, action, deadline)
+    } else {
+        ax::matches(expected, point, label, action, deadline)
+    };
+    if !matched {
         return Err(Error::TargetChanged);
     }
     if Instant::now() >= deadline
@@ -122,6 +156,11 @@ pub(crate) fn authorize(
     }
     if browser_valid && !browser.is_some_and(|lease| lease.matches(expected)) {
         return Err(Error::Deadline);
+    }
+    if native_valid
+        && (!native.is_some_and(|lease| lease.matches(app, expected)) || Instant::now() >= deadline)
+    {
+        return Err(Error::Cancelled);
     }
     Ok(Authorization {
         target: expected.clone(),

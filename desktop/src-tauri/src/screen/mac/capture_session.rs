@@ -229,12 +229,14 @@ fn retained_stored_current(
                 return Ok(false);
             }
         }
+        let additional = super::native_support::window(app, &frame.target, deadline);
         if app_policy::blocked_app(
             &frame.target.process.bundle_id,
             &config.privacy.blocked_apps,
         )
         .is_some()
-            || !(app_policy::is_capture_native(&frame.target.process.bundle_id)
+            || !(additional.is_some()
+                || app_policy::is_capture_native(&frame.target.process.bundle_id)
                 || browser && browser_mode == super::browser_mode::Mode::Normal)
         {
             return Ok(false);
@@ -244,7 +246,9 @@ fn retained_stored_current(
         if !binding::focused_window_matches(frame.target.process.pid, frame.target.quartz_points) {
             return Ok(false);
         }
-        let focus = if companion {
+        let focus = if let Some(grant) = &additional {
+            privacy::approved_focus(&frame.target.process, grant, true)
+        } else if companion {
             privacy::companion_focus(&frame.target.process, true)
         } else {
             privacy::retained_focus(&frame.target.process)
@@ -266,7 +270,11 @@ fn retained_stored_current(
         {
             return Ok(false);
         }
-        Ok(valid() && stored_target_current_main(app, &frame.target, frame.generation))
+        Ok(valid()
+            && additional.as_ref().is_none_or(|grant| {
+                super::native_support::still_current(app, grant, &frame.target, deadline)
+            })
+            && stored_target_current_main(app, &frame.target, frame.generation))
     })
     .unwrap_or(false);
     result && current()
@@ -470,7 +478,15 @@ fn monitor_snapshot(
     deadline: Instant,
 ) -> Result<pipeline::Monitor, String> {
     let candidates = super::browser_bridge::display_candidates(app);
-    super::display_policy::snapshot(target, displays, config, allowed, &candidates, deadline)
+    super::display_policy::snapshot(
+        app,
+        target,
+        displays,
+        config,
+        allowed,
+        &candidates,
+        deadline,
+    )
 }
 fn filter_monitor(
     app: &AppHandle,
@@ -710,7 +726,22 @@ pub(crate) fn stored_target_current_main(
             });
             key
         });
+    if !owns_focus {
+        return false;
+    }
+    let additional_current =
+        if app_policy::classify_app(&target.process.bundle_id) == app_policy::AppClass::Unknown {
+            let deadline = Instant::now() + SAMPLE_BUDGET;
+            super::native_support::window(app, target, deadline).is_some_and(|grant| {
+                privacy::approved_focus(&target.process, &grant, true).focus
+                    == crate::screen::privacy::Focus::Ordinary
+                    && super::native_support::still_current(app, &grant, target, deadline)
+            })
+        } else {
+            true
+        };
     owns_focus
+        && additional_current
         && privacy::process_identity(target.process.pid).as_ref() == Some(&target.process)
         && target::visible_windows().is_some_and(|windows| unique_window(target, &windows))
 }
@@ -827,13 +858,17 @@ fn sample_monitor(
     if expected.approved.len() > 1 && !config.privacy.expanded_windows_on() {
         return Err("Additional-window consent was withdrawn.".into());
     }
+    let additional = super::native_support::window(app, source, deadline);
     if !super::display_policy::inventory_current(expected)
         || privacy::process_identity(source.process.pid).as_ref() != Some(&source.process)
         || app_policy::blocked_app(&source.process.bundle_id, &config.privacy.blocked_apps)
             .is_some()
-        || !(app_policy::is_capture_native(&source.process.bundle_id)
+        || !(additional.is_some()
+            || app_policy::is_capture_native(&source.process.bundle_id)
             || app_policy::classify_app(&source.process.bundle_id) == app_policy::AppClass::Browser)
-        || (source != &request.target && !super::display_policy::window_current(source, deadline))
+        || (source != &request.target
+            && additional.is_none()
+            && !super::display_policy::window_current(source, deadline))
         || Instant::now() >= deadline
     {
         return Err("An acquired window failed its current privacy proof.".into());
@@ -898,7 +933,10 @@ fn sample_at(
         if !same_target(&req.target, &actual, &expected_displays, &actual_displays) {
             return Err("The capture target changed.".into());
         }
-        let focus = if browser_mode == super::browser_mode::Mode::Normal {
+        let additional = super::native_support::window(app, &req.target, deadline);
+        let focus = if let Some(grant) = &additional {
+            privacy::approved_focus(&req.target.process, grant, false)
+        } else if browser_mode == super::browser_mode::Mode::Normal {
             privacy::companion_focus(&req.target.process, false)
         } else {
             privacy::snapshot(&req.target.process)
@@ -909,7 +947,8 @@ fn sample_at(
                 .is_some()
         {
             Evidence::Present
-        } else if app_policy::is_capture_native(&req.target.process.bundle_id)
+        } else if additional.is_some()
+            || app_policy::is_capture_native(&req.target.process.bundle_id)
             || (class == app_policy::AppClass::Browser
                 && browser_mode == super::browser_mode::Mode::Normal)
         {
@@ -950,6 +989,11 @@ fn sample_at(
         }
         if !same_target(&req.target, &after, &expected_displays, &after_displays) || !valid() {
             return Err("The capture target changed during privacy checks.".into());
+        }
+        if additional.as_ref().is_some_and(|grant| {
+            !super::native_support::still_current(app, grant, &req.target, deadline)
+        }) {
+            return Err("The approved native application changed or lost its window proof.".into());
         }
         let indicator_presented = indicator.map(|i| i.is_presented()).unwrap_or(false);
         // Initial metadata-only preflight has no indicator; it is never handed to pipeline.

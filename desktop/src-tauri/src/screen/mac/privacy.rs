@@ -118,6 +118,22 @@ fn classify_with_companion(
     if !app_policy::is_capture_native(bundle_id) {
         return Focus::Unknown;
     }
+    classify_standard_native(expected_pid, actual_pid, role, subrole)
+}
+
+// Reached only by built-in producer policy or a native signed-app/window grant.
+fn classify_standard_native(
+    expected_pid: i32,
+    actual_pid: i32,
+    role: Option<&str>,
+    subrole: Subrole<'_>,
+) -> Focus {
+    if expected_pid <= 0 || actual_pid != expected_pid {
+        return Focus::Unknown;
+    }
+    if role == Some("AXSecureTextField") || subrole == Subrole::Value("AXSecureTextField") {
+        return Focus::Password;
+    }
     match (role, subrole) {
         (Some(role), Subrole::Unsupported) if ordinary_control_role(role) => Focus::Ordinary,
         (Some("AXTextField"), Subrole::Value("AXSearchField"))
@@ -132,7 +148,6 @@ fn classify_with_companion(
         _ => Focus::Unknown,
     }
 }
-
 /// Standard focused controls in identified native producers. Unknown containers still refuse.
 fn ordinary_control_role(role: &str) -> bool {
     matches!(
@@ -368,7 +383,7 @@ mod native {
     /// launch identity and frontmost ownership before AND after reads. Never authorize pixels
     /// from this alone: private browsing and call/share status remain Unknown.
     pub fn snapshot(expected: &ProcessIdentity) -> FocusSnapshot {
-        match checked_snapshot(expected, true, false) {
+        match checked_snapshot(expected, true, false, false) {
             Ok(snapshot) => snapshot,
             Err(reason) => FocusSnapshot::unknown(reason),
         }
@@ -378,7 +393,7 @@ mod native {
     /// bundled Circle Card/keyboard Draw owns focus and the source AX/CG window still
     /// matches. This function neither authorizes capture nor requests permissions.
     pub(crate) fn retained_focus(expected: &ProcessIdentity) -> FocusSnapshot {
-        match checked_snapshot(expected, false, false) {
+        match checked_snapshot(expected, false, false, false) {
             Ok(snapshot) => snapshot,
             Err(reason) => FocusSnapshot::unknown(reason),
         }
@@ -386,12 +401,24 @@ mod native {
     /// Caller supplies a fresh, authenticated and native-window-bound normal-browser proof.
     /// This only expands the producer role contract, never private/call/capture permission.
     pub(crate) fn companion_focus(expected: &ProcessIdentity, retained: bool) -> FocusSnapshot {
-        checked_snapshot(expected, !retained, true).unwrap_or_else(FocusSnapshot::unknown)
+        checked_snapshot(expected, !retained, true, false).unwrap_or_else(FocusSnapshot::unknown)
+    }
+    /// The caller must first verify the approved executable and complete native window.
+    pub(crate) fn approved_focus(
+        expected: &ProcessIdentity,
+        grant: &crate::screen::mac::native_apps::Grant,
+        retained: bool,
+    ) -> FocusSnapshot {
+        if !grant.process_matches(expected) {
+            return FocusSnapshot::unknown(UnknownReason::TargetChanged);
+        }
+        checked_snapshot(expected, !retained, false, true).unwrap_or_else(FocusSnapshot::unknown)
     }
     fn checked_snapshot(
         expected: &ProcessIdentity,
         require_frontmost: bool,
         companion: bool,
+        approved_native: bool,
     ) -> Result<FocusSnapshot, UnknownReason> {
         let started = Instant::now();
         if !accessibility_trusted() {
@@ -451,7 +478,9 @@ mod native {
         if started.elapsed() >= TOTAL_BUDGET {
             return Err(UnknownReason::Deadline);
         }
-        let focus = if companion {
+        let focus = if approved_native {
+            classify_standard_native(expected.pid, actual_pid, Some(&role), subrole_status)
+        } else if companion {
             classify_with_companion(
                 &expected.bundle_id,
                 expected.pid,
@@ -502,7 +531,11 @@ mod native {
             unknown_reason: None,
             role,
             subrole,
-            private_browsing: app_policy::private_state(&expected.bundle_id),
+            private_browsing: if approved_native {
+                PrivateState::NotApplicableSupportedNative
+            } else {
+                app_policy::private_state(&expected.bundle_id)
+            },
             call_or_screen_share: PrivacyProof::Unknown,
         })
     }
@@ -511,13 +544,39 @@ mod native {
 #[cfg(target_os = "macos")]
 pub use native::{accessibility_trusted, frontmost_process_identity, process_identity, snapshot};
 #[cfg(target_os = "macos")]
-pub(crate) use native::{companion_focus, retained_focus};
+pub(crate) use native::{approved_focus, companion_focus, retained_focus};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     const TEXTEDIT: &str = "com.apple.TextEdit";
 
+    #[test]
+    fn approved_native_role_contract_keeps_web_secure_and_foreign_controls_out() {
+        assert_eq!(
+            classify_standard_native(42, 42, Some("AXTextArea"), Subrole::Unsupported),
+            Focus::Ordinary
+        );
+        for role in ["AXWebArea", "AXUnknown", "AXSecureTextField"] {
+            assert_ne!(
+                classify_standard_native(42, 42, Some(role), Subrole::Unsupported),
+                Focus::Ordinary
+            );
+        }
+        assert_eq!(
+            classify_standard_native(42, 43, Some("AXTextArea"), Subrole::Unsupported),
+            Focus::Unknown
+        );
+        assert_eq!(
+            classify_standard_native(
+                42,
+                42,
+                Some("AXTextArea"),
+                Subrole::Value("AXSecureTextField")
+            ),
+            Focus::Password
+        );
+    }
     #[test]
     fn standard_finder_rows_and_verified_browser_document_controls_are_ordinary() {
         for subrole in ["AXOutlineRow", "AXTableRow"] {

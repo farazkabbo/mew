@@ -224,7 +224,16 @@ pub(super) fn matches(
     action: &Action,
     deadline: Instant,
 ) -> bool {
-    checked(expected, point, label, action, deadline).unwrap_or(false)
+    checked(expected, point, label, action, deadline, false).unwrap_or(false)
+}
+pub(super) fn matches_approved(
+    expected: &BoundTarget,
+    point: Option<target::Point>,
+    label: Option<&str>,
+    action: &Action,
+    deadline: Instant,
+) -> bool {
+    checked(expected, point, label, action, deadline, true).unwrap_or(false)
 }
 fn checked(
     expected: &BoundTarget,
@@ -232,6 +241,7 @@ fn checked(
     label: Option<&str>,
     action: &Action,
     deadline: Instant,
+    approved_native: bool,
 ) -> Option<bool> {
     let pid = expected.process.pid;
     let app = Owned::new(unsafe { AXUIElementCreateApplication(pid) })?;
@@ -270,6 +280,11 @@ fn checked(
     let window = attr(target.0, "AXWindow", deadline)?;
     if unsafe { CFEqual(window.0, focused.0) } == 0 {
         return None;
+    }
+    if approved_native {
+        return super::native_controls::matches(
+            expected, &app, &focused, &target, action, label, deadline,
+        );
     }
     // Moving cannot activate a control or enter text. Exact process/window/hit binding
     // above still applies; document containers and whitespace are valid cursor path points.
@@ -434,7 +449,7 @@ fn standard_editor_window(window: &Owned, deadline: Instant) -> Option<bool> {
     Some(role == "AXWindow" && subrole.as_deref() == Some("AXStandardWindow") && !modal)
 }
 
-fn writable_value(value: &Owned, deadline: Instant) -> Option<bool> {
+pub(crate) fn writable_value(value: &Owned, deadline: Instant) -> Option<bool> {
     if Instant::now() >= deadline {
         return None;
     }

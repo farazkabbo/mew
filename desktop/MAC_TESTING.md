@@ -2,6 +2,22 @@
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
 
+## Additional native app acceptance
+
+1. Open Settings → Privacy → Other native apps. Confirm the list is queried only when requested;
+   opening Settings does not grant anything. Cancel the native approval once and verify no grant.
+2. With disposable content, approve a signed native app for screen questions. Verify foreground
+   Ask, Circle/Clip and optional multi-window behavior; embedded web/secure/unknown windows refuse.
+3. In CotEditor, TextMate, BBEdit and LibreOffice, opt in to editing and test a small insertion,
+   navigation, scrolling and named click. Undo afterward. Unsupported controls must refuse.
+4. Remove the approval while an answer/input is pending. Verify old work stops. Repeat with pause,
+   sign-out, focus/source changes and app restart/update; changed code requires reapproval.
+5. Confirm unknown apps cannot enable editing. Test terminal/console/private-browser refusal with
+   disposable windows. Do not infer universal terminal identification from known-app exclusions.
+
+See [support architecture and limits](../docs/MAC_NATIVE_APPS.md). These cases are owner-run;
+automated fixtures do not prove real application compatibility.
+
 ## Automatic JetBrains and Finder acceptance
 
 See [companion setup](../ide-companion/jetbrains/README.md) before starting these cases. These

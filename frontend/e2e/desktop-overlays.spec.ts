@@ -1026,6 +1026,7 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
   const shell = await openShellPage(page, "mac-screen-settings.html", {
     mac_settings_status: status,
     mac_settings_update: status,
+    mac_native_apps: { grants: [], candidates: [] },
     mac_browser_companion: {
       pending: [
         {
@@ -1052,6 +1053,18 @@ test("Mac settings retain explicit capture consent, privacy preferences and upda
   await page.getByRole("tab", { name: "Talking & keys", exact: true }).click();
   await page.locator("#help").selectOption("coach");
   await page.getByRole("tab", { name: "Privacy", exact: true }).click();
+  await expect(page.locator("#native-apps-control")).toBeDisabled();
+  await expect(page.locator("#native-apps-approve")).toBeDisabled();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_native_apps",
+    args: { request: { action: "status" } },
+  });
+  await page.locator("#native-apps-list").click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_native_apps",
+    args: { request: { action: "list" } },
+  });
+  await expect(page.locator("#native-apps-approve")).toBeDisabled();
   await expect(page.locator("#multi-window")).not.toBeChecked();
   await page.locator("#multi-window").check();
   await page.locator("#scope").selectOption("monitor");

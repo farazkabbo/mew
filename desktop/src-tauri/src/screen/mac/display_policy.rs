@@ -1,5 +1,6 @@
 //! Metadata-only selection for display composition. Initial browser candidates are not grants:
 //! the worker must filter them with fresh normal-window evidence before constructing a request.
+use super::window_privacy;
 use super::{
     app_policy, browser_mode,
     pipeline::{Monitor, Target, VisibleWindow},
@@ -8,8 +9,6 @@ use super::{
 };
 use crate::screen::config::ScreenConfig;
 use std::time::{Duration, Instant};
-#[path = "window_privacy.rs"]
-mod window_privacy;
 pub(super) const MAX_SOURCES: usize = 128;
 const MAX_APPROVED: usize = MAX_SOURCES;
 const MAX_CANDIDATES: usize = MAX_SOURCES;
@@ -19,6 +18,7 @@ struct Observation {
     ordinary: bool,
     bound: bool,
     companion: bool,
+    approved_native: bool,
 }
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -73,7 +73,10 @@ fn select(
         let browser = app_policy::has_inspected_browser_dictionary(&process.bundle_id)
             || observation.companion
                 && crate::browser_companion_auth::browser_identifier(&process.bundle_id);
-        if !app_policy::is_capture_native(&process.bundle_id) && !browser {
+        if !app_policy::is_capture_native(&process.bundle_id)
+            && !browser
+            && !observation.approved_native
+        {
             continue;
         }
         let candidate = Target {
@@ -99,6 +102,7 @@ unsafe extern "C" {
     fn pthread_main_np() -> i32;
 }
 pub fn snapshot(
+    app: &tauri::AppHandle,
     primary: &Target,
     displays: &[Display],
     config: &ScreenConfig,
@@ -170,7 +174,9 @@ pub fn snapshot(
             };
             let companion = companion_sources.contains(&candidate)
                 && crate::browser_companion_auth::browser_identifier(&process.bundle_id);
-            let supported = app_policy::is_capture_native(&process.bundle_id)
+            let additional = super::native_support::window(app, &candidate, deadline);
+            let supported = additional.is_some()
+                || app_policy::is_capture_native(&process.bundle_id)
                 || app_policy::has_inspected_browser_dictionary(&process.bundle_id)
                 || companion;
             if !supported
@@ -180,7 +186,11 @@ pub fn snapshot(
                 return None;
             }
             // Each sibling window needs its own complete metadata proof.
-            let ordinary = window_current(&candidate, deadline);
+            let ordinary = if let Some(grant) = &additional {
+                grant.current(app, &process, false) && Instant::now() < deadline
+            } else {
+                window_current(&candidate, deadline)
+            };
             if Instant::now() >= deadline
                 || privacy::process_identity(process.pid).as_ref() != Some(&process)
             {
@@ -191,6 +201,7 @@ pub fn snapshot(
                 ordinary,
                 bound: ordinary,
                 companion,
+                approved_native: additional.is_some(),
             })
         },
     );
@@ -227,6 +238,14 @@ pub(super) fn window_current(expected: &Target, deadline: Instant) -> bool {
     Instant::now() < deadline
         && target::visible_windows().is_some_and(|w| unique_target(expected, &w))
         && window_privacy::current(expected, deadline)
+        && target::visible_windows().is_some_and(|w| unique_target(expected, &w))
+        && Instant::now() < deadline
+}
+/// Additional approved producers exclude all embedded web/secure/unknown window content.
+pub(super) fn native_window_current(expected: &Target, deadline: Instant) -> bool {
+    Instant::now() < deadline
+        && target::visible_windows().is_some_and(|w| unique_target(expected, &w))
+        && window_privacy::native_current(expected, deadline)
         && target::visible_windows().is_some_and(|w| unique_target(expected, &w))
         && Instant::now() < deadline
 }
@@ -354,6 +373,7 @@ mod tests {
             ordinary: true,
             bound: true,
             companion: false,
+            approved_native: false,
         }
     }
     fn enabled_config() -> ScreenConfig {
@@ -362,6 +382,42 @@ mod tests {
         config.privacy.mac_window_consent_version =
             crate::screen::config::MAC_WINDOW_CONSENT_VERSION;
         config
+    }
+    #[test]
+    fn additional_native_windows_need_the_explicit_verified_observation_and_consent() {
+        let primary = target(1, 41, "com.apple.TextEdit");
+        let extra = target(2, 42, "org.example.OtherNativeApp");
+        let mut config = ScreenConfig::default();
+        config.privacy.mac_multi_window = true;
+        config.privacy.mac_window_consent_version =
+            crate::screen::config::MAC_WINDOW_CONSENT_VERSION;
+        for (native, ordinary, bound) in [
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let monitor = select(
+                &primary,
+                9,
+                Rect::new(0., 0., 800., 600.).unwrap(),
+                vec![visible(&primary), visible(&extra)],
+                &config,
+                None,
+                |_| {
+                    Some(Observation {
+                        approved_native: native,
+                        ordinary,
+                        bound,
+                        ..observe(&extra)
+                    })
+                },
+            );
+            assert_eq!(
+                monitor.approved.contains(&extra),
+                native && ordinary && bound
+            );
+        }
     }
     #[test]
     fn independently_verified_windows_include_more_than_four_and_the_same_app() {

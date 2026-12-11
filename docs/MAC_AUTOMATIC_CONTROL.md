@@ -1,5 +1,7 @@
 # Mac automatic editing and app control closeout
 
+For the 2026-12-11 broader-app continuation, see [native app approvals and controls](MAC_NATIVE_APPS.md). This page records the earlier JetBrains/Finder closeout.
+
 This continuation builds on `50fb717`, with Windows baseline `52c6e66`. The owner requested
 remaining supported public-API work, specifically automatic JetBrains editing, and reserved
 manual acceptance and Apple signing.

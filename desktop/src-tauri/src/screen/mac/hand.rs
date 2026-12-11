@@ -272,6 +272,8 @@ fn perform(
     let browser = (super::app_policy::classify_app(&target.process.bundle_id)
         == super::app_policy::AppClass::Browser)
         .then(|| policy::BrowserLease::after_verified_target(&target));
+    let native = super::native_apps::grant(app, &target.process, true)
+        .map(|grant| policy::NativeLease::after_verified_target(&target, grant));
     let live = Arc::new(AtomicBool::new(true));
     let active = live.clone();
     let handle = app.clone();
@@ -295,6 +297,7 @@ fn perform(
                     action,
                     label.as_deref(),
                     browser.as_ref(),
+                    native.as_ref(),
                 )
             })
         };

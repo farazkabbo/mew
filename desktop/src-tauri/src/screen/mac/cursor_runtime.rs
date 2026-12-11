@@ -217,7 +217,8 @@ fn catch_current_main(
     if !current(app, t)
         || !(catch_producer(&target.process.bundle_id)
             || super::app_policy::classify_app(&target.process.bundle_id)
-                == super::app_policy::AppClass::SupportedNative)
+                == super::app_policy::AppClass::SupportedNative
+            || super::native_apps::configured(app, &target.process.bundle_id, false))
         || !privacy::accessibility_trusted()
     {
         return false;
@@ -230,6 +231,14 @@ fn catch_current_main(
         || super::app_policy::blocked_app(&target.process.bundle_id, &config.privacy.blocked_apps)
             .is_some()
     {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_millis(350);
+    let additional = super::native_support::window(app, target, deadline);
+    let additional_required = super::app_policy::classify_app(&target.process.bundle_id)
+        == super::app_policy::AppClass::Unknown
+        && !catch_producer(&target.process.bundle_id);
+    if additional_required && additional.is_none() {
         return false;
     }
     if privacy::frontmost_process_identity().as_ref() != Some(&target.process) {
@@ -267,6 +276,11 @@ fn catch_current_main(
         {
             return false;
         }
+    }
+    if let Some(grant) = &additional {
+        return super::native_support::still_current(app, grant, target, deadline)
+            && current(app, t)
+            && privacy::frontmost_process_identity().as_ref() == Some(&target.process);
     }
     catch_metadata_allowed(
         &target.process.bundle_id,

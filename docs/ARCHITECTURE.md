@@ -1,5 +1,7 @@
 # How neb is built
 
+Mac native-app approvals live in `desktop/src-tauri/src/screen/mac/native_apps/`. Capture and input consume fresh signed grants through separate window/control proofs. See [native app architecture](MAC_NATIVE_APPS.md).
+
 A map for a developer joining the project: what each folder holds, how the pieces talk, and
 where everything runs. For setting up your machine, use [ONBOARDING.md](../ONBOARDING.md). For
 build status and past decisions, see [HANDOFF.md](HANDOFF.md).

@@ -1,5 +1,7 @@
 # mew
 
+Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit and LibreOffice also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
+
 An ambient AI tutor that lives inside your notebook. It stays quiet until it's actually needed,
 then answers by voice and in animated ink on the page.
 

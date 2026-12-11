@@ -1,5 +1,7 @@
 # Xcode and JetBrains: implementation and acceptance
 
+Additional ordinary native applications have a separate [local approval path](MAC_NATIVE_APPS.md); it does not replace JetBrains or Xcode source ownership.
+
 ## What is implemented
 
 Both IDE families now share Neb's existing Hand/Write generation path. Native Rust recognizes

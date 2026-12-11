@@ -40,6 +40,7 @@ pub fn capability(app: &AppHandle) -> Result<(), String> {
             .permission("allow-mac-settings-status")
             .permission("allow-mac-settings-account-view")
             .permission("allow-mac-browser-companion")
+            .permission("allow-mac-native-apps")
             .permission("allow-mac-settings-update")
             .permission("allow-mac-tools-toggle")
             .permission("allow-mac-handoff-start")

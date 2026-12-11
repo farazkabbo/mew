@@ -1,5 +1,7 @@
 # Handoff: state of the build
 
+2026-12-11, `feature/macbook`: [additional native app approvals and guarded controls](MAC_NATIVE_APPS.md) extend the existing Mac adapters. Unknown eligible signed apps are read-only; four document producers can opt in to editing. The owner has explicitly authorized this continuation, tests, reviews, commit and push; the older default working agreement below does not supersede that authorization.
+
 Context for a new working session. Read this, then [BUILD_BRIEF.md](BUILD_BRIEF.md) (the
 product brief), then the root [README.md](../README.md) and [backend/README.md](../backend/README.md).
 Last updated 2026-11-16, after desktop 0.1.7 (0.1.6 with presses going through the island and no

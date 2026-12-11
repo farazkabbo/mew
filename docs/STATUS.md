@@ -1,5 +1,7 @@
 # neb build status (master plan, 2026-12-05)
 
+Branch continuation, 2026-12-11: `feature/macbook` adds [broader native app support](MAC_NATIVE_APPS.md). The main-branch baseline below is historical and does not include this branch. Owner manual acceptance and Apple signing remain separate.
+
 Checked against the code on `main` at `07bcb37`. Legend: **done** / **partial** / **missing**.
 The plan's baseline (section 1) matches the code, with the notes below.
 

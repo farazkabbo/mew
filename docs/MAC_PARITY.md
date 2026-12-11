@@ -1,5 +1,7 @@
 # Windows and Mac desktop feature ledger
 
+The 2026-12-11 continuation adds [additional native app support](MAC_NATIVE_APPS.md): explicit signed read grants and a positive control catalogue for CotEditor, TextMate, BBEdit and LibreOffice. Complete window proofs remain mandatory; unsupported contexts still refuse.
+
 Updated 2026-12-10. The Windows baseline is `origin/main` through `52c6e66`, included in `feature/macbook`. Both platforms remain in the same Tauri application and repository. Shared notebook/server features, wire contracts, model validation and pure state machines are reused; native operating-system adapters differ.
 
 This ledger records reachable implementation, not a claim that synthetic tests establish real macOS acceptance. Follow [the manual testing guide](../desktop/MAC_TESTING.md) on the packaged build. Historical foundation-only audits are available in Git history; their “unavailable” statuses do not describe the new implementation.

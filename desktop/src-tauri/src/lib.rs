@@ -258,6 +258,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     };
 
     use screen::mac::browser_bridge::mac_browser_companion;
+    use screen::mac::native_apps::mac_native_apps;
     use screen::mac::settings::account::mac_settings_account_view;
     use screen::mac::{
         annotate::{screen_ink_drawn, screen_ink_pill, screen_ink_ready},
@@ -284,6 +285,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     use updates::{desktop_update_check, desktop_update_install, desktop_update_status};
     tauri::generate_handler![
         mac_browser_companion,
+        mac_native_apps,
         mac_settings_account_view,
         screen_coach_ask,
         screen_notes_panel,

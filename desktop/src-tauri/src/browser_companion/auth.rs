@@ -52,6 +52,9 @@ unsafe extern "C" {
     fn CFDictionaryCreateMutable(allocator: Cf, capacity: isize, keys: Cf, values: Cf) -> Cf;
     fn CFDictionarySetValue(dict: Cf, key: Cf, value: Cf);
     fn CFDictionaryGetValue(dict: Cf, key: Cf) -> Cf;
+    fn CFDataGetTypeID() -> usize;
+    fn CFDataGetLength(data: Cf) -> isize;
+    fn CFDataGetBytePtr(data: Cf) -> *const u8;
     fn CFArrayGetCount(array: Cf) -> isize;
     fn CFArrayGetTypeID() -> usize;
     fn CFArrayGetValueAtIndex(array: Cf, index: isize) -> Cf;
@@ -61,6 +64,7 @@ unsafe extern "C" {
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
     static kSecGuestAttributePid: Cf;
+    static kSecCodeInfoUnique: Cf;
     static kSecCodeInfoIdentifier: Cf;
     static kSecCodeInfoTeamIdentifier: Cf;
     static kSecCodeInfoCertificates: Cf;
@@ -143,6 +147,7 @@ fn process(pid: i32) -> io::Result<Process> {
     })
 }
 struct Signature {
+    code_hash: Option<String>,
     identifier: String,
     team: Option<String>,
     signer: Option<String>,
@@ -209,7 +214,25 @@ fn signature_rule(pid: i32, rule: Option<&str>) -> io::Result<Signature> {
         } else {
             None
         };
+        let hash = CFDictionaryGetValue(information.0, kSecCodeInfoUnique);
+        let code_hash = if !hash.is_null() && CFGetTypeID(hash) == CFDataGetTypeID() {
+            let len = CFDataGetLength(hash);
+            let bytes = CFDataGetBytePtr(hash);
+            if (20..=64).contains(&len) && !bytes.is_null() {
+                Some(
+                    std::slice::from_raw_parts(bytes, len as usize)
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         Ok(Signature {
+            code_hash,
             identifier,
             team,
             signer,
@@ -572,6 +595,15 @@ pub fn require_editor_sender(socket: &UnixStream, xcode: bool) -> io::Result<()>
 mod tests {
     use super::*;
     #[test]
+    fn native_application_grants_never_use_the_debug_adhoc_peer_exception() {
+        let pid = unsafe { getpid() };
+        let own = process(pid).unwrap();
+        let info = signature(pid, false).unwrap();
+        assert!(info.code_hash.as_ref().is_some_and(|hash| hash.len() >= 40));
+        let launched = (own.start[0] as f64 + own.start[1] as f64 / 1_000_000.) - 978_307_200.;
+        assert!(native_peer(pid, &info.identifier, launched.to_bits()).is_err());
+    }
+    #[test]
     fn safari_identity_does_not_relax_classic_browser_parent_authentication() {
         for id in ["com.apple.Safari", "com.apple.SafariTechnologyPreview"] {
             assert!(browser_identifier(id));
@@ -666,4 +698,54 @@ mod tests {
             assert!(!browser_identifier(id));
         }
     }
+}
+
+/// Native application approvals have no development/unsigned exception and no relay authority.
+/// Paths and launch identities stay in native code, never the settings IPC view.
+#[derive(Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct NativePeer {
+    process: Process,
+    identifier: String,
+    publisher: String,
+    code_hash: String,
+}
+#[allow(dead_code)]
+impl NativePeer {
+    pub fn identifier(&self) -> &str {
+        &self.identifier
+    }
+    pub fn publisher(&self) -> &str {
+        &self.publisher
+    }
+    pub fn code_hash(&self) -> &str {
+        &self.code_hash
+    }
+    pub fn executable(&self) -> &std::path::Path {
+        &self.process.path
+    }
+}
+/// AppKit bundle identity and launch date are independent inputs, not derived from the signature.
+#[allow(dead_code)]
+pub fn native_peer(pid: i32, bundle: &str, launch_bits: u64) -> io::Result<NativePeer> {
+    let observed = process(pid)?;
+    let reference = f64::from_bits(launch_bits);
+    let unix_ms = (reference + 978_307_200.0) * 1000.0;
+    if !reference.is_finite()
+        || unix_ms <= 0.0
+        || unix_ms >= u64::MAX as f64
+        || !safari_launch_matches(observed.start, unix_ms.round() as u64)
+    {
+        return Err(denied());
+    }
+    let signed = signature(pid, true)?;
+    if signed.identifier != bundle || process(pid)? != observed {
+        return Err(denied());
+    }
+    Ok(NativePeer {
+        process: observed,
+        identifier: signed.identifier,
+        publisher: signed.signer.ok_or_else(denied)?,
+        code_hash: signed.code_hash.ok_or_else(denied)?,
+    })
 }

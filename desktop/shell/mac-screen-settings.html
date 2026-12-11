@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="mac-screen-settings.css" />
     <script src="mac-settings-navigation.js" defer></script>
     <script src="mac-screen-settings.js" defer></script>
+    <script src="mac-native-apps.js" defer></script>
   </head>
   <body>
     <aside aria-label="Settings navigation">
@@ -351,6 +352,31 @@
               <button type="submit">Save preferences</button>
             </fieldset>
           </form>
+        </section>
+        <section data-mac-page="privacy" aria-labelledby="native-apps-title">
+          <h2 id="native-apps-title">Other native apps</h2>
+          <p>
+            Optional approvals stay on this Mac. No additional apps are approved by default. Choose
+            an app and confirm on this Mac to allow screen questions; editing is a separate choice
+            for supported document editors. App updates require approval again. Neb still checks
+            each window and control. Approval does not grant browser-profile access, terminal
+            commands, passwords or protected controls. Editing currently supports CotEditor,
+            TextMate, BBEdit and LibreOffice when native document controls pass verification. Other
+            eligible apps can be approved for screen questions only.
+          </p>
+          <p id="native-apps-state" role="status">Loading saved app approvals…</p>
+          <div id="native-apps-grants"></div>
+          <button id="native-apps-list" type="button" disabled>List running apps</button>
+          <label
+            >Running app<select id="native-apps-candidate" disabled>
+              <option value="">Choose a running app</option>
+            </select></label
+          >
+          <label
+            ><input id="native-apps-control" type="checkbox" disabled /> Also allow editing when I
+            ask</label
+          >
+          <button id="native-apps-approve" type="button" disabled>Approve selected app…</button>
         </section>
         <section data-mac-page="more">
           <h2>Browser companion</h2>
