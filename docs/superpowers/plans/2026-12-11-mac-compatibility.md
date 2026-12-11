@@ -66,3 +66,13 @@ review confirmed the P2 provenance fix and found no additional actionable issue.
 Remote CI belongs to the new pushed commit and is reported separately in the delivery; previous
 green runs are not proof for this tree. No installed app/browser actions, provider requests,
 Apple publisher signing, extension activation or owner manual acceptance were performed.
+
+## Intel CI test correction
+
+The prior `5d257c0` run completed with one Intel-only unit failure: a test unwrapped optional
+signature metadata from its own executable. Default Intel link output can be unsigned; the
+ARM test executable has an ad-hoc signature. A synthetic Intel executable reproduced absent
+signature metadata locally. The test now handles both forms and always asserts rejection by
+the Apple-anchor signature check and `native_peer`; no production authentication changed.
+Independent review found no weakening or skipped security assertion. Native tests/Clippy were
+rerun after this test-only correction; remote Intel acceptance belongs to the new CI run.

@@ -598,10 +598,18 @@ mod tests {
     fn native_application_grants_never_use_the_debug_adhoc_peer_exception() {
         let pid = unsafe { getpid() };
         let own = process(pid).unwrap();
-        let info = signature(pid, false).unwrap();
-        assert!(info.code_hash.as_ref().is_some_and(|hash| hash.len() >= 40));
+        // The ARM linker ad-hoc signs test executables; Intel may leave them unsigned.
+        // Neither is Apple-anchored. Missing metadata must not skip the actual refusal check.
+        let identifier = match signature(pid, false) {
+            Ok(info) => {
+                assert!(info.code_hash.as_ref().is_some_and(|hash| hash.len() >= 40));
+                info.identifier
+            }
+            Err(_) => "neb.synthetic.unsigned-test-process".into(),
+        };
+        assert!(signature(pid, true).is_err());
         let launched = (own.start[0] as f64 + own.start[1] as f64 / 1_000_000.) - 978_307_200.;
-        assert!(native_peer(pid, &info.identifier, launched.to_bits()).is_err());
+        assert!(native_peer(pid, &identifier, launched.to_bits()).is_err());
     }
     #[test]
     fn safari_identity_does_not_relax_classic_browser_parent_authentication() {
