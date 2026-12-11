@@ -1,5 +1,8 @@
 # JetBrains companion
 
+Plugin version **0.2.0** adds automatic editing; rebuild and install this ZIP over the earlier
+explicit-only 0.1.0 plugin. Existing automatic mode remains off until you explicitly enable it.
+
 ## Build
 
 From the repository root:

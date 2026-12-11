@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>app.neb.prepared-edit</id>
   <name>Neb Prepared Edit</name>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <vendor>Neb</vendor>
   <description>Apply one explicitly prepared Neb edit to the focused main source editor.</description>
   <idea-version since-build="232"/>
