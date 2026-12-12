@@ -13,7 +13,10 @@
 //! with the student's marks and the explanation attached. It's saved straight away once its toast
 //! ends (`save_entry`), or through the preview ("Edit crop", `open_entry`).
 
-use std::sync::mpsc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc,
+};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -63,6 +66,7 @@ const OCR_TEXT_CHARS: usize = 8_000;
 
 /// Preview page events (desktop/overlay-src/clip-preview.ts).
 const OPEN: &str = "mew:clip-open";
+static NEXT_PREVIEW_ID: AtomicU64 = AtomicU64::new(1);
 const RESET: &str = "mew:clip-reset";
 
 /// A clip waiting for the student's decision. Everything here is wiped when it's dropped.
@@ -491,14 +495,15 @@ fn open<R: Runtime>(app: &AppHandle<R>, mut draft: ClipDraft) {
         coach::notify(app, "I couldn't open the clip preview.");
         return;
     };
+    let event_nonce = draft.nonce.clone();
     let id = {
         let mut slot = coach.clip();
-        let id = slot.as_ref().map_or(0, |d| d.id) + 1;
+        let id = NEXT_PREVIEW_ID.fetch_add(1, Ordering::Relaxed);
         draft.id = id;
         *slot = Some(draft);
         id
     };
-    overlay::dispatch(app, Surface::Clip, OPEN, &json!({}));
+    overlay::dispatch(app, Surface::Clip, OPEN, &json!({"nonce":event_nonce}));
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -530,10 +535,22 @@ pub fn discard<R: Runtime>(app: &AppHandle<R>, only: Option<u64>) {
 }
 
 fn close_preview<R: Runtime>(app: &AppHandle<R>) {
-    overlay::dispatch(app, Surface::Clip, RESET, &json!({}));
-    if let Some(window) = app.get_webview_window(Surface::Clip.label()) {
-        let _ = window.hide();
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(coach) = handle.try_state::<ScreenCoach>() else {
+            return;
+        };
+        // Serialize the actual hide with publication. An old completion cannot close a
+        // replacement preview, including one published while this callback was queued.
+        let slot = coach.clip();
+        if slot.is_some() {
+            return;
+        }
+        overlay::dispatch(&handle, Surface::Clip, RESET, &json!({}));
+        if let Some(window) = handle.get_webview_window(Surface::Clip.label()) {
+            let _ = window.hide();
+        }
+    });
 }
 
 // ─── The preview's image ────────────────────────────────────────────────────────────────────
@@ -635,16 +652,16 @@ pub fn screen_clip_ready<R: Runtime>(window: WebviewWindow<R>) -> Result<Preview
 #[tauri::command(async)]
 pub fn screen_clip_save<R: Runtime>(
     window: WebviewWindow<R>,
+    nonce: String,
     crop: Rect,
     include_notes: bool,
     include_link: bool,
 ) -> Result<(), String> {
     overlay::require_surface(&window, Surface::Clip)?;
     let app = window.app_handle().clone();
-    let draft = coach::coach_of(&app)?
-        .clip()
-        .take()
-        .ok_or("This preview has expired.")?;
+    let coach = coach::coach_of(&app)?;
+    let draft = super::clip_preview::take_matching(&mut coach.clip(), &nonce, |draft| &draft.nonce)
+        .ok_or("This preview has expired or was replaced.")?;
     close_preview(&app);
     let (done, result) = mpsc::channel();
     let handle = app.clone();
@@ -675,9 +692,17 @@ pub fn screen_clip_save<R: Runtime>(
 }
 
 #[tauri::command(async)]
-pub fn screen_clip_cancel<R: Runtime>(window: WebviewWindow<R>) -> Result<(), String> {
+pub fn screen_clip_cancel<R: Runtime>(
+    window: WebviewWindow<R>,
+    nonce: String,
+) -> Result<(), String> {
     overlay::require_surface(&window, Surface::Clip)?;
-    discard(window.app_handle(), None);
+    let app = window.app_handle();
+    let coach = coach::coach_of(app)?;
+    let draft = super::clip_preview::take_matching(&mut coach.clip(), &nonce, |draft| &draft.nonce)
+        .ok_or("This preview has expired or was replaced.")?;
+    close_preview(app);
+    drop(draft);
     Ok(())
 }
 

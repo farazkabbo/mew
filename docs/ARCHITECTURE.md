@@ -1,5 +1,17 @@
 # How neb is built
 
+Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+
+Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
+
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
+Additional browser brands reuse exact paired transport; approved document apps reuse strict native controls; Cog, Swinsian and VOX reuse the bounded player worker. See [adapter architecture and review](MAC_ADAPTER_CLOSEOUT.md).
+
+The browser bridge selects one uniquely matching profile from a bounded stable connection set. Retained/display checks preserve the existing exact profile. Editor variants share the existing source ancestry contract; see [compatibility details](MAC_NATIVE_APPS.md).
+
+Mac native-app approvals live in `desktop/src-tauri/src/screen/mac/native_apps/`. Capture and input consume fresh signed grants through separate window/control proofs. See [native app architecture](MAC_NATIVE_APPS.md).
+
 A map for a developer joining the project: what each folder holds, how the pieces talk, and
 where everything runs. For setting up your machine, use [ONBOARDING.md](../ONBOARDING.md). For
 build status and past decisions, see [HANDOFF.md](HANDOFF.md).
@@ -8,6 +20,25 @@ The product is called **neb**. Its old name, **Mew**, is still all through the c
 package names (`@mew/…`) and the Python package `mew_api`. "Mew" is also the name of the gate
 model that decides when the tutor speaks.
 
+## Mac capture source ownership
+
+The Windows and Mac shells share the notebook, backend and wire formats. Native files under
+`desktop/src-tauri/src/screen/mac/` establish which source a captured image may name. A matching
+app label alone never grants capture or editing permission.
+
+| File                                        | Responsibility                                                                                                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capture_session.rs`                        | Owns the original target, account/session checks, source snapshots and acquisition dates; repeats live privacy checks before later use.                                          |
+| `capture_provenance.rs`                     | Observes each actual approved window acquisition once, keeping only stable optional title/player evidence. Metadata failures do not mint authority.                              |
+| `browser_source.rs` / `browser_playback.rs` | Pin one browser document and read its permitted playback through that exact account/profile/process/window/tab/document identity. No discovery can replace a captured source.    |
+| `display_composite.rs`                      | Combines independently authorized windows on black and proves whether every pixel of a crop belongs to exactly one owner.                                                        |
+| `source_meta.rs`                            | Applies ownership, current authorization, sanitization, redaction and source-link preferences. Internal video classification stays separate from optional persisted links/times. |
+| `clip.rs` / `circle.rs` / `study.rs`        | Consume that source proof for the exact saved crop or whole-frame request. They refuse transport if the required permission/document proof fails.                                |
+| `screen/clip_preview.rs`                    | Shared Windows/Mac compare-and-take for the displayed preview nonce. Native revisions and renderer generations isolate asynchronous replacement and cancellation.                |
+
+The exact supported integrations and preserved boundaries are in
+[the final feasibility ledger](MAC_FINAL_FEASIBILITY.md).
+
 ## What neb is
 
 An AI tutor for students, in two parts:
@@ -15,7 +46,7 @@ An AI tutor for students, in two parts:
 - **The notebook** (web app): the student writes by hand and talks. The tutor stays quiet until
   it's needed, then answers out loud and writes on the page in animated ink. It checks work,
   builds a course from the student's PDF, and tracks progress with spaced review.
-- **Screen Coach** (desktop app, Windows): the student holds two keys, circles anything on
+- **Screen Coach** (desktop app, Windows and macOS): the student holds two keys, circles anything on
   screen and asks. neb explains it, step by step, drawing on top of the screen. What's useful
   gets saved into the notebook.
 
@@ -166,14 +197,14 @@ in [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md).
 
 ## The docs
 
-| Doc                                                                                                                | Read it for                                          |
-| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| [BUILD_BRIEF.md](BUILD_BRIEF.md)                                                                                   | The original product brief                           |
-| [HANDOFF.md](HANDOFF.md)                                                                                           | Status, decisions, security invariants, recipes      |
-| [FEATURES.md](FEATURES.md), [USAGE.md](USAGE.md)                                                                   | What's built and how to use it                       |
-| [SCREEN_COACH.md](SCREEN_COACH.md) (+ S3, S3_2, NOTES_CHECK)                                                       | The desktop tutor                                    |
-| [NOTEBOOKS_K.md](NOTEBOOKS_K.md)                                                                                   | Notebook tree, PDFs, drawn explanations, handwriting |
-| [NEB_APP_UI.md](NEB_APP_UI.md)                                                                                     | The UI system ("the desk")                           |
-| [DESKTOP_API.md](DESKTOP_API.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)                                         | The desktop app's API contract, and releasing it     |
-| [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md), [LAUNCH_TESTING.md](LAUNCH_TESTING.md), [PREVIEW_SETUP.md](PREVIEW_SETUP.md) | Launch: limits, testing, the test copy               |
-| [MAC_APP.md](MAC_APP.md)                                                                                           | Plan for a macOS version of the desktop app          |
+| Doc                                                                                                                | Read it for                                              |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| [BUILD_BRIEF.md](BUILD_BRIEF.md)                                                                                   | The original product brief                               |
+| [HANDOFF.md](HANDOFF.md)                                                                                           | Status, decisions, security invariants, recipes          |
+| [FEATURES.md](FEATURES.md), [USAGE.md](USAGE.md)                                                                   | What's built and how to use it                           |
+| [SCREEN_COACH.md](SCREEN_COACH.md) (+ S3, S3_2, NOTES_CHECK)                                                       | The desktop tutor                                        |
+| [NOTEBOOKS_K.md](NOTEBOOKS_K.md)                                                                                   | Notebook tree, PDFs, drawn explanations, handwriting     |
+| [NEB_APP_UI.md](NEB_APP_UI.md)                                                                                     | The UI system ("the desk")                               |
+| [DESKTOP_API.md](DESKTOP_API.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)                                         | The desktop app's API contract, and releasing it         |
+| [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md), [LAUNCH_TESTING.md](LAUNCH_TESTING.md), [PREVIEW_SETUP.md](PREVIEW_SETUP.md) | Launch: limits, testing, the test copy                   |
+| [MAC_APP.md](MAC_APP.md)                                                                                           | Current Mac architecture, setup and compatibility limits |

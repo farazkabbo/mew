@@ -9,6 +9,7 @@ test("holding Alt shows the keys, and Shift+? opens the sheet", async ({ page })
   await page.route("**/api/stt/token", (route) => route.abort());
   await page.goto("/notebook");
   await expect(page.getByTestId("pencil-case")).toBeVisible();
+  await expect(page.getByTestId("notebook-canvas")).toBeVisible();
 
   // A tap of Alt does nothing; a hold of 400 ms shows the keys until it's let go.
   await page.keyboard.down("Alt");
@@ -17,19 +18,26 @@ test("holding Alt shows the keys, and Shift+? opens the sheet", async ({ page })
   await page.keyboard.down("Alt");
   const tips = page.getByTestId("keytips");
   await expect(tips).toBeVisible();
-  await expect(tips).toContainText("Alt"); // Check my work, Alt+C
+  await expect(tips).toContainText("P"); // The visible pen control, on both Mac and Windows.
   await page.keyboard.up("Alt");
   await expect(tips).toHaveCount(0);
 
   await page.keyboard.press("Shift+Slash");
   const sheet = page.getByTestId("shortcuts-sheet");
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole("heading", { name: "Two keys, max." })).toBeVisible();
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  await expect(
+    sheet.getByRole("heading", { name: mac ? "Your notebook shortcuts." : "Two keys, max." }),
+  ).toBeVisible();
   await expect(sheet).toContainText("Jump to any page or moment");
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 
   await page.keyboard.press("Shift+Slash");
+  await expect(sheet).toBeVisible();
+  // A native close event can be delivered after a controlled dialog has reopened.
+  // It belongs to the old close, so it must not close the current sheet.
+  await sheet.evaluate((element) => element.dispatchEvent(new Event("close")));
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toBeHidden();

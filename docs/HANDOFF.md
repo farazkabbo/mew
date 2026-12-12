@@ -1,5 +1,15 @@
 # Handoff: state of the build
 
+Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+
+Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
+
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
+Current adapter closeout: [Scrivener, LibreWolf/Zen/Waterfox, Cog and verification boundaries](MAC_ADAPTER_CLOSEOUT.md). Owner testing and publisher signing remain separate.
+
+2026-12-11, `feature/macbook`: [additional native app approvals and guarded controls](MAC_NATIVE_APPS.md) extend the existing Mac adapters. Unknown eligible signed apps are read-only; nine document producers can opt in to editing. The owner has explicitly authorized this continuation, tests, reviews, commit and push; the older default working agreement below does not supersede that authorization.
+
 Context for a new working session. Read this, then [BUILD_BRIEF.md](BUILD_BRIEF.md) (the
 product brief), then the root [README.md](../README.md) and [backend/README.md](../backend/README.md).
 Last updated 2026-11-16, after desktop 0.1.7 (0.1.6 with presses going through the island and no
@@ -28,6 +38,13 @@ and Neb's hand: its own cursor clicks for the student when asked). Desktop relea
 **2026-11-21, branch `feat/cursor-modes`:** the cursor modes (DO IT, SHOW ME, CATCH ME; M1–M6)
 are built. Spec, decisions, measured numbers and the manual checklist are in
 [CURSOR_MODES.md](CURSOR_MODES.md). New device routes: `/api/screen/plan`, `/api/screen/recipe`.
+
+**2026-12-10, `feature/macbook` (not merged to main):** the Mac implementation and browser/IDE
+companions are in the same desktop project. JetBrains supports opt-in automatic source editing;
+Xcode retains its public source command. Finder includes verified ordinary-folder opening.
+Start with [MAC_APP.md](MAC_APP.md), [MAC_PARITY.md](MAC_PARITY.md) and
+[the control closeout](MAC_AUTOMATIC_CONTROL.md). Manual testing, Apple signing, provisioning
+and extension activation remain owner steps; source/build verification is recorded separately.
 
 ## 1. Working agreement (from the project owner)
 

@@ -24,6 +24,23 @@ async function setSettings(page: Page, settings: object) {
   expect(response.ok()).toBe(true);
 }
 
+/** The dialog closes optimistically; account persistence needs its own acknowledgment. */
+async function expectOnboardingSaved(
+  page: Page,
+  onboarded: boolean,
+  change: () => Promise<unknown>,
+) {
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/settings" &&
+      response.request().method() === "PATCH",
+  );
+  await change();
+  const acknowledged = await saved;
+  expect(acknowledged.ok()).toBe(true);
+  expect(await acknowledged.json()).toMatchObject({ onboarded });
+}
+
 async function fakeTurn(page: Page, events: object[]) {
   await page.route("**/api/mew", (route) =>
     route.fulfill({
@@ -57,7 +74,11 @@ test("the introduction shows once, can be skipped, and can be shown again", asyn
   const intro = page.getByTestId("onboarding");
   await expect(intro.getByRole("heading", { name: "Teach neb your handwriting" })).toBeVisible();
   await expect(intro).toContainText("it stays quiet until you ask");
-  await intro.getByRole("button", { name: "Skip, neb will learn as you go" }).click();
+  // Dismissal is immediate; account settings save after a debounce. Reload only after the
+  // real API acknowledges the change, rather than racing pagehide's best-effort flush.
+  await expectOnboardingSaved(page, true, () =>
+    intro.getByRole("button", { name: "Skip, neb will learn as you go" }).click(),
+  );
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // Remembered on the account.
@@ -67,10 +88,12 @@ test("the introduction shows once, can be skipped, and can be shown again", asyn
 
   // Settings → About → "Show the introduction again"; Escape skips it.
   await page.goto("/settings?section=about");
-  await page.getByRole("button", { name: "Show the introduction again" }).click();
+  await expectOnboardingSaved(page, false, () =>
+    page.getByRole("button", { name: "Show the introduction again" }).click(),
+  );
   await page.goto("/notebook");
   await expect(page.getByTestId("onboarding")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expectOnboardingSaved(page, true, () => page.keyboard.press("Escape"));
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
@@ -100,7 +123,7 @@ test("settings are saved to the account and used by the notebook", async ({ page
   await page.goto("/notebook");
   await page.getByRole("button", { name: "Debug panel" }).click();
   await expect(page.getByRole("radio", { name: "Direct answers" })).toBeChecked();
-  await expect(page.getByRole("slider")).toHaveValue("0.85");
+  await expect(page.getByRole("slider", { name: "Threshold" })).toHaveValue("0.85");
 });
 
 test("the language picker offers four languages and saves the choice", async ({ page }) => {

@@ -206,11 +206,137 @@ test("the clip preview shows the picture from mewclip:// and saves only the crop
   await page.getByRole("button", { name: "Save" }).click();
   const save = (await shell.calls()).find((c) => c.cmd === "screen_clip_save");
   expect(save?.args).toEqual({
+    nonce: "0123456789abcdef0123456789abcdef",
     crop: [100, 100, 600, 300],
     includeNotes: false,
     includeLink: true,
   });
   expect(shell.violations).toEqual([]);
+});
+
+test("a display preview requests a verified crop link without claiming a foreground URL", async ({
+  page,
+}) => {
+  const shell = await openShellPage(page, "clip-preview.html", {
+    screen_clip_ready: {
+      imageUrl: "http://mewclip.localhost/0123456789abcdef0123456789abcdef/frame.jpg",
+      frame: [1600, 900],
+      crop: [100, 100, 600, 300],
+      strokes: [],
+      cards: [],
+      source: { app: "display.exe", title: null, link: null, includeLink: true },
+      place: null,
+      expiresInMs: 60_000,
+    },
+  });
+  await shell.dispatch("mew:clip-open", {});
+  await expect(page.locator("#source")).toHaveText("display");
+  await expect(page.locator("#link")).toHaveText("");
+  await expect(page.locator("#include-link")).toBeEnabled();
+  await expect(page.locator("#include-link")).toBeChecked();
+  await page.getByRole("button", { name: "Save" }).click();
+  const save = (await shell.calls()).find((c) => c.cmd === "screen_clip_save");
+  expect(save?.args).toMatchObject({ includeLink: true });
+  expect(shell.violations).toEqual([]);
+});
+
+test("an older clip save failure cannot change a replacement preview", async ({ page }) => {
+  const preview = {
+    imageUrl: "http://mewclip.localhost/0123456789abcdef0123456789abcdef/frame.jpg",
+    frame: [1600, 900],
+    crop: [100, 100, 600, 300],
+    strokes: [],
+    cards: [],
+    source: { app: "display.exe", title: null, link: null, includeLink: true },
+    place: null,
+    expiresInMs: 60_000,
+  };
+  const shell = await openShellPage(page, "clip-preview.html", { screen_clip_ready: preview });
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI__: { core: { invoke: (cmd: string, args: unknown) => Promise<unknown> } };
+      rejectOldSave: (reason: string) => void;
+    };
+    const original = host.__TAURI__.core.invoke;
+    let saves = 0;
+    host.__TAURI__.core.invoke = (cmd, args) => {
+      if (cmd !== "screen_clip_save") return original(cmd, args);
+      saves += 1;
+      return new Promise((_resolve, reject) => {
+        if (saves === 1) host.rejectOldSave = reject;
+      });
+    };
+  });
+  await shell.dispatch("mew:clip-open", {});
+  await expect(page.locator("#save")).toBeEnabled();
+  await page.locator("#save").click();
+  await expect(page.locator("#status")).toHaveText("Saving…");
+  await shell.dispatch("mew:clip-open", {});
+  await expect(page.locator("#save")).toBeEnabled();
+  await page.locator("#save").click();
+  await page.evaluate(() =>
+    (window as unknown as { rejectOldSave: (reason: string) => void }).rejectOldSave(
+      "The old preview was replaced.",
+    ),
+  );
+  await expect(page.locator("#status")).toHaveText("Saving…");
+  await expect(page.locator("#save")).toBeDisabled();
+  expect(shell.violations).toEqual([]);
+});
+
+test("a cancelled clip cannot reappear from a late ready reply", async ({ page }) => {
+  const shell = await openShellPage(page, "clip-preview.html");
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI__: { core: { invoke: (cmd: string, args: unknown) => Promise<unknown> } };
+      finishReady: (value: unknown) => void;
+    };
+    const original = host.__TAURI__.core.invoke;
+    host.__TAURI__.core.invoke = (cmd, args) =>
+      cmd === "screen_clip_ready"
+        ? new Promise((resolve) => {
+            host.finishReady = resolve;
+          })
+        : original(cmd, args);
+  });
+  await shell.dispatch("mew:clip-open", {});
+  await shell.dispatch("mew:clip-reset", {});
+  await page.evaluate(() =>
+    (window as unknown as { finishReady: (value: unknown) => void }).finishReady({
+      imageUrl: "http://mewclip.localhost/0123456789abcdef0123456789abcdef/frame.jpg",
+      frame: [100, 100],
+      crop: [0, 0, 100, 100],
+      strokes: [],
+      cards: [],
+      source: { app: "display.exe", title: null, link: null, includeLink: true },
+      place: null,
+      expiresInMs: 60_000,
+    }),
+  );
+  await expect(page.locator("#frame")).not.toHaveAttribute("src", /mewclip/);
+  await expect(page.locator("#source")).toHaveText("");
+});
+
+test("a replacement ready reply cannot change the displayed preview identity", async ({ page }) => {
+  const shownNonce = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const shell = await openShellPage(page, "clip-preview.html", {
+    screen_clip_ready: {
+      imageUrl: "http://mewclip.localhost/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/frame.jpg",
+      frame: [100, 100],
+      crop: [0, 0, 100, 100],
+      strokes: [],
+      cards: [],
+      source: { app: "display.exe", title: null, link: null, includeLink: true },
+      place: null,
+      expiresInMs: 60_000,
+    },
+  });
+  await shell.dispatch("mew:clip-open", { nonce: shownNonce });
+  await expect(page.locator("#frame")).not.toHaveAttribute("src", /mewclip/);
+  await page.locator("#cancel").click();
+  const cancel = (await shell.calls()).find((call) => call.cmd === "screen_clip_cancel");
+  expect(cancel?.args).toEqual({ nonce: shownNonce });
+  expect((await shell.calls()).some((call) => call.cmd === "screen_clip_save")).toBe(false);
 });
 
 test("the clip preview refuses an image from anywhere but mewclip://", async ({ page }) => {
@@ -797,5 +923,482 @@ test("the draw overlay draws the card's pointer line in neb's violet, and clears
   // Anything but two points is ignored.
   await shell.dispatch("mew:draw-pointer", { from: "<x>", to: [1, 2] });
   await expect.poll(() => violetAt(200, 100)).toBe(false);
+  expect(shell.violations).toEqual([]);
+});
+
+test("the island requests a fresh view after loading and keeps native failures truthful", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 58 });
+  const shell = await openShellPage(page, "island.html");
+  await expect
+    .poll(shell.calls)
+    .toEqual([{ cmd: "screen_island", args: { action: { type: "ready" } } }]);
+  await shell.dispatch("mew:island-show", {
+    tool: "none",
+    shape: "free",
+    mic: false,
+    silent: false,
+    activity: "ready",
+    clearable: false,
+    help: "hint",
+    watching: false,
+  });
+  const mic = page.getByRole("button", { name: "Microphone", exact: true });
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
+  await mic.click();
+  await expect
+    .poll(shell.calls)
+    .toContainEqual({ cmd: "screen_island", args: { action: { type: "mic" } } });
+  // A click requests the native action; it does not manufacture a successful listening state.
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
+  await shell.dispatch("mew:island-notice", {
+    message: "That tool couldn't be used right now. Please try again.",
+  });
+  await expect(page.locator("#island-activity")).toHaveText(
+    "That tool couldn't be used right now. Please try again.",
+  );
+  // Failure notices must not push native controls beyond the compact panel's edge.
+  const close = (await page.getByRole("button", { name: "Close", exact: true }).boundingBox())!;
+  expect(close.x + close.width).toBeLessThanOrEqual(820);
+  await shell.dispatch("mew:island-show", {
+    tool: "none",
+    shape: "free",
+    mic: true,
+    silent: false,
+    activity: "listening",
+    clearable: false,
+    help: "hint",
+    watching: false,
+  });
+  await expect(mic).toHaveAttribute("aria-pressed", "true");
+  expect(shell.violations).toEqual([]);
+});
+
+test("the island expands music from a collapsed Mac viewport and bounds its requested height", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 58 });
+  const shell = await openShellPage(page, "island.html");
+  await page.getByRole("button", { name: "Music", exact: true }).click();
+  const musicHeight = async () => {
+    const call = (await shell.calls()).findLast(
+      (entry) =>
+        entry.cmd === "screen_island" &&
+        (entry.args as { action: { type: string } }).action.type === "music_panel",
+    );
+    return (call?.args as { action: { height: number } } | undefined)?.action.height ?? 0;
+  };
+  await expect.poll(musicHeight).toBeGreaterThan(58);
+  const height = await musicHeight();
+  expect(height).toBeLessThanOrEqual(460);
+  // Simulate the native host honoring the request; content is now inside the visible panel.
+  await page.setViewportSize({ width: 820, height });
+  const music = page.getByRole("region", { name: "Music", exact: true });
+  await expect(music).toBeVisible();
+  const box = (await music.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+
+  // Even unusually tall content cannot request an unbounded native overlay.
+  await music.evaluate((element) => {
+    element.style.minHeight = "1000px";
+  });
+  await shell.dispatch("mew:island-music", {
+    now: null,
+    pins: [],
+    notice: null,
+    pinning: false,
+  });
+  await expect.poll(musicHeight).toBe(460);
+  expect(shell.violations).toEqual([]);
+});
+
+test("the compact Mac island shows inline tooltips and restores the latest native activity", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 58 });
+  const shell = await openShellPage(page, "island.html");
+  await shell.dispatch("mew:island-host", { inlineTooltips: true });
+  const pen = page.getByRole("button", { name: "Pen", exact: true });
+  await pen.hover();
+  const activity = page.locator("#island-activity");
+  await expect(activity).toHaveText("Pen");
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await shell.dispatch("mew:island-show", {
+    tool: "none",
+    shape: "free",
+    mic: true,
+    silent: false,
+    activity: "listening",
+    clearable: false,
+    help: "hint",
+    watching: false,
+  });
+  await expect(activity).toHaveText("Pen");
+  await page.mouse.move(1, 1);
+  await expect(activity).toHaveText("Listening…");
+  expect(shell.violations).toEqual([]);
+});
+
+test("Mac drawing accepts local mouse strokes, erases them and clears without reading the screen", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "__NEB_MAC_DRAW_HOST__", { value: true }),
+  );
+  const shell = await openShellPage(page, "draw-overlay.html");
+  await expect.poll(shell.calls).toContainEqual({ cmd: "screen_draw_ready", args: undefined });
+  await shell.dispatch("mew:draw-show", {
+    marks: [],
+    grey: true,
+    drawing: true,
+    mode: "draw",
+    blocks: [],
+    pointer: null,
+  });
+  await shell.dispatch("mew:draw-tool", { tool: "pen", shape: "free" });
+  await page.mouse.move(100, 100);
+  await page.mouse.down();
+  await page.mouse.move(200, 100, { steps: 10 });
+  await page.mouse.up();
+  await expect
+    .poll(shell.calls)
+    .toContainEqual({ cmd: "screen_draw_note", args: { at: [100, 100] } });
+  const blue = () =>
+    page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
+      const ratio = window.devicePixelRatio;
+      const p = canvas.getContext("2d")!.getImageData(150 * ratio, 100 * ratio, 1, 1).data;
+      return (p[3] ?? 0) > 0 && (p[2] ?? 0) > (p[0] ?? 0);
+    });
+  await expect.poll(blue).toBe(true);
+  await shell.dispatch("mew:draw-tool", { tool: "eraser", shape: "free" });
+  await page.mouse.move(140, 90);
+  await page.mouse.down();
+  await page.mouse.move(150, 100, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(blue).toBe(false);
+  await shell.dispatch("mew:draw-tool", { tool: "pen", shape: "free" });
+  await page.mouse.move(100, 100);
+  await page.mouse.down();
+  await page.mouse.move(200, 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(blue).toBe(true);
+  await shell.dispatch("mew:draw-clear-notes", {});
+  await expect.poll(blue).toBe(false);
+  expect(shell.violations).toEqual([]);
+});
+
+test("the Windows drawing host continues to leave mouse collection to native polling", async ({
+  page,
+}) => {
+  const shell = await openShellPage(page, "draw-overlay.html");
+  await shell.dispatch("mew:draw-show", { marks: [], grey: false, drawing: true, mode: "draw" });
+  await shell.dispatch("mew:draw-tool", { tool: "pen", shape: "free" });
+  await page.mouse.move(100, 100);
+  await page.mouse.down();
+  await page.mouse.move(200, 100, { steps: 5 });
+  await page.mouse.up();
+  expect(await shell.calls()).toEqual([]);
+});
+
+test("Mac settings retain explicit capture consent, privacy preferences and update status", async ({
+  page,
+}) => {
+  const config = {
+    enabled: false,
+    paused: false,
+    help: "hint",
+    privacy: {
+      showInCaptures: false,
+      letNebClick: false,
+      blockedApps: ["example.exe"],
+      pauseDuringCalls: true,
+      askScope: "window",
+      macMultiWindow: false,
+      redaction: { cards: true, secrets: true, codes: true, emails: false, phones: false },
+    },
+    circle: {
+      silent: false,
+      pointer: "always",
+      pointerSize: "medium",
+      pointerCorner: "bottom_right",
+      includeSourceLink: true,
+      save: "auto",
+    },
+    cursor: {
+      catchMe: false,
+      catchMeConsent: 0,
+      voice: true,
+      guidance: "auto",
+      debug: false,
+      recordTraces: false,
+      rulesOff: [],
+    },
+    handoff: {
+      timeline: false,
+      senderName: "",
+      windowMin: 90,
+      expiryDays: 7,
+      alwaysHideNames: false,
+    },
+  };
+  const status = {
+    config,
+    settingsReset: false,
+    islandVisible: false,
+    captureAvailable: true,
+    captureBlocker: "Screen Coach uses privacy-checked captures and requires explicit consent.",
+  };
+  const shell = await openShellPage(page, "mac-screen-settings.html", {
+    mac_settings_status: status,
+    mac_settings_update: status,
+    mac_native_apps: { grants: [], candidates: [] },
+    mac_browser_companion: {
+      pending: [
+        {
+          connectionId: "1".repeat(32),
+          profileId: "2".repeat(32),
+          browserIdentifier: "org.mozilla.firefox",
+          signer: "<b>Verified publisher</b>",
+          team: "TESTTEAM",
+        },
+      ],
+      connections: [],
+      pairings: [],
+    },
+    desktop_update_status: { current: "0.1.7", phase: { state: "off" } },
+  });
+  await expect(page.locator("#capture")).toHaveText(status.captureBlocker);
+  await page.getByRole("tab", { name: "More", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Check for updates", exact: true })).toBeDisabled();
+  await page.getByRole("tab", { name: "Start", exact: true }).click();
+  await expect(page.locator("#install-update")).toBeHidden();
+  await expect(page.locator("#visible")).not.toBeChecked();
+  expect((await shell.calls()).some((c) => c.cmd === "mac_settings_update")).toBe(false);
+  await page.locator("#visible").check();
+  await page.getByRole("tab", { name: "Talking & keys", exact: true }).click();
+  await page.locator("#help").selectOption("coach");
+  await page.getByRole("tab", { name: "Privacy", exact: true }).click();
+  await expect(page.locator("#native-apps-control")).toBeDisabled();
+  await expect(page.locator("#native-apps-approve")).toBeDisabled();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_native_apps",
+    args: { request: { action: "status" } },
+  });
+  await page.locator("#native-apps-list").click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_native_apps",
+    args: { request: { action: "list" } },
+  });
+  await expect(page.locator("#native-apps-approve")).toBeDisabled();
+  await expect(page.locator("#multi-window")).not.toBeChecked();
+  await page.locator("#multi-window").check();
+  await page.locator("#scope").selectOption("monitor");
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_settings_update",
+    args: {
+      patch: {
+        enabled: false,
+        consentVersion: 0,
+        paused: false,
+        privacy: {
+          ...config.privacy,
+          showInCaptures: true,
+          blockedApps: ["example"],
+          askScope: "monitor",
+          macMultiWindow: true,
+          macWindowConsentVersion: 1,
+        },
+        circle: config.circle,
+        help: "coach",
+        // Existing saved settings omit the new option; the UI writes its safe default.
+        cursor: { ...config.cursor, stepByStep: false },
+        handoff: config.handoff,
+      },
+    },
+  });
+  await expect(page.locator("#message")).toHaveText("Preferences saved on this Mac.");
+  await page.getByRole("tab", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh browser profiles" }).click();
+  await expect(page.locator("#browser-profiles")).toContainText("<b>Verified publisher</b>");
+  await expect(page.locator("#browser-profiles b")).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve this browser profile" }).click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_browser_companion",
+    args: { action: { action: "approve", id: "1".repeat(32) } },
+  });
+  for (const browser of ["libreWolf", "zen", "waterfox"]) {
+    await page.locator("#browser-kind").selectOption(browser);
+    await page
+      .getByRole("button", { name: "Install local browser connection", exact: true })
+      .click();
+    await expect.poll(shell.calls).toContainEqual({
+      cmd: "mac_browser_companion",
+      args: { action: { action: "install", browser } },
+    });
+  }
+  await page.locator("#browser-kind").selectOption("firefox");
+  await page.getByRole("button", { name: "Install local browser connection", exact: true }).click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "mac_browser_companion",
+    args: { action: { action: "install", browser: "firefox" } },
+  });
+  expect(shell.violations).toEqual([]);
+});
+
+test("Mac music shows native player state and sends explicit playback and pin actions", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 820, height: 460 });
+  const shell = await openShellPage(page, "island.html");
+  await shell.dispatch("mew:island-host", {
+    inlineTooltips: true,
+    musicHint: "Play media in Spotify, Music, TV, VLC, QuickTime or a paired browser",
+  });
+  await page.getByRole("button", { name: "Music", exact: true }).click();
+  await expect(page.locator("#music-artist")).toHaveText(
+    "Play media in Spotify, Music, TV, VLC, QuickTime or a paired browser",
+  );
+  const id = "37i9dQZF1DXcBWIGoYBM5M";
+  await shell.dispatch("mew:island-music", {
+    now: {
+      title: "<script>untrusted track</script>",
+      artist: "Synthetic artist",
+      player: "Apple Music",
+      playing: true,
+      can_next: true,
+      can_previous: true,
+      art: null,
+    },
+    pins: [{ id, kind: "playlist", name: "Study music" }],
+    notice: null,
+    pinning: false,
+  });
+  await expect(page.locator("#music-title")).toHaveText("<script>untrusted track</script>");
+  await expect(page.locator("#music-title script")).toHaveCount(0);
+  await expect(page.locator("#music-artist")).toHaveText("Synthetic artist · Apple Music");
+  await page.clock.fastForward(500);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "screen_island",
+    args: { action: { type: "music_control", control: "play_pause" } },
+  });
+  await page.clock.fastForward(500);
+  await page.getByRole("button", { name: "Open Study music in Spotify", exact: true }).click();
+  await expect
+    .poll(shell.calls)
+    .toContainEqual({ cmd: "screen_island", args: { action: { type: "music_open", id } } });
+  await page.clock.fastForward(500);
+  await page.getByRole("button", { name: "Unpin Study music", exact: true }).click();
+  await expect
+    .poll(shell.calls)
+    .toContainEqual({ cmd: "screen_island", args: { action: { type: "music_unpin", id } } });
+  await page.clock.fastForward(500);
+  await page.getByRole("button", { name: "Pin copied Spotify link", exact: true }).click();
+  await expect
+    .poll(shell.calls)
+    .toContainEqual({ cmd: "screen_island", args: { action: { type: "music_pin" } } });
+  await shell.dispatch("mew:island-music", { now: null, pins: [], notice: null, pinning: false });
+  await expect(page.locator("#music-title")).toHaveText("Nothing playing");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeDisabled();
+  expect(shell.violations).toEqual([]);
+});
+
+test("Mac media distinguishes supported skip commands from unreported availability", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const shell = await openShellPage(page, "island.html");
+  await page.getByRole("button", { name: "Music", exact: true }).click();
+  const now = {
+    title: "Synthetic track",
+    artist: "",
+    player: "Swinsian",
+    playing: true,
+    can_next: true,
+    can_previous: true,
+    skip_capabilities_reported: false,
+    art: null,
+  };
+  await shell.dispatch("mew:island-music", { now, pins: [], notice: null, pinning: false });
+  await expect(page.locator("#music-notice")).toHaveText(
+    "This player doesn't report skip availability.",
+  );
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
+  await page.clock.fastForward(500);
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "screen_island",
+    args: { action: { type: "music_control", control: "next" } },
+  });
+  await shell.dispatch("mew:island-music", {
+    now,
+    pins: [],
+    notice: "Permission was revoked.",
+    pinning: false,
+  });
+  await expect(page.locator("#music-notice")).toHaveText("Permission was revoked.");
+  await shell.dispatch("mew:island-music", {
+    now: { ...now, skip_capabilities_reported: true, can_next: false, can_previous: false },
+    pins: [],
+    notice: null,
+    pinning: false,
+  });
+  await expect(page.locator("#music-notice")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  expect(shell.violations).toEqual([]);
+});
+
+test("Mac local overlays use Mac help text and Command shortcuts", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __NEB_MAC_HOST__: true, __NEB_MAC_CARD_HOST__: true });
+  });
+  const shell = await openShellPage(page, "circle-card.html", {
+    screen_circle_ready: { mode: "ask", silent: true, place: {} },
+  });
+  await expect(page.getByLabel("Your question")).toBeVisible();
+  await page.keyboard.press("Meta+KeyS");
+  await expect
+    .poll(shell.calls)
+    .toContainEqual({ cmd: "screen_circle_card", args: { action: "save_only" } });
+  await openShellPage(page, "quiz-card.html");
+  await expect(page.locator("#quiz-input")).toHaveAttribute(
+    "placeholder",
+    /Control \+ Shift \+ Space/,
+  );
+  await openShellPage(page, "island.html");
+  await expect(page.locator("#island-close")).toHaveAttribute("title", "Hide (Escape)");
+});
+
+test("Mac Circle actions carry the displayed session identity across card replacements", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __NEB_MAC_HOST__: true, __NEB_MAC_CARD_HOST__: true });
+  });
+  const first = "00000000-0000-4000-8000-000000000001:7";
+  const second = "00000000-0000-4000-8000-000000000002:9";
+  const shell = await openShellPage(page, "circle-card.html", {
+    screen_circle_ready: { mode: "ask", silent: true, place: {}, actionSession: first },
+  });
+  await expect(page.getByLabel("Your question")).toBeVisible();
+  await page.keyboard.press("Meta+KeyS");
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "screen_circle_card",
+    args: { action: "save_only", actionSession: first },
+  });
+  await shell.dispatch("mew:card-show", {
+    mode: "ask",
+    silent: true,
+    place: {},
+    actionSession: second,
+  });
+  await page.keyboard.press("Meta+KeyD");
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "screen_circle_card",
+    args: { action: "change_place", actionSession: second },
+  });
   expect(shell.violations).toEqual([]);
 });
