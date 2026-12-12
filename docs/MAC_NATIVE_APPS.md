@@ -1,10 +1,12 @@
 # Additional native Mac applications
 
+Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
 Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
 
-iA Writer (`pro.writer.mac`) now joins the explicit control catalogue. Its exact identity and macOS accessibility support are documented by [iA troubleshooting](https://ia.net/writer/support/help/trouble-shooting) and [iA accessibility](https://ia.net/writer/support/help/accessibility?platform=mac). Named focused native tables/outlines accept vertical navigation only; see [the adapter closeout](MAC_ADAPTER_CLOSEOUT.md).
+iA Writer (`pro.writer.mac`) now joins the explicit control catalogue. Its exact identity and macOS accessibility support are documented by [iA troubleshooting](https://ia.net/writer/support/help/trouble-shooting) and [iA accessibility](https://ia.net/writer/support/help/accessibility?platform=mac). Named focused native tables/outlines/lists accept vertical navigation only; see [the adapter closeout](MAC_ADAPTER_CLOSEOUT.md).
 
 Updated 2026-12-11 on `feature/macbook`. Windows baseline: `origin/main` through `52c6e66`.
 This adds a device-local approval path to the existing app, rather than a separate Mac product.
@@ -13,7 +15,7 @@ This adds a device-local approval path to the existing app, rather than a separa
 
 Open Neb Settings → Privacy → Other native apps. Start the app you want to use, choose
 **List running apps**, select it and approve the native confirmation. Reading is the default.
-For CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer and FSNotes, a separate checkbox enables the supported
+For CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses, a separate checkbox enables the supported
 editing controls. Removal cancels active work. An app update changes its code hash and requires
 approval again. A saved approval is permission to attempt verification, not permission to read
 any window belonging to that app.
@@ -30,7 +32,7 @@ focus; double-clicking a row, link, button or readonly text is refused. It does 
 The additional approval catalogue is separate from the built-in adapters. TextEdit, Preview,
 Pages, Numbers, Keynote, Word, Excel and PowerPoint retain their existing standard native paths.
 Finder, VS Code/Cursor and their supported variants, JetBrains and Xcode retain their dedicated
-capture/control or companion contracts. Eight optional document producers is not the total app list.
+capture/control or companion contracts. Nine optional document producers is not the total app list.
 
 ## How permission stays tied to the app
 
@@ -53,7 +55,7 @@ invalidates pending work. Nothing treats a bundle ID or a settings checkbox as l
 ## Support limits
 
 Unknown signed apps receive read-only approval. The control catalogue is positively restricted
-to the eight document producers above. Known terminal, system, sensitive and browser families are
+to the nine document producers above. Known terminal, system, sensitive and browser families are
 excluded from this optional route. Bundle metadata cannot identify every possible unknown app's
 purpose: an unrecognized terminal could qualify for read-only approval if it exposes an otherwise
 eligible native tree. It cannot receive control through this path. Browser approval still requires
@@ -61,8 +63,8 @@ the browser companion/profile evidence; a native approval does not authorize emb
 
 This is a conservative compatibility contract, not a promise that every version of these apps
 exposes suitable Accessibility controls. Actual installed-app acceptance remains owner testing.
-macOS public APIs still do not offer unrestricted foreign media-session enumeration, universal
-skip flags, guaranteed invisibility to every recorder or unattended Xcode source-buffer ownership.
+No verified public generic foreign media-session adapter, universal native skip flags,
+recorder-invisibility guarantee or unattended Xcode source-buffer contract is implemented.
 Unsupported contexts refuse rather than silently weakening the check.
 
 ## Review and automated verification
@@ -116,8 +118,9 @@ channel and VSCodium family aliases are also supported. Wire labels identify pro
 
 Bean uses explicit local app approval, not this Electron source contract. Its public help
 identifies the exact preference domain and standard Cocoa text/document controls. Every signed
-runtime process, window and control must still pass the existing checks. SubEthaEdit is not
-added: a source-build default identifier did not establish the signed release identity.
+runtime process, window and control must still pass the existing checks. SubEthaEdit remains excluded: its released identity is now verified, but no positive
+source-only control binding separates its editor from script execution surfaces. See the
+[current producer sweep](MAC_APP_MEDIA_COMPLETION.md#app-control-sweep).
 
 Paired browsers now support multiple profiles in one browser process. A fresh capture/Hand
 probe queries at most eight trusted exact-PID/bundle connections under one two-second deadline.

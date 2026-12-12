@@ -2,13 +2,15 @@
 //! adapter owns its own permission/timeout suspension until an explicit panel reopen.
 use super::{select, Failure, Track};
 use std::time::Instant;
-pub(super) const NATIVE_IDS: [&str; 6] = [
+pub(super) const NATIVE_IDS: [&str; 8] = [
     "com.spotify.client",
     "com.apple.Music",
     "com.apple.TV",
     "org.videolan.vlc",
     "com.apple.QuickTimePlayerX",
     "org.cogx.cog",
+    "com.swinsian.Swinsian",
+    "com.coppertino.Vox",
 ];
 #[derive(Default)]
 pub(super) struct Providers {
@@ -24,6 +26,7 @@ impl Providers {
         &mut self,
         generation: u64,
         control: Result<(), Failure>,
+        running: impl FnOnce() -> Result<Vec<&'static str>, Failure>,
         mut native: impl FnMut(&str, Instant) -> Result<Option<Track>, Failure>,
         browser: impl FnOnce() -> Result<Option<Track>, Failure>,
         valid: impl Fn() -> bool,
@@ -39,9 +42,16 @@ impl Providers {
         // All native subprocesses share the original three-second budget. A hung
         // adapter gets a fair portion, leaving time to inspect healthy later players.
         let deadline = Instant::now() + super::TIMEOUT;
+        let running = running()?;
+        if !valid() {
+            return Err(Failure::Cancelled);
+        }
+        if running.iter().any(|id| !NATIVE_IDS.contains(id)) {
+            return Err(Failure::Unavailable);
+        }
         let mut tracks = Vec::new();
         for (index, id) in NATIVE_IDS.iter().enumerate() {
-            if self.suspended[index].is_some() {
+            if self.suspended[index].is_some() || !running.contains(id) {
                 continue;
             }
             if !valid() {
@@ -53,7 +63,10 @@ impl Providers {
             }
             let active = self.suspended[index..]
                 .iter()
-                .filter(|s| s.is_none())
+                .enumerate()
+                .filter(|(offset, suspended)| {
+                    suspended.is_none() && running.contains(&NATIVE_IDS[index + offset])
+                })
                 .count() as u32;
             let provider_deadline = deadline.min(Instant::now() + remaining / active);
             let result = native(id, provider_deadline);
@@ -128,6 +141,7 @@ mod tests {
                     .refresh(
                         1,
                         Ok(()),
+                        || Ok(NATIVE_IDS.to_vec()),
                         |id, deadline| {
                             assert!(deadline <= Instant::now() + super::super::TIMEOUT);
                             if id == failed {
@@ -150,6 +164,7 @@ mod tests {
             let _ = providers.refresh(
                 2,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |id, _| {
                     if id == failed {
                         failed_calls.set(failed_calls.get() + 1);
@@ -172,6 +187,7 @@ mod tests {
             let reading = providers.refresh(
                 1,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |id, _| {
                     if id == NATIVE_IDS[0] {
                         failed_calls.set(failed_calls.get() + 1);
@@ -195,13 +211,21 @@ mod tests {
     fn all_denied_remain_truthful_and_suspended_until_explicit_reopen() {
         let mut providers = Providers::default();
         assert!(matches!(
-            providers.refresh(1, Ok(()), |_, _| Err(Failure::Denied), || Ok(None), || true),
+            providers.refresh(
+                1,
+                Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
+                |_, _| Err(Failure::Denied),
+                || Ok(None),
+                || true
+            ),
             Err(Failure::Denied)
         ));
         assert!(matches!(
             providers.refresh(
                 1,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |_, _| panic!("no repeated prompts"),
                 || Ok(None),
                 || true
@@ -215,6 +239,7 @@ mod tests {
             let result = Providers::default().refresh(
                 1,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |id, _| {
                     if id == NATIVE_IDS[2] {
                         Err(Failure::Denied)
@@ -236,6 +261,7 @@ mod tests {
             .refresh(
                 1,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |id, _| Ok(Some(track(id, id == NATIVE_IDS[4]))),
                 || Ok(None),
                 || true,
@@ -254,6 +280,7 @@ mod tests {
             let result = Providers::default().refresh(
                 1,
                 Err(failure),
+                || panic!("discovery after failed control"),
                 |_, _| panic!("native refresh after failed control"),
                 || panic!("browser fallback after failed control"),
                 || true,
@@ -272,6 +299,7 @@ mod tests {
             let result = Providers::default().refresh(
                 1,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |_, _| Err(failure),
                 || panic!("unknown native evidence is not fallback"),
                 || true,
@@ -282,6 +310,7 @@ mod tests {
             Providers::default().refresh(
                 1,
                 Ok(()),
+                || Ok(NATIVE_IDS.to_vec()),
                 |_, _| Ok(Some(track("com.apple.Music", true))),
                 || panic!("wrong adapter"),
                 || true
@@ -292,6 +321,7 @@ mod tests {
         let result = Providers::default().refresh(
             1,
             Ok(()),
+            || Ok(NATIVE_IDS.to_vec()),
             |_, _| {
                 live.set(false);
                 Ok(None)
@@ -300,5 +330,77 @@ mod tests {
             || live.get(),
         );
         assert!(matches!(result, Err(Failure::Cancelled)));
+    }
+    #[test]
+    fn only_running_players_share_the_unchanged_absolute_read_budget() {
+        for player in NATIVE_IDS {
+            let started = Instant::now();
+            let calls = Cell::new(0);
+            let reading = Providers::default()
+                .refresh(
+                    1,
+                    Ok(()),
+                    || Ok(vec![player]),
+                    |id, deadline| {
+                        calls.set(calls.get() + 1);
+                        assert_eq!(id, player);
+                        assert!(deadline >= started + std::time::Duration::from_secs(2));
+                        assert!(deadline <= Instant::now() + super::super::TIMEOUT);
+                        Ok(Some(track(id, true)))
+                    },
+                    || Ok(None),
+                    || true,
+                )
+                .unwrap();
+            assert_eq!(calls.get(), 1);
+            assert_eq!(reading.track.unwrap().app, player);
+        }
+        let reading = Providers::default()
+            .refresh(
+                1,
+                Ok(()),
+                || Ok(vec![]),
+                |_, _| panic!("absent players send no AppleEvents"),
+                || Ok(Some(track("browser", true))),
+                || true,
+            )
+            .unwrap();
+        assert_eq!(reading.track.unwrap().app, "browser");
+    }
+    #[test]
+    fn unknown_failed_or_cancelled_discovery_cannot_trigger_native_or_browser_queries() {
+        for failure in [Failure::Unavailable, Failure::Ambiguous] {
+            assert!(matches!(Providers::default().refresh(
+                1, Ok(()), || Err(failure),
+                |_, _| panic!("failed discovery native read"),
+                || panic!("failed discovery browser read"), || true,
+            ), Err(error) if error == failure));
+        }
+        assert!(matches!(
+            Providers::default().refresh(
+                1,
+                Ok(()),
+                || Ok(vec!["org.example.unapproved"]),
+                |_, _| panic!("unknown provider native read"),
+                || panic!("unknown provider browser read"),
+                || true,
+            ),
+            Err(Failure::Unavailable)
+        ));
+        let valid = Cell::new(true);
+        assert!(matches!(
+            Providers::default().refresh(
+                1,
+                Ok(()),
+                || {
+                    valid.set(false);
+                    Ok(vec![])
+                },
+                |_, _| panic!("cancelled native read"),
+                || panic!("cancelled browser read"),
+                || valid.get(),
+            ),
+            Err(Failure::Cancelled)
+        ));
     }
 }

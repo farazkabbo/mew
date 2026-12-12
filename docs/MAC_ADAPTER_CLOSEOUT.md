@@ -1,5 +1,7 @@
 # Mac adapter closeout and remaining boundaries
 
+Current app/media coverage and producer decisions: [completion sweep](MAC_APP_MEDIA_COMPLETION.md). The dated verification rounds below are historical; current coverage is nine optional control producers and eight native players.
+
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
 Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
@@ -59,7 +61,7 @@ by this closeout. A matching family is not a guarantee of identical OS behavior 
 
 | Difference                                          | Classification                                                                                                                                                  |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Generic foreign native media-session enumeration    | No verified public system-wide equivalent is implemented; the six native adapters and approved browser adapters are the actual coverage.                        |
+| Generic foreign native media-session enumeration    | No verified public system-wide equivalent is implemented; the eight native adapters and approved browser adapters are the actual coverage.                      |
 | Dynamic native next/previous availability           | Some public dictionaries supply commands without Windows-equivalent enabled flags. Supported commands are retained without fabricated state.                    |
 | Universal hiding from third-party recording         | No general public guarantee established; visible-overlay consent remains explicit.                                                                              |
 | Unattended Xcode buffers                            | The supported XcodeKit path remains the explicit source command. No verified safe background-buffer ownership adapter is claimed.                               |

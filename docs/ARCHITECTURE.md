@@ -1,10 +1,12 @@
 # How neb is built
 
+Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
 Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
 
-Additional browser brands reuse exact paired transport; approved document apps reuse strict native controls; Cog reuses the bounded player worker. See [adapter architecture and review](MAC_ADAPTER_CLOSEOUT.md).
+Additional browser brands reuse exact paired transport; approved document apps reuse strict native controls; Cog, Swinsian and VOX reuse the bounded player worker. See [adapter architecture and review](MAC_ADAPTER_CLOSEOUT.md).
 
 The browser bridge selects one uniquely matching profile from a bounded stable connection set. Retained/display checks preserve the existing exact profile. Editor variants share the existing source ancestry contract; see [compatibility details](MAC_NATIVE_APPS.md).
 

@@ -409,8 +409,13 @@ function renderMusic(view: MusicView): void {
   pinList?.replaceChildren(...view.pins.map(pinItem));
   if (pinList) pinList.hidden = view.pins.length === 0;
   if (notice) {
-    notice.textContent = view.notice ?? "";
-    notice.hidden = !view.notice;
+    const message =
+      view.notice ??
+      (now?.skipCapabilitiesReported === false && (now.canNext || now.canPrevious)
+        ? "This player doesn't report skip availability."
+        : "");
+    notice.textContent = message;
+    notice.hidden = !message;
   }
   if (pinButton) {
     pinButton.disabled = view.pinning;
@@ -468,7 +473,7 @@ on("mew:island-host", (detail) => {
     typeof hint === "string" && hint.length <= 160
       ? hint
       : nativePlayersOnly
-        ? "Play something in Spotify or Apple Music"
+        ? "Play media in a supported player or paired browser"
         : "Play something in Spotify or your browser";
   if (!musicHasTrack && artist) artist.textContent = musicEmptyHint;
 });

@@ -172,6 +172,12 @@ fn matches_pin(pin: &Pin, peer: &NativePeer) -> bool {
 // https://ia.net/writer/support/help/accessibility?platform=mac
 // Its HTML preview/publishing UI does not inherit control: every event still needs the
 // existing full-window and ordinary native-control proof. Installed AX acceptance is pending.
+// Ulysses links its Mac release (id1225570693) from https://ulysses.app/ ; Apple's released
+// metadata at https://itunes.apple.com/lookup?id=1225570693&entity=macSoftware identifies
+// com.ulyssesapp.mac (42.1, inspected 2026-12-11). Its first-party VoiceOver contract is at
+// https://help.ulysses.app/en_US/accessibility/using-ulysses-with-voiceover
+// Neither legacy nor Setapp identities inherit this catalogue entry. Preview and publishing
+// still need the unchanged strict native window/control proof and risky-action refusal.
 fn control_supported(bundle: &str) -> bool {
     matches!(
         bundle,
@@ -186,6 +192,7 @@ fn control_supported(bundle: &str) -> bool {
             // github.com/glushchenko/fsnotes/wiki/Advanced-settings
             // github.com/glushchenko/fsnotes/blob/master/FSNotes/View/EditTextView.swift
             | "co.fluder.FSNotes"
+            | "com.ulyssesapp.mac"
     )
 }
 fn eligible(bundle: &str) -> bool {
@@ -416,6 +423,21 @@ pub fn mac_native_apps(window: tauri::Webview, request: Request) -> Result<View,
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ulysses_release_identity_does_not_authorize_legacy_or_setapp_variants() {
+        assert!(super::eligible("com.ulyssesapp.mac"));
+        assert!(super::control_supported("com.ulyssesapp.mac"));
+        for id in [
+            "com.ulyssesapp.mac.helper",
+            "com.ulyssesapp.Mac",
+            "com.ulyssesapp.ios",
+            "com.soulmen.ulysses3",
+            "com.soulmen.ulysses-setapp",
+        ] {
+            assert!(!super::control_supported(id), "{id}");
+        }
+    }
+
+    #[test]
     fn fsnotes_control_is_exact_and_does_not_authorize_helpers_or_other_platforms() {
         assert!(super::eligible("co.fluder.FSNotes"));
         assert!(super::control_supported("co.fluder.FSNotes"));
@@ -469,8 +491,23 @@ mod tests {
         ] {
             assert!(!control_supported(bundle));
         }
-        // The source default is not evidence for the official signed release identity.
+        // A source default is not a released identity. The inspected signed 5.2.4 release
+        // also stays excluded: its native scripts need a distinct editor-only AX contract.
         assert!(!control_supported("de.opensource.SubEthaEdit"));
+        assert!(!control_supported("de.codingmonkeys.SubEthaEdit.MacFULL"));
+    }
+    #[test]
+    fn released_script_and_macro_editors_need_positive_editor_only_proof() {
+        // Release identity does not turn a native role, shared CodeMirror class or document
+        // window into proof that an action cannot reach a command/macro/preview surface.
+        for bundle in [
+            "app.cyan.markedit",
+            "de.codingmonkeys.SubEthaEdit.MacFULL",
+            "com.peterborgapps.Smultron14",
+            "com.nisus.NisusWriter",
+        ] {
+            assert!(!control_supported(bundle), "{bundle}");
+        }
     }
     #[test]
     fn unknown_and_unlisted_terminal_producers_never_inherit_editing() {

@@ -1,5 +1,7 @@
 # Mew desktop app
 
+Current app-control/media completion: [supported contracts, producer sweep and exact limits](../docs/MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+
 Final completion record: [feasible gaps, privacy boundaries and acceptance](../docs/MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
 Current source update: [verified crop attribution](../docs/MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
@@ -8,7 +10,7 @@ Current app/browser/player additions and review boundaries: [adapter closeout](.
 
 VS Code Insiders and VSCodium stable/Insiders share the source-editor proof. Browser capture supports uniquely bound profiles when several profiles are connected.
 
-Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer and FSNotes. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
+Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
 
 The Mac build shares this Tauri project with Windows. [Mac setup](../docs/MAC_APP.md),
 [parity](../docs/MAC_PARITY.md), [automatic editing/app control](../docs/MAC_AUTOMATIC_CONTROL.md)

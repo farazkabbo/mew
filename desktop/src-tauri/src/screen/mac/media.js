@@ -121,9 +121,20 @@ function run(argv) {
   function privateTitle(value) {
     if (value == null) return null;
     var name = String(value).slice(0, 512);
-    return !name || /file:|https?:\/\/|\/Users\/|\/Volumes\/|[\x00-\x1f\x7f]/.test(name)
+    return !name || /file:|https?:\/\/|\/Users\/|\/Volumes\/|[\x00-\x1f\x7f]/i.test(name)
       ? null
       : name;
+  }
+  function optionalArtist(value) {
+    return value == null || value === "" ? "" : privateTitle(value);
+  }
+  function privateId(value) {
+    return typeof value === "string" &&
+      value.length > 0 &&
+      value.length <= 512 &&
+      !/[\x00-\x1f\x7f]/.test(value)
+      ? value
+      : null;
   }
   function base(identity, key, title, artist, playing) {
     if (!equal(identity, discover(identity.app))) throw new Error("changed");
@@ -224,9 +235,73 @@ function run(argv) {
     var app = Application(identity.pid);
     if (identity.app === "org.videolan.vlc") return readVlc(identity, app);
     if (identity.app === "com.apple.QuickTimePlayerX") return readQuickTime(identity, app);
+    if (identity.app === "com.coppertino.Vox") {
+      // VOX 3.8.1 Vox.sdef: state is the integer 1 (playing) or 0 (paused),
+      // not an enum string. Source and producer ID stay private inside the hash.
+      var voxState = app.playerState();
+      if (voxState !== 0 && voxState !== 1) throw new Error("unavailable");
+      var voxSource = mediaSource(app.trackUrl(), true),
+        voxId = privateId(app.uniqueID()),
+        voxTitle = privateTitle(app.track()),
+        voxArtist = optionalArtist(app.artist()),
+        voxDuration = app.totalTime();
+      if (
+        !voxSource ||
+        !voxId ||
+        !voxTitle ||
+        voxArtist === null ||
+        typeof voxDuration !== "number" ||
+        !isFinite(voxDuration) ||
+        voxDuration < 0
+      )
+        return null;
+      return base(
+        identity,
+        "vox:" + mediaHash(JSON.stringify([voxSource, voxId, voxTitle, voxArtist, voxDuration])),
+        voxTitle,
+        voxArtist,
+        voxState === 1,
+      );
+    }
     var state = String(app.playerState());
     if (state === "stopped") return null;
     if (state !== "playing" && state !== "paused") throw new Error("unavailable");
+    if (identity.app === "com.swinsian.Swinsian") {
+      // Swinsian 3.1.0 Swinsian.sdef: current track, UUID, location, name, artist,
+      // duration; neither this dictionary nor VOX reports dynamic skip availability.
+      var swinsianTrack = app.currentTrack(),
+        swinsianSource = mediaSource(swinsianTrack.location(), true),
+        swinsianId = privateId(swinsianTrack.id()),
+        swinsianTitle = privateTitle(swinsianTrack.name()),
+        swinsianArtist = optionalArtist(swinsianTrack.artist()),
+        swinsianDuration = swinsianTrack.duration();
+      if (
+        !swinsianSource ||
+        !swinsianId ||
+        !swinsianTitle ||
+        swinsianArtist === null ||
+        typeof swinsianDuration !== "number" ||
+        !isFinite(swinsianDuration) ||
+        swinsianDuration < 0
+      )
+        return null;
+      return base(
+        identity,
+        "swinsian:" +
+          mediaHash(
+            JSON.stringify([
+              swinsianSource,
+              swinsianId,
+              swinsianTitle,
+              swinsianArtist,
+              swinsianDuration,
+            ]),
+          ),
+        swinsianTitle,
+        swinsianArtist,
+        state === "playing",
+      );
+    }
     if (identity.app === "org.cogx.cog") {
       // Cog's public Cog.sdef exposes currentEntry, not currentTrack, and separate
       // play/pause commands. URL never leaves this process; no network/file reads.
@@ -279,6 +354,8 @@ function run(argv) {
       "org.videolan.vlc",
       "com.apple.QuickTimePlayerX",
       "org.cogx.cog",
+      "com.swinsian.Swinsian",
+      "com.coppertino.Vox",
     ];
     // One read-only provider per bounded native subprocess. Cross-player selection and
     // permission suspension belong to the native worker, never to scripting state.
@@ -333,6 +410,13 @@ function run(argv) {
         if (fresh.playing) target.pause();
         else target.play();
       } else if (argv[2] === "next") target.next();
+      else if (argv[2] === "previous") target.previous();
+      else return result({ error: "unavailable" });
+      return result({ now: null });
+    }
+    if (selected.app === "com.coppertino.Vox") {
+      if (argv[2] === "play_pause") target.playpause();
+      else if (argv[2] === "next") target.next();
       else if (argv[2] === "previous") target.previous();
       else return result({ error: "unavailable" });
       return result({ now: null });

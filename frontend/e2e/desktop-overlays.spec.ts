@@ -1306,6 +1306,51 @@ test("Mac music shows native player state and sends explicit playback and pin ac
   expect(shell.violations).toEqual([]);
 });
 
+test("Mac media distinguishes supported skip commands from unreported availability", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const shell = await openShellPage(page, "island.html");
+  await page.getByRole("button", { name: "Music", exact: true }).click();
+  const now = {
+    title: "Synthetic track",
+    artist: "",
+    player: "Swinsian",
+    playing: true,
+    can_next: true,
+    can_previous: true,
+    skip_capabilities_reported: false,
+    art: null,
+  };
+  await shell.dispatch("mew:island-music", { now, pins: [], notice: null, pinning: false });
+  await expect(page.locator("#music-notice")).toHaveText(
+    "This player doesn't report skip availability.",
+  );
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
+  await page.clock.fastForward(500);
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect.poll(shell.calls).toContainEqual({
+    cmd: "screen_island",
+    args: { action: { type: "music_control", control: "next" } },
+  });
+  await shell.dispatch("mew:island-music", {
+    now,
+    pins: [],
+    notice: "Permission was revoked.",
+    pinning: false,
+  });
+  await expect(page.locator("#music-notice")).toHaveText("Permission was revoked.");
+  await shell.dispatch("mew:island-music", {
+    now: { ...now, skip_capabilities_reported: true, can_next: false, can_previous: false },
+    pins: [],
+    notice: null,
+    pinning: false,
+  });
+  await expect(page.locator("#music-notice")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  expect(shell.violations).toEqual([]);
+});
+
 test("Mac local overlays use Mac help text and Command shortcuts", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { __NEB_MAC_HOST__: true, __NEB_MAC_CARD_HOST__: true });

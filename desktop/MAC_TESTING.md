@@ -1,6 +1,32 @@
 # Mac manual testing guide
 
+Current app-control/media completion: [supported contracts, producer sweep and exact limits](../docs/MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
+
+## Current app-control and media acceptance
+
+1. Approve the released Ulysses Mac app (`com.ulyssesapp.mac`) for reading, then explicitly
+   enable editing. Use a disposable sheet. Test insertion, navigation, scrolling and named
+   clicks. Secure/web/preview/unknown controls, unsafe labels and stale windows must refuse.
+   Remove approval or change app/account/focus while work is pending; old work must stop.
+2. In an approved app's named focused native list, test Up/Down/Home/End/Page Up/Page Down.
+   Enter, Backspace, Tab, Left/Right, typing, command shortcuts and direct list-container clicks
+   must refuse. Unsupported subroles and unsafe/incomplete ancestors must also refuse.
+3. In Swinsian and VOX, load disposable audio and open Music. Test playing/paused state and
+   play/pause/next/previous. Change the source/track or quit/relaunch before dispatch; old
+   commands must refuse. Deny/revoke Automation and test an uncertain command: no retry or
+   redirect to another player. Source paths and track IDs must not appear in the UI.
+4. Verify “This player doesn't report skip availability.” for native command-only players.
+   A permission/error notice must take precedence. Browser players with observed capability
+   flags must disable unsupported buttons; QuickTime must keep next/previous unavailable.
+5. Leave only one native player running, then test two playing or multiple paused players.
+   Ambiguity must refuse; unrelated missing players must not be launched or prompt. A denied
+   provider is suspended until explicit panel reopen; healthy browser/provider behavior retains
+   the existing rules. Measure real player latency during owner acceptance.
+
+The unsupported producer decisions are in [the completion sweep](../docs/MAC_APP_MEDIA_COMPLETION.md).
+No test above asks you to weaken privacy or approve an unknown app for control.
 
 ## Final adapter acceptance cases
 
@@ -26,7 +52,7 @@ See [the media guide](../docs/MAC_MEDIA_PLAYERS.md) and
    opening Settings does not grant anything. Cancel the native approval once and verify no grant.
 2. With disposable content, approve a signed native app for screen questions. Verify foreground
    Ask, Circle/Clip and optional multi-window behavior; embedded web/secure/unknown windows refuse.
-3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer and FSNotes, opt in to editing and test a small insertion,
+3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses, opt in to editing and test a small insertion,
    navigation, scrolling and named click. Undo afterward. Unsupported controls must refuse.
 4. Remove the approval while an answer/input is pending. Verify old work stops. Repeat with pause,
    sign-out, focus/source changes and app restart/update; changed code requires reapproval.

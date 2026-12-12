@@ -1,4 +1,4 @@
-//! Native Spotify / Apple Music scripting dictionaries and exact foreground YouTube AX controls.
+//! Fixed public native-player dictionaries and exact foreground YouTube AX controls.
 //! Idle setup never starts osascript. Only the local island's explicit panel/control intent
 //! enables AppleEvents. Unknown or ambiguous browser/player evidence always refuses.
 use super::overlay;
@@ -50,7 +50,7 @@ impl Failure {
         Self::Timeout => "The music player took too long to respond.",
         Self::Ambiguous => "More than one player is available. Leave one playing to choose it.",
         Self::Changed => "The player or track changed. Try the control again.",
-        _ => "Play media in Spotify, Music, TV, VLC, QuickTime, a permitted website in a paired browser, or a normal Chrome/Brave YouTube watch page.",
+        _ => "Play media in Spotify, Music, TV, VLC, QuickTime, Cog, Swinsian, VOX, a permitted website in a paired browser, or a normal Chrome/Brave YouTube watch page.",
     }
     }
     fn native_read_notice(self) -> &'static str {
@@ -98,6 +98,8 @@ impl Track {
             "com.apple.Music" => "Apple Music",
             "com.apple.TV" => "Apple TV",
             "org.cogx.cog" if hashed_native_key(&self.track, "cog:") => "Cog",
+            "com.swinsian.Swinsian" if hashed_native_key(&self.track, "swinsian:") => "Swinsian",
+            "com.coppertino.Vox" if hashed_native_key(&self.track, "vox:") => "VOX",
             "org.videolan.vlc" if hashed_native_key(&self.track, "vlc:") => "VLC",
             "com.apple.QuickTimePlayerX" if hashed_native_key(&self.track, "quicktime:") => {
                 "QuickTime Player"
@@ -112,17 +114,23 @@ impl Track {
         now.playing = self.playing;
         now.can_next = true;
         now.can_previous = true;
+        // These public dictionaries define skip commands, not current enabled flags.
+        // Preserve useful commands while the panel clearly labels this limitation.
+        now.skip_capabilities_reported = Some(false);
         if self.app == "com.apple.QuickTimePlayerX" {
             now.can_next = false;
             now.can_previous = false;
+            now.skip_capabilities_reported = Some(true);
         }
         if let Some(browser) = &self.browser {
             now.can_next = browser.can_next;
             now.can_previous = browser.can_previous;
+            now.skip_capabilities_reported = Some(true);
         }
         if let Some((next, previous)) = companion::capabilities(self) {
             now.can_next = next;
             now.can_previous = previous;
+            now.skip_capabilities_reported = Some(true);
         }
         now.art = self.art.clone();
         Some(now)
@@ -134,6 +142,32 @@ fn hashed_native_key(key: &str, prefix: &str) -> bool {
             && hash
                 .bytes()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    })
+}
+/// AppKit's thread-safe running-application metadata sends no AppleEvents and cannot
+/// launch a player. This is only a polling optimization: JXA still checks PID/launch
+/// and source twice immediately before a control, including after an app relaunch.
+fn running_native_players() -> Result<Vec<&'static str>, Failure> {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    use objc2_foundation::NSString;
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let mut running = Vec::new();
+        for id in read_policy::NATIVE_IDS {
+            let identifier = NSString::from_str(id);
+            let applications: *mut AnyObject = msg_send![class!(NSRunningApplication),
+                runningApplicationsWithBundleIdentifier: &*identifier];
+            if applications.is_null() {
+                return Err(Failure::Unavailable);
+            }
+            let count: usize = msg_send![applications, count];
+            if count > 1 {
+                return Err(Failure::Ambiguous);
+            }
+            if count == 1 {
+                running.push(id);
+            }
+        }
+        Ok(running)
     })
 }
 #[derive(Deserialize)]
@@ -443,6 +477,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                 let reading = readers.refresh(
                     generation,
                     result,
+                    running_native_players,
                     |provider, deadline| {
                         runner
                             .run_before(&read_arguments(provider, previous.as_ref()), &valid, deadline)
@@ -809,12 +844,14 @@ mod tests {
         let now = track.view().unwrap();
         assert_eq!(now.player, Some("QuickTime Player"));
         assert!(!now.can_next && !now.can_previous);
+        assert_eq!(now.skip_capabilities_reported, Some(true));
         track.app = "org.videolan.vlc".into();
         assert!(track.view().is_none());
         track.track = format!("vlc:{}", "b".repeat(64));
         let now = track.view().unwrap();
         assert_eq!(now.player, Some("VLC"));
         assert!(now.can_next && now.can_previous);
+        assert_eq!(now.skip_capabilities_reported, Some(false));
         assert!(!hashed_native_key(
             "vlc:/Users/synthetic/private.mov",
             "vlc:"
@@ -825,8 +862,28 @@ mod tests {
         let now = track.view().unwrap();
         assert_eq!(now.player, Some("Cog"));
         assert!(now.can_next && now.can_previous);
+        assert_eq!(now.skip_capabilities_reported, Some(false));
         track.track = "cog:/Users/synthetic/private.flac".into();
         assert!(track.view().is_none());
+        for (app, prefix, player) in [
+            ("com.swinsian.Swinsian", "swinsian:", "Swinsian"),
+            ("com.coppertino.Vox", "vox:", "VOX"),
+        ] {
+            track.app = app.into();
+            assert!(track.view().is_none());
+            track.track = format!("{prefix}{}", "c".repeat(64));
+            let now = track.view().unwrap();
+            assert_eq!(now.player, Some(player));
+            assert!(now.can_next && now.can_previous);
+            assert_eq!(now.skip_capabilities_reported, Some(false));
+            for key in [
+                format!("{prefix}/Users/synthetic/private.flac"),
+                format!("{prefix}{}", "C".repeat(64)),
+            ] {
+                track.track = key;
+                assert!(track.view().is_none());
+            }
+        }
     }
     #[test]
     fn parses_actual_state_and_names_apple_music() {
@@ -838,6 +895,7 @@ mod tests {
         let now = parsed.view().unwrap();
         assert!(!now.playing);
         assert_eq!(now.player, Some("Apple Music"));
+        assert_eq!(now.skip_capabilities_reported, Some(false));
         assert_eq!(now.title, "Song Title");
         assert!(now.art.is_none());
         assert!(parse(br#"{"now":null}"#).unwrap().is_none());

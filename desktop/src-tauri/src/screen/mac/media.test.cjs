@@ -48,18 +48,26 @@ function fixture(players = [], onDiscover = () => {}) {
           return p.state;
         },
         currentTrack() {
+          if (p.entryError) throw { errorNumber: p.entryError };
           return {
             id: () => p.track,
             persistentID: () => p.track,
             name: () => p.title,
             artist: () => p.artist,
             director: () => p.artist,
+            location: () => p.source,
+            duration: () => p.duration,
             artworkUrl: () => {
               if (!p.artwork) throw Error("absent");
               return p.artwork;
             },
           };
         },
+        track: () => p.title,
+        artist: () => p.artist,
+        trackUrl: () => p.source,
+        uniqueID: () => p.track,
+        totalTime: () => p.duration,
         currentEntry() {
           if (p.entryError) throw { errorNumber: p.entryError };
           return {
@@ -542,4 +550,144 @@ test("Cog loaded audio entries support tracker formats and duration-unknown live
     assert.match(selected.track, /^cog:[a-f0-9]{64}$/);
     assert.ok(!JSON.stringify(selected).includes(source));
   }
+});
+
+const swinsian = () => ({
+  ...spotify(),
+  app: "com.swinsian.Swinsian",
+  source: "/Users/synthetic/Music/example.flac",
+  duration: 123,
+});
+const vox = () => ({ ...swinsian(), app: "com.coppertino.Vox", state: 1 });
+test("Swinsian and VOX use their inspected public read/control contracts without source output", () => {
+  for (const player of [swinsian, vox]) {
+    for (const paused of [false, true]) {
+      for (const control of ["play_pause", "next", "previous"]) {
+        const p = player();
+        if (paused) p.state = p.app === "com.coppertino.Vox" ? 0 : "paused";
+        const f = fixture([p]);
+        const selected = f.run("read").now;
+        assert.ok(selected);
+        assert.equal(selected.playing, !paused);
+        assert.match(selected.track, /^(swinsian|vox):[a-f0-9]{64}$/);
+        assert.ok(!JSON.stringify(selected).includes(p.source));
+        assert.ok(!JSON.stringify(selected).includes(p.track));
+        assert.equal(f.run("control", JSON.stringify(selected), control).now, null);
+        assert.deepEqual(f.commands, [[p.pid, control]]);
+      }
+    }
+  }
+});
+test("new native players reject malformed state, source, required identity, duration and labels", () => {
+  for (const player of [swinsian, vox]) {
+    for (const change of [
+      { state: "buffering" },
+      { state: false },
+      { state: null },
+      { source: "" },
+      { source: "http://example.test/song.flac" },
+      { source: "https://user:password@example.test/song" },
+      { source: "/Users/synthetic/../secret.flac" },
+      { source: "file:///Users/synthetic/%00secret.flac" },
+      { source: "file:///Users/synthetic/%ZZ.flac" },
+      { source: "screen://capture" },
+      { track: "" },
+      { track: null },
+      { track: 5 },
+      { track: "x".repeat(513) },
+      { track: "private\nidentity" },
+      { duration: -1 },
+      { duration: NaN },
+      { duration: Infinity },
+      { duration: null },
+      { duration: "123" },
+      { title: "" },
+      { title: null },
+      { title: "https://example.test/secret" },
+      { title: "HTTPS://example.test/secret" },
+      { title: "FILE:///Users/synthetic/secret.flac" },
+      { title: "/Users/synthetic/secret.flac" },
+      { artist: "/Volumes/private/artist" },
+    ]) {
+      const f = fixture([{ ...player(), ...change }]);
+      assert.ok(!f.run("read").now, JSON.stringify(change));
+      assert.deepEqual(f.commands, []);
+    }
+  }
+  assert.equal(fixture([{ ...swinsian(), state: "stopped" }]).run("read").now, null);
+  for (const state of ["playing", "paused", -1, 2, "1"])
+    assert.equal(fixture([{ ...vox(), state }]).run("read").error, "unavailable");
+});
+test("native loaded audio allows missing artists and duration-unknown streams", () => {
+  for (const player of [swinsian, vox]) {
+    for (const artist of [null, undefined, ""]) {
+      const p = { ...player(), source: "https://radio.example.test/live", duration: 0, artist };
+      const selected = fixture([p]).run("read").now;
+      assert.ok(selected);
+      assert.equal(selected.artist, "");
+      assert.ok(!JSON.stringify(selected).includes(p.source));
+    }
+  }
+});
+test("new native players revalidate process, track, metadata and playback before a single dispatch", () => {
+  for (const player of [swinsian, vox]) {
+    for (const change of [
+      { source: "/Users/synthetic/Music/changed.flac" },
+      { track: "changed" },
+      { title: "Changed" },
+      { artist: "Changed" },
+      { duration: 124 },
+      { pid: 99 },
+      { launch: "101" },
+      { state: player === vox ? 0 : "paused" },
+    ]) {
+      const p = player(),
+        f = fixture([p]);
+      const selected = f.run("read").now;
+      Object.assign(p, change);
+      assert.ok(f.run("control", JSON.stringify(selected), "next").error);
+      assert.deepEqual(f.commands, []);
+    }
+    const p = player();
+    let reads = 0,
+      armed = false;
+    const f = fixture([p], () => {
+      if (armed && ++reads === 3) p.source = "/Users/synthetic/Music/late.flac";
+    });
+    const selected = f.run("read").now;
+    armed = true;
+    assert.equal(f.run("control", JSON.stringify(selected), "play_pause").error, "changed");
+    assert.deepEqual(f.commands, []);
+  }
+});
+test("new native player denial, timeout, missing properties and uncertain mutation do not retry", () => {
+  for (const player of [swinsian, vox]) {
+    for (const code of [-1743, -1712, -1]) {
+      const p = player(),
+        f = fixture([p]);
+      const selected = f.run("read").now;
+      p.commandError = code;
+      assert.ok(f.run("control", JSON.stringify(selected), "next").error);
+      assert.deepEqual(f.commands, [[p.pid, "next"]]);
+      const unavailable = fixture([{ ...player(), error: code }]);
+      assert.ok(unavailable.run("read").error);
+      assert.deepEqual(unavailable.commands, []);
+    }
+    const p = player(),
+      f = fixture([p]);
+    const selected = f.run("read").now;
+    assert.equal(f.run("control", JSON.stringify(selected), "open").error, "unavailable");
+    assert.deepEqual(f.commands, []);
+  }
+  assert.ok(fixture([{ ...swinsian(), entryError: -1 }]).run("read").error);
+});
+test("fixed native JXA allowlist matches Rust provider dispatch", () => {
+  const rust = readFileSync(require("node:path").join(__dirname, "media_read.rs"), "utf8");
+  const ids = [
+    ...rust.match(/const NATIVE_IDS:[\s\S]+?= \[([\s\S]*?)\];/)[1].matchAll(/"([^"]+)"/g),
+  ].map((match) => match[1]);
+  const jsIds = [...script.match(/var ids = \[([\s\S]*?)\];/)[1].matchAll(/"([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(jsIds, ids);
 });

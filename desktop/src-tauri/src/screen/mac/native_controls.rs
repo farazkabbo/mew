@@ -79,7 +79,9 @@ impl Metadata {
             && self.subrole.is_none();
         let collection = self.name().is_some()
             && self.subrole.is_none()
-            && matches!(self.role.as_str(), "AXTable" | "AXOutline");
+            // AXList is the SDK's standard list role, including document sidebars. Like
+            // tables/outlines it receives selection navigation only, never activation.
+            && matches!(self.role.as_str(), "AXTable" | "AXOutline" | "AXList");
         match action {
             Action::Move(_) | Action::Scroll { .. } => true,
             Action::Text(value) => {
@@ -328,7 +330,7 @@ mod tests {
     use super::*;
     #[test]
     fn named_native_document_collections_allow_only_vertical_selection_navigation() {
-        for role in ["AXTable", "AXOutline"] {
+        for role in ["AXTable", "AXOutline", "AXList"] {
             let mut node = metadata(role);
             for key in [
                 PlainKey::Up,
@@ -356,21 +358,24 @@ mod tests {
                 assert!(!node.allows(&Action::Key(key), None), "{role} {key:?}");
             }
             assert!(!node.allows(&Action::Text("replacement".into()), None));
-            for shortcut in [Shortcut::ShiftTab, Shortcut::DocumentStart, Shortcut::Save] {
+            for shortcut in [
+                Shortcut::ShiftTab,
+                Shortcut::DocumentStart,
+                Shortcut::DocumentEnd,
+                Shortcut::Save,
+                Shortcut::Find,
+                Shortcut::AddressBar,
+                Shortcut::NewTab,
+                Shortcut::NewDocument,
+                Shortcut::Back,
+            ] {
                 assert!(!node.allows(&Action::Shortcut(shortcut), None));
             }
             assert!(!node.allows(&Action::Key(PlainKey::Down), Some("Other sections")));
             node.identifier = Some("RunCommand".into());
             assert!(!node.allows(&Action::Key(PlainKey::Down), None));
         }
-        for role in [
-            "AXRow",
-            "AXCell",
-            "AXList",
-            "AXBrowser",
-            "AXTabGroup",
-            "AXButton",
-        ] {
+        for role in ["AXRow", "AXCell", "AXBrowser", "AXTabGroup", "AXButton"] {
             let mut node = metadata(role);
             node.title = Some("Document sections".into());
             assert!(!node.allows(&Action::Key(PlainKey::Down), None), "{role}");
