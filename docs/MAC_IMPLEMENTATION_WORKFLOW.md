@@ -1,5 +1,7 @@
 # Completing Windows feature parity on Mac
 
+Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
+
 Current source attribution and app catalogue: [crop attribution](MAC_SOURCE_ATTRIBUTION.md) and [native apps](MAC_NATIVE_APPS.md).
 
 Current continuation: [automatic JetBrains editing and Finder navigation](MAC_AUTOMATIC_CONTROL.md)

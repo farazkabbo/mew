@@ -93,7 +93,6 @@ fn descendants(root: &ax::Owned, deadline: Instant) -> Option<Vec<ax::Owned>> {
 struct Snapshot {
     track: Track,
     button: Option<ax::Owned>,
-    position_sec: Option<u32>,
 }
 pub(super) fn retained_process_matches(
     previous: &Track,
@@ -205,26 +204,6 @@ fn snapshot(
         return None;
     }
     let nodes = descendants(&player, deadline)?;
-    let sliders: Vec<_> = nodes
-        .iter()
-        .filter(|n| {
-            label(n, deadline).as_deref() == Some("Seek slider")
-                && ax::attr(n.0, "AXRole", deadline)
-                    .and_then(|v| ax::string(v.0))
-                    .as_deref()
-                    == Some("AXSlider")
-        })
-        .collect();
-    let position_sec = if sliders.len() == 1 {
-        let number = |name| ax::attr(sliders[0].0, name, deadline).and_then(|v| numeric(v.0));
-        slider_seconds(
-            number("AXValue"),
-            number("AXMinValue"),
-            number("AXMaxValue"),
-        )
-    } else {
-        None
-    };
     let mut buttons: Vec<(String, ax::Owned)> = nodes
         .into_iter()
         .filter_map(|n| {
@@ -292,7 +271,6 @@ fn snapshot(
             }),
         },
         button,
-        position_sec,
     })
 }
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -308,60 +286,6 @@ unsafe extern "C" {
         encoding: u32,
         external: u8,
     ) -> *const c_void;
-}
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFGetTypeID(value: *const c_void) -> usize;
-    fn CFNumberGetTypeID() -> usize;
-    fn CFNumberGetValue(value: *const c_void, kind: isize, out: *mut c_void) -> bool;
-}
-fn numeric(value: *const c_void) -> Option<f64> {
-    let mut out = 0f64;
-    (unsafe {
-        CFGetTypeID(value) == CFNumberGetTypeID()
-            && CFNumberGetValue(value, 6, (&mut out as *mut f64).cast())
-    } && out.is_finite())
-    .then_some(out)
-}
-fn slider_seconds(value: Option<f64>, min: Option<f64>, max: Option<f64>) -> Option<u32> {
-    let (value, min, max) = (value?, min?, max?);
-    (value.is_finite()
-        && min == 0.
-        && max.is_finite()
-        && max > 0.
-        && max <= 86400.
-        && value >= min
-        && value <= max)
-        .then(|| value.floor() as u32)
-}
-/// Source/capture callers supply their own current-target authorization, independently of
-/// the music panel. No AX action, permission prompt or pixel read occurs here.
-pub(super) fn playback_for_target_main(
-    expected: &crate::screen::mac::pipeline::Target,
-    generation: u64,
-    deadline: Instant,
-    current: &dyn Fn() -> bool,
-) -> Option<super::PlaybackSnapshot> {
-    let sample = snapshot(generation, deadline, current, None, None)?;
-    let browser = sample.track.browser.as_ref()?;
-    (sample.track.pid == expected.process.pid
-        && sample.track.app == expected.process.bundle_id
-        && sample.track.launch == f64::from_bits(expected.process.launch_time_bits).to_string()
-        && browser.window == expected.window_id
-        && browser.bounds
-            == [
-                expected.quartz_points.x,
-                expected.quartz_points.y,
-                expected.quartz_points.width,
-                expected.quartz_points.height,
-            ]
-        && current())
-    .then_some(super::PlaybackSnapshot {
-        playing: sample.track.playing,
-        position_sec: sample.position_sec,
-        source_url: sample.track.track,
-        binding: None,
-    })
 }
 fn same_target(a: &Track, b: &Track) -> bool {
     a.app == b.app
@@ -523,24 +447,6 @@ pub(super) fn artwork(track: &Track, current: &dyn Fn() -> bool) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn seek_slider_requires_numeric_seconds_and_complete_bounded_range() {
-        assert_eq!(
-            slider_seconds(Some(754.9), Some(0.), Some(1200.)),
-            Some(754)
-        );
-        for (value, min, max) in [
-            (Some(-1.), Some(0.), Some(1200.)),
-            (Some(f64::NAN), Some(0.), Some(1200.)),
-            (Some(754.), None, Some(1200.)),
-            (Some(754.), Some(0.), None),
-            (Some(754.), Some(1.), Some(1200.)),
-            (Some(754.), Some(0.), Some(100.)),
-            (Some(754.), Some(0.), Some(86401.)),
-        ] {
-            assert_eq!(slider_seconds(value, min, max), None);
-        }
-    }
     #[test]
     fn artwork_rejects_external_hosts_schemes_credentials_and_paths() {
         let id = "0123456789abcdef0123456789abcdef01234567";

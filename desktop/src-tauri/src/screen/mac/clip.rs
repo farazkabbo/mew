@@ -47,7 +47,47 @@ struct Draft {
 #[derive(Default)]
 struct Clips {
     draft: Mutex<Option<Draft>>,
+    saving: Mutex<Option<PreviewIdentity>>,
     revision: AtomicU64,
+}
+struct PreviewIdentity {
+    nonce: String,
+    revision: u64,
+}
+impl Clips {
+    fn finish_save(&self, revision: u64) {
+        let mut saving = self.saving.lock().unwrap_or_else(|p| p.into_inner());
+        if saving
+            .as_ref()
+            .is_some_and(|identity| identity.revision == revision)
+        {
+            saving.take();
+        }
+    }
+    fn cancel_preview(&self, nonce: &str) -> Option<u64> {
+        let mut slot = self.draft.lock().unwrap_or_else(|p| p.into_inner());
+        let identity = if slot.is_some() {
+            let draft = super::super::clip_preview::take_matching(&mut slot, nonce, |d| &d.nonce)?;
+            PreviewIdentity {
+                nonce: draft.nonce.clone(),
+                revision: draft.revision,
+            }
+        } else {
+            let mut saving = self.saving.lock().unwrap_or_else(|p| p.into_inner());
+            super::super::clip_preview::take_matching(&mut saving, nonce, |identity| {
+                &identity.nonce
+            })?
+        };
+        self.revision
+            .compare_exchange(
+                identity.revision,
+                identity.revision + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .ok()
+            .map(|_| identity.revision + 1)
+    }
 }
 fn state(app: &AppHandle) -> Result<tauri::State<'_, Clips>, String> {
     app.try_state().ok_or_else(|| "Clips are not ready.".into())
@@ -69,17 +109,25 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
         .name("neb-clip-expiry".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_millis(250));
-            let expired = state(&app).ok().is_some_and(|s| {
+            let expired = state(&app).ok().and_then(|s| {
                 let mut draft = s.draft.lock().unwrap_or_else(|p| p.into_inner());
                 if draft.as_ref().is_some_and(|d| !live(&app, d)) {
-                    draft.take();
-                    true
+                    draft.take().map(|draft| {
+                        s.revision
+                            .compare_exchange(
+                                draft.revision,
+                                draft.revision + 1,
+                                Ordering::AcqRel,
+                                Ordering::Acquire,
+                            )
+                            .map_or(draft.revision, |_| draft.revision + 1)
+                    })
                 } else {
-                    false
+                    None
                 }
             });
-            if expired {
-                hide(&app);
+            if let Some(revision) = expired {
+                hide_for(&app, revision);
             }
         })
         .map_err(|_| "Couldn't start clip expiry.".to_owned())?;
@@ -110,16 +158,19 @@ fn frame_current(
     retained: Option<&capture_session::CircleGrant>,
 ) -> bool {
     match retained {
-        Some(grant) => capture_session::retained_current(app, frame, grant),
+        Some(grant) => capture_session::retained_metadata_current(app, frame, grant),
         None => {
             capture_session::is_current(app, frame)
-                || capture_session::is_stored_current(app, frame)
+                || capture_session::is_preview_current(app, frame)
         }
     }
 }
-fn hide(app: &AppHandle) {
+fn hide_for(app: &AppHandle, revision: u64) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if !state(&handle).is_ok_and(|s| s.revision.load(Ordering::Acquire) == revision) {
+            return;
+        }
         let _ = overlay::dispatch(
             &handle,
             Surface::Clip,
@@ -133,10 +184,13 @@ fn hide(app: &AppHandle) {
 }
 pub fn cancel_all(app: &AppHandle) {
     if let Ok(s) = state(app) {
-        s.revision.fetch_add(1, Ordering::AcqRel);
-        s.draft.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let mut draft = s.draft.lock().unwrap_or_else(|p| p.into_inner());
+        let revision = s.revision.fetch_add(1, Ordering::AcqRel) + 1;
+        draft.take();
+        s.saving.lock().unwrap_or_else(|p| p.into_inner()).take();
+        drop(draft);
+        hide_for(app, revision);
     }
-    hide(app);
 }
 pub fn from_ink(app: AppHandle) -> Result<(), String> {
     let (frame, _actions, ink) = super::annotate::prepare_save(&app)?;
@@ -219,10 +273,15 @@ fn prepare_preview(
     let s = state(app)?;
     let revision = s.revision.fetch_add(1, Ordering::AcqRel) + 1;
     let source = super::source_meta::read(app, &frame);
+    let event_nonce = nonce.clone();
     if !save_owner_current(app, owner) {
         return Err("The preview was cancelled.".into());
     }
-    *s.draft.lock().unwrap_or_else(|p| p.into_inner()) = Some(Draft {
+    let mut slot = s.draft.lock().unwrap_or_else(|p| p.into_inner());
+    if s.revision.load(Ordering::Acquire) != revision {
+        return Err("The preview was replaced.".into());
+    }
+    *slot = Some(Draft {
         source,
         frame,
         nonce,
@@ -237,6 +296,7 @@ fn prepare_preview(
         retained,
         preview_deadline: Some(Instant::now() + crate::screen::frame::FRAME_TTL),
     });
+    drop(slot);
     let handle = app.clone();
     app.run_on_main_thread(move || {
         if save_owner_current(&handle, owner)
@@ -247,7 +307,7 @@ fn prepare_preview(
                     &handle,
                     Surface::Clip,
                     "mew:clip-open",
-                    &serde_json::json!({}),
+                    &serde_json::json!({"nonce": event_nonce}),
                 );
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -372,25 +432,34 @@ pub fn serve(
 #[tauri::command]
 pub async fn screen_clip_save(
     window: WebviewWindow,
+    nonce: String,
     crop: [f32; 4],
     include_notes: bool,
     include_link: bool,
 ) -> Result<(), String> {
     overlay::require_surface(&window, Surface::Clip)?;
     let app = window.app_handle().clone();
-    let draft = state(&app)?
-        .draft
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take()
-        .ok_or("This preview has expired.")?;
-    hide(&app);
-    tauri::async_runtime::spawn_blocking(move || {
-        save(&app, draft, crop, include_notes, include_link)
+    let s = state(&app)?;
+    let draft = {
+        let mut slot = s.draft.lock().unwrap_or_else(|p| p.into_inner());
+        let draft = super::super::clip_preview::take_matching(&mut slot, &nonce, |d| &d.nonce)
+            .ok_or("This preview has expired or was replaced.")?;
+        *s.saving.lock().unwrap_or_else(|p| p.into_inner()) = Some(PreviewIdentity {
+            nonce: draft.nonce.clone(),
+            revision: draft.revision,
+        });
+        draft
+    };
+    let revision = draft.revision;
+    let worker_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        save(&worker_app, draft, crop, include_notes, include_link)
     })
     .await
-    .map_err(|_| "Couldn't save clip.".to_owned())?
-    .map(|_| ())
+    .map_err(|_| "Couldn't save clip.".to_owned());
+    s.finish_save(revision);
+    hide_for(&app, revision);
+    result?.map(|_| ())
 }
 fn save(
     app: &AppHandle,
@@ -399,7 +468,11 @@ fn save(
     include_notes: bool,
     _include_link: bool,
 ) -> Result<SavedEntry, String> {
-    let valid = || live(app, &draft);
+    let valid = || {
+        live(app, &draft)
+            && frame_current(app, &draft.frame, draft.retained.as_ref())
+            && live(app, &draft)
+    };
     if !valid() || service_call::credential_stamp(app).map_err(|e| e.to_string())? != draft.stamp {
         return Err("This preview has expired or the account changed.".into());
     }
@@ -538,12 +611,14 @@ fn save(
         clip_id: id,
         crop: crop_rect,
         scale,
+        source_app: super::source_meta::attributed_app(&head.source),
     })
 }
 
 #[derive(Clone)]
 pub struct SavedEntry {
     pub clip_id: String,
+    pub source_app: Option<String>,
     pub crop: [f32; 4],
     pub scale: f32,
 }
@@ -757,9 +832,14 @@ fn checked_crop(crop: [f32; 4], width: u32, height: u32) -> Option<(u32, u32, u3
     (r <= width && b <= height && r > l && b > t).then_some((l, t, r, b))
 }
 #[tauri::command]
-pub fn screen_clip_cancel(window: WebviewWindow) -> Result<(), String> {
+pub fn screen_clip_cancel(window: WebviewWindow, nonce: String) -> Result<(), String> {
     overlay::require_surface(&window, Surface::Clip)?;
-    cancel_all(window.app_handle());
+    let app = window.app_handle();
+    let s = state(app)?;
+    let revision = s
+        .cancel_preview(&nonce)
+        .ok_or("This preview has expired or was replaced.")?;
+    hide_for(app, revision);
     Ok(())
 }
 
@@ -787,7 +867,7 @@ pub fn save_capture_with_text(
             title: None,
             url: None,
             timestamp_sec: None,
-            captured_at: rfc3339(SystemTime::now()),
+            captured_at: rfc3339(frame.captured_at()),
         },
         ocr_text: text.chars().take(8000).collect(),
         entry: None,
@@ -939,6 +1019,30 @@ pub fn save_request(app: &AppHandle, words: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancel_during_save_revokes_only_the_displayed_inflight_preview() {
+        let clips = Clips::default();
+        clips.revision.store(1, Ordering::Release);
+        *clips.saving.lock().unwrap() = Some(PreviewIdentity {
+            nonce: "preview-a".into(),
+            revision: 1,
+        });
+        assert_eq!(clips.cancel_preview("preview-a"), Some(2));
+        assert_eq!(clips.revision.load(Ordering::Acquire), 2); // cancels worker A
+        clips.revision.store(3, Ordering::Release);
+        *clips.saving.lock().unwrap() = Some(PreviewIdentity {
+            nonce: "preview-b".into(),
+            revision: 3,
+        });
+        assert_eq!(clips.cancel_preview("preview-a"), None);
+        clips.finish_save(1); // late completion must not erase B's cancellation identity
+        assert_eq!(
+            clips.saving.lock().unwrap().as_ref().unwrap().nonce,
+            "preview-b"
+        );
+        assert_eq!(clips.cancel_preview("preview-b"), Some(4));
+        assert!(clips.saving.lock().unwrap().is_none());
+    }
     #[test]
     fn crop_rejects_untrusted_or_outside_coordinates() {
         assert_eq!(

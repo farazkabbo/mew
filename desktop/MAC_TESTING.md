@@ -26,7 +26,7 @@ See [the media guide](../docs/MAC_MEDIA_PLAYERS.md) and
    opening Settings does not grant anything. Cancel the native approval once and verify no grant.
 2. With disposable content, approve a signed native app for screen questions. Verify foreground
    Ask, Circle/Clip and optional multi-window behavior; embedded web/secure/unknown windows refuse.
-3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3 and iA Writer, opt in to editing and test a small insertion,
+3. In CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer and FSNotes, opt in to editing and test a small insertion,
    navigation, scrolling and named click. Undo afterward. Unsupported controls must refuse.
 4. Remove the approval while an answer/input is pending. Verify old work stops. Repeat with pause,
    sign-out, focus/source changes and app restart/update; changed code requires reapproval.
@@ -405,3 +405,13 @@ These are owner manual cases; automated fixtures do not establish OS acceptance.
 6. Deny Automation to one native music adapter while another is playing. Healthy native
    playback and browser discovery should remain available with the partial warning.
    Changed tracks and uncertain controls must never dispatch to another player.
+
+## Final attribution and replacement acceptance
+
+1. Explicitly approve signed FSNotes for reading, then opt in to controls. Test its ordinary native editor; web previews, secure/locked content and unknown controls must refuse. Remove approval or update the executable and verify pending actions stop.
+2. Pause two permitted browser videos at different whole seconds. Save primary and secondary crops separately, including a single-approved-window display capture. Each link must belong to its own document and stable player time. Mixed crops stay generic. Turn links off: no persisted URL/time, while Circle can still recognize verified video content.
+3. Navigate, change player/profile/account, revoke site/native permissions, or enter a call after opening a preview but before Save/Ask/read-question. Stale authority must refuse upload; missing optional playback alone may omit the timestamp. No replacement document or title may be attached.
+4. Change a browser title without navigation, or replace a native document in the same window. The saved source must use original captured evidence or omit ambiguous metadata. A delayed save keeps the original acquisition date. Background native crops remain app-only.
+5. Open preview A, start Save, then replace it with B. Old completion/error/timeout must not hide, reset, submit or cancel B. Repeat with Cancel, delayed ready replies and an account change. Confirm Save/Cancel applies only to the displayed nonce. The preview remains visible with Saving until native completion.
+6. Open a Clip while Circle/drawing exists. Clip may authorize only its existing-frame metadata/save checks; it must not extend Circle drawing/presentation or grant another capture.
+7. Move a saved secondary-window Circle entry to a notebook. Its remembered app destination must match that saved crop. Recipe saves retain app/date-only metadata. Notes/Quiz must not name one app for mixed whole-frame content.

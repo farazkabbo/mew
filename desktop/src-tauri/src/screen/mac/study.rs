@@ -506,12 +506,8 @@ fn run(app: &AppHandle, ticket: Ticket, work: Work) -> Result<(), String> {
                 return Err("I couldn't read any text to compare with your notes.".into());
             }
             // notes_check_body has NO image or geometry field. The JPEG is never passed here.
-            let body = notes_marks::notes_check_body(
-                &blocks,
-                meta.as_ref().and_then(|m| m.app.as_deref()),
-                all,
-                &super::source_meta::notes_source(app, f),
-            );
+            let (source_app, source) = super::source_meta::notes_source(app, f);
+            let body = notes_marks::notes_check_body(&blocks, source_app.as_deref(), all, &source);
             let bytes = send(
                 app,
                 ticket,
@@ -546,9 +542,11 @@ fn run(app: &AppHandle, ticket: Ticket, work: Work) -> Result<(), String> {
         }
         Work::Quiz => {
             let f = frame.as_ref().ok_or("No study capture.")?;
-            let provenance = super::source_meta::read(app, f);
+            let provenance = super::source_meta::read_full(app, f);
+            let mut source_meta = f.server_meta();
+            source_meta.app = super::source_meta::attributed_app(&provenance);
             let body = quiz::quiz_body(
-                meta.as_ref().unwrap(),
+                &source_meta,
                 provenance.title.as_deref(),
                 f.captured.jpeg.as_slice(),
             );

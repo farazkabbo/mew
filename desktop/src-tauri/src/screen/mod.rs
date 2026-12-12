@@ -105,6 +105,7 @@ pub mod circle;
 pub mod circle_answer;
 #[cfg(windows)]
 pub mod clip;
+mod clip_preview;
 #[cfg(windows)]
 pub mod coach;
 #[cfg(windows)]

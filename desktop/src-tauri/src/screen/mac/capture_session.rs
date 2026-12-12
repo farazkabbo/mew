@@ -17,7 +17,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc, Arc, Weak,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Manager};
 #[path = "capture_session_binding.rs"]
@@ -71,6 +71,8 @@ pub struct NativeFrame {
     playback: Option<super::media::PlaybackSnapshot>,
     browser_source: Option<super::browser_bridge::CapturedSource>,
     display_sources: Vec<(Target, super::browser_bridge::CapturedSource)>,
+    source_metadata: Vec<super::capture_provenance::SourceMetadata>,
+    captured_at: SystemTime,
     tutor_position: AtomicU32,
 }
 /// A lease is minted only while native Circle takes ownership of a fresh redacted frame.
@@ -136,6 +138,22 @@ pub fn frame_time_live(frame: &NativeFrame, grant: Option<&CircleGrant>, now: In
     grant.map_or(now < frame.expires_at(), |g| g.matches(frame))
 }
 pub fn retained_current(app: &AppHandle, frame: &NativeFrame, grant: &CircleGrant) -> bool {
+    retained_current_with(app, frame, grant, false)
+}
+/// Exact local Clip metadata/save use; never a presentation or new-capture grant.
+pub(crate) fn retained_metadata_current(
+    app: &AppHandle,
+    frame: &NativeFrame,
+    grant: &CircleGrant,
+) -> bool {
+    retained_current_with(app, frame, grant, true)
+}
+fn retained_current_with(
+    app: &AppHandle,
+    frame: &NativeFrame,
+    grant: &CircleGrant,
+    allow_clip: bool,
+) -> bool {
     if worker().is_err() {
         return false;
     }
@@ -168,7 +186,7 @@ pub fn retained_current(app: &AppHandle, frame: &NativeFrame, grant: &CircleGran
             return true;
         }
     }
-    retained_stored_current(app, owned.clone(), &current)
+    retained_stored_current(app, owned.clone(), &current, allow_clip)
         && frame.browser_source_current(app, true)
         && current()
 }
@@ -176,8 +194,17 @@ fn retained_stored_current(
     app: &AppHandle,
     owned: Arc<RetainedCircle>,
     current: &dyn Fn() -> bool,
+    allow_clip: bool,
 ) -> bool {
-    let frame = &owned.frame;
+    stored_frame_current(app, &owned.frame, Some(owned.clone()), current, allow_clip)
+}
+fn stored_frame_current(
+    app: &AppHandle,
+    frame: &NativeFrame,
+    owner: Option<Arc<RetainedCircle>>,
+    current: &dyn Fn() -> bool,
+    allow_clip: bool,
+) -> bool {
     if !current() {
         return false;
     }
@@ -204,30 +231,48 @@ fn retained_stored_current(
     } else {
         super::browser_mode::Mode::Unknown
     };
-    let mut request = owned.frame.request.clone();
+    let mut request = frame.request.clone();
     request.issued_at = Instant::now();
     if !background_sources_for(app, &request, true) {
         return false;
     }
-    let frame = owned.frame.clone();
-    let credential = owned.credential;
-    let live = owned.clone();
+    let credential = match owner.as_ref() {
+        Some(owner) => owner.credential,
+        None => match super::service_call::credential_stamp(app) {
+            Ok(stamp) => stamp,
+            Err(_) => return false,
+        },
+    };
+    let target = frame.target.clone();
+    let generation = frame.generation;
+    let displays = frame.displays.clone();
+    let expires_at = frame.expires_at();
     let result = on_main(app, move |app, deadline| {
-        let config = current_config(app, frame.generation)?;
-        if !live.alive.load(Ordering::Acquire)
+        let lease_live = || {
+            owner.as_ref().map_or(Instant::now() < expires_at, |owner| {
+                owner.alive.load(Ordering::Acquire)
+            })
+        };
+        let target_current = if allow_clip {
+            stored_metadata_target_current_main
+        } else {
+            stored_target_current_main
+        };
+        let config = current_config(app, generation)?;
+        if !lease_live()
             || super::service_call::credential_stamp(app).ok() != Some(credential)
-            || config.privacy.redaction != frame.request.rules
-            || config.privacy.pause_during_calls != frame.request.pause_during_calls
-            || !stored_target_current_main(app, &frame.target, frame.generation)
-            || target::displays().as_ref() != Some(&frame.displays)
+            || config.privacy.redaction != request.rules
+            || config.privacy.pause_during_calls != request.pause_during_calls
+            || !target_current(app, &target, generation)
+            || target::displays().as_ref() != Some(&displays)
         {
             return Ok(false);
         }
-        if let Some(expected) = frame.request.monitor.as_ref() {
+        if let Some(expected) = request.monitor.as_ref() {
             let fresh = monitor_snapshot(
                 app,
-                &frame.target,
-                &frame.displays,
+                &target,
+                &displays,
                 &config,
                 Some(&expected.approved),
                 deadline,
@@ -236,29 +281,26 @@ fn retained_stored_current(
                 return Ok(false);
             }
         }
-        let additional = super::native_support::window(app, &frame.target, deadline);
-        if app_policy::blocked_app(
-            &frame.target.process.bundle_id,
-            &config.privacy.blocked_apps,
-        )
-        .is_some()
+        let additional = super::native_support::window(app, &target, deadline);
+        if app_policy::blocked_app(&target.process.bundle_id, &config.privacy.blocked_apps)
+            .is_some()
             || !(additional.is_some()
-                || app_policy::is_capture_native(&frame.target.process.bundle_id)
+                || app_policy::is_capture_native(&target.process.bundle_id)
                 || browser && browser_mode == super::browser_mode::Mode::Normal)
         {
             return Ok(false);
         }
         // App-specific focused metadata remains inspectable while a local card owns the key
         // window. Unknown/protected fields and unknown browser modes refuse retained use.
-        if !binding::focused_window_matches(frame.target.process.pid, frame.target.quartz_points) {
+        if !binding::focused_window_matches(target.process.pid, target.quartz_points) {
             return Ok(false);
         }
         let focus = if let Some(grant) = &additional {
-            privacy::approved_focus(&frame.target.process, grant, true)
+            privacy::approved_focus(&target.process, grant, true)
         } else if companion {
-            privacy::companion_focus(&frame.target.process, true)
+            privacy::companion_focus(&target.process, true)
         } else {
-            privacy::retained_focus(&frame.target.process)
+            privacy::retained_focus(&target.process)
         };
         if focus.focus != crate::screen::privacy::Focus::Ordinary {
             return Ok(false);
@@ -266,11 +308,8 @@ fn retained_stored_current(
         if browser && browser_mode != super::browser_mode::Mode::Normal {
             return Ok(false);
         }
-        let valid = || {
-            live.alive.load(Ordering::Acquire)
-                && Instant::now() < deadline
-                && current_config(app, frame.generation).is_ok()
-        };
+        let valid =
+            || lease_live() && Instant::now() < deadline && current_config(app, generation).is_ok();
         if config.privacy.pause_during_calls
             && call_signals::sample(deadline, &valid).state
                 != call_signals::SignalState::KnownSignalsIdle
@@ -279,14 +318,41 @@ fn retained_stored_current(
         }
         Ok(valid()
             && additional.as_ref().is_none_or(|grant| {
-                super::native_support::still_current(app, grant, &frame.target, deadline)
+                super::native_support::still_current(app, grant, &target, deadline)
             })
-            && stored_target_current_main(app, &frame.target, frame.generation))
+            && target_current(app, &target, generation))
     })
     .unwrap_or(false);
     result && current()
 }
 impl NativeFrame {
+    pub(crate) fn captured_at(&self) -> SystemTime {
+        self.captured_at
+    }
+    pub(crate) fn owner_captured_at(&self, owner: &Target) -> SystemTime {
+        self.source_metadata
+            .iter()
+            .find(|m| m.target == *owner)
+            .map_or(self.captured_at, |m| m.captured_at)
+    }
+    pub(crate) fn owner_playback(&self, owner: &Target) -> Option<&super::media::PlaybackSnapshot> {
+        self.source_metadata
+            .iter()
+            .find(|m| m.target == *owner)
+            .and_then(|m| m.playback.as_ref())
+    }
+    pub(crate) fn primary_title(&self) -> Option<String> {
+        let title = self
+            .source_metadata
+            .iter()
+            .find(|m| m.target == self.target)?
+            .title
+            .as_ref()?;
+        std::str::from_utf8(title.as_slice())
+            .ok()
+            .map(str::to_owned)
+    }
+
     pub(crate) fn browser_source(&self) -> Option<&super::browser_bridge::CapturedSource> {
         self.browser_source.as_ref()
     }
@@ -360,33 +426,6 @@ impl NativeFrame {
     pub(crate) fn is_display_capture(&self) -> bool {
         self.request.monitor.is_some()
     }
-    pub(crate) fn has_multiple_sources(&self) -> bool {
-        self.request
-            .monitor
-            .as_ref()
-            .is_some_and(|m| m.approved.len() > 1)
-    }
-    pub fn player_position(&self) -> Option<u32> {
-        if self.has_multiple_sources() {
-            return None;
-        }
-        self.playback
-            .as_ref()
-            .and_then(|snapshot| snapshot.position_sec)
-    }
-    pub(crate) fn same_playback_source(&self, fresh: &super::media::PlaybackSnapshot) -> bool {
-        self.playback
-            .as_ref()
-            .is_some_and(|captured| captured.same_source(fresh))
-    }
-    pub fn media_source_url(&self) -> Option<&str> {
-        if self.has_multiple_sources() {
-            return None;
-        }
-        self.playback
-            .as_ref()
-            .map(|snapshot| snapshot.source_url.as_str())
-    }
     pub fn tutor_position(&self) -> Option<u32> {
         self.tutor_position.load(Ordering::Acquire).checked_sub(1)
     }
@@ -412,28 +451,40 @@ impl NativeFrame {
             right: w as i32,
             bottom: h as i32,
         };
+        let owner = if self.is_display_capture() {
+            self.crop_owner(crate::screen::privacy::redact::PixelRect {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            })
+        } else {
+            Some(&self.target)
+        };
         FrameMeta {
             kind: if self.request.monitor.is_some() {
                 TargetKind::Monitor
             } else {
                 TargetKind::Window
             },
-            app: if self.has_multiple_sources() {
-                None
-            } else {
-                app_policy::wire_name(&self.target.process.bundle_id).map(str::to_owned)
-            },
+            app: owner
+                .and_then(|owner| app_policy::wire_name(&owner.process.bundle_id))
+                .map(str::to_owned),
             bounds,
             monitor: bounds,
             dpi: 96,
             width,
             height,
             timings: Timings::default(),
-            video_playing: if self.has_multiple_sources() {
-                None
-            } else {
-                self.playback.as_ref().map(|snapshot| snapshot.playing)
-            },
+            video_playing: owner
+                .and_then(|owner| {
+                    self.owner_playback(owner).or_else(|| {
+                        (*owner == self.target)
+                            .then_some(self.playback.as_ref())
+                            .flatten()
+                    })
+                })
+                .map(|snapshot| snapshot.playing),
             window: None,
         }
     }
@@ -690,7 +741,13 @@ pub(crate) fn display_stored_target_current_main(
     source: &Target,
     generation: u64,
 ) -> bool {
-    display_source_current_main(app, primary, source, generation, stored_target_current_main)
+    display_source_current_main(
+        app,
+        primary,
+        source,
+        generation,
+        stored_metadata_target_current_main,
+    )
 }
 fn display_source_current_main(
     app: &AppHandle,
@@ -740,6 +797,12 @@ fn display_source_current_main(
 /// Already-captured-frame grant while the student types into the exact bundled Circle card.
 /// This never enters the pixel pipeline and cannot authorize a capture or another surface.
 pub fn is_stored_current(app: &AppHandle, frame: &NativeFrame) -> bool {
+    stored_current(app, frame, false)
+}
+pub(crate) fn is_preview_current(app: &AppHandle, frame: &NativeFrame) -> bool {
+    stored_current(app, frame, true)
+}
+fn stored_current(app: &AppHandle, frame: &NativeFrame, allow_clip: bool) -> bool {
     if worker().is_err()
         || Instant::now() >= frame.expires_at()
         || frame.target != frame.request.target
@@ -747,27 +810,41 @@ pub fn is_stored_current(app: &AppHandle, frame: &NativeFrame) -> bool {
     {
         return false;
     }
-    let target = frame.target.clone();
-    let displays = frame.displays.clone();
-    let generation = frame.generation;
-    let expires_at = frame.expires_at();
-    on_main(app, move |app, _| {
-        if Instant::now() >= expires_at
-            || !stored_target_current_main(app, &target, generation)
-            || target::displays().as_ref() != Some(&displays)
-        {
-            return Err("The stored Circle frame is no longer current.".into());
-        }
-        Ok(())
-    })
-    .is_ok()
-        && Instant::now() < expires_at
+    let current =
+        || Instant::now() < frame.expires_at() && current_config(app, frame.generation).is_ok();
+    current()
+        && frame.browser_source_current(app, true)
+        && stored_frame_current(app, frame, None, &current, allow_clip)
+        && frame.browser_source_current(app, true)
+        && current()
 }
 pub(crate) fn stored_target_current_main(
     app: &AppHandle,
     target: &Target,
     generation: u64,
 ) -> bool {
+    stored_target_main(app, target, generation, false)
+}
+pub(crate) fn stored_metadata_target_current_main(
+    app: &AppHandle,
+    target: &Target,
+    generation: u64,
+) -> bool {
+    stored_target_main(app, target, generation, true)
+}
+fn stored_focus_allowed(
+    surface: super::overlay::Surface,
+    drawing_keyboard: bool,
+    allow_clip: bool,
+) -> bool {
+    match surface {
+        super::overlay::Surface::Card => true,
+        super::overlay::Surface::Draw => drawing_keyboard,
+        super::overlay::Surface::Clip => allow_clip,
+        _ => false,
+    }
+}
+fn stored_target_main(app: &AppHandle, target: &Target, generation: u64, allow_clip: bool) -> bool {
     if unsafe { pthread_main_np() } == 0
         || current_config(app, generation).is_err()
         || !capture::permission_granted()
@@ -775,26 +852,30 @@ pub(crate) fn stored_target_current_main(
     {
         return false;
     }
-    let owns_focus = [super::overlay::Surface::Card, super::overlay::Surface::Draw]
-        .into_iter()
-        .any(|surface| {
-            if matches!(surface, super::overlay::Surface::Draw)
-                && !super::drawing::keyboard_active(app)
-            {
-                return false;
-            }
-            let Some(window) = app.get_webview_window(surface.label()) else {
-                return false;
-            };
-            if super::overlay::require_surface(&window, surface).is_err() {
-                return false;
-            }
-            let mut key = false;
-            super::panel::with_window(&window, |native| {
-                key = native.isKeyWindow() && native.isVisible();
-            });
-            key
+    let owns_focus = [
+        super::overlay::Surface::Card,
+        super::overlay::Surface::Draw,
+        super::overlay::Surface::Clip,
+    ]
+    .into_iter()
+    .any(|surface| {
+        let drawing_keyboard = !matches!(surface, super::overlay::Surface::Draw)
+            || super::drawing::keyboard_active(app);
+        if !stored_focus_allowed(surface, drawing_keyboard, allow_clip) {
+            return false;
+        }
+        let Some(window) = app.get_webview_window(surface.label()) else {
+            return false;
+        };
+        if super::overlay::require_surface(&window, surface).is_err() {
+            return false;
+        }
+        let mut key = false;
+        super::panel::with_window(&window, |native| {
+            key = native.isKeyWindow() && native.isVisible();
         });
+        key
+    });
     if !owns_focus {
         return false;
     }
@@ -1183,35 +1264,37 @@ pub fn capture_window(
     } else {
         Vec::new()
     };
-    let source_current = || {
-        display_sources.iter().all(|(owner, source)| {
-            super::browser_bridge::refresh_display_source(
-                app,
-                source,
-                &target,
-                owner,
-                generation,
-                super::browser_bridge::DisplaySourceUse::Capture,
-                request.issued_at + request.timeout,
-                &|| true,
-            )
-            .is_some()
-        }) && browser_source.as_ref().is_none_or(|source| {
-            super::browser_bridge::refresh_source_before(
-                app,
-                source,
-                &target,
-                generation,
-                false,
-                request.issued_at + request.timeout,
-            )
-            .is_some()
-        })
-    };
-    let before_playback = if multiple_sources {
-        None
-    } else {
-        playback_for_target(app, &target, generation)
+    let source_current = |source_id: Option<u32>| {
+        display_sources
+            .iter()
+            .filter(|(owner, _)| source_id.is_none_or(|id| id == owner.window_id))
+            .all(|(owner, source)| {
+                super::browser_bridge::refresh_display_source(
+                    app,
+                    source,
+                    &target,
+                    owner,
+                    generation,
+                    super::browser_bridge::DisplaySourceUse::Capture,
+                    request.issued_at + request.timeout,
+                    &|| true,
+                )
+                .is_some()
+            })
+            && browser_source
+                .as_ref()
+                .filter(|_| source_id.is_none_or(|id| id == target.window_id))
+                .is_none_or(|source| {
+                    super::browser_bridge::refresh_source_before(
+                        app,
+                        source,
+                        &target,
+                        generation,
+                        false,
+                        request.issued_at + request.timeout,
+                    )
+                    .is_some()
+                })
     };
     let indicator = Indicator::begin(
         request
@@ -1230,8 +1313,71 @@ pub fn capture_window(
             .is_ok()
         })
         .map_err(|_| "The capture indicator was not presented in time.")?;
+    let mut source_metadata = Vec::new();
+    let mut captured_at = SystemTime::now();
+    let mut metadata_budget = Duration::from_secs(3);
+    let mut sample_source = |owner: &Target| {
+        let started = Instant::now();
+        let deadline = (started + metadata_budget.min(Duration::from_millis(750)))
+            .min(request.issued_at + request.timeout);
+        let source = if *owner == target {
+            browser_source.as_ref()
+        } else {
+            display_sources
+                .iter()
+                .find(|(t, _)| t == owner)
+                .map(|(_, s)| s)
+        };
+        let playback = source.and_then(|source| {
+            super::browser_bridge::captured_playback(
+                app, source, &target, owner, generation, false, deadline,
+            )
+        });
+        let title = if *owner == target {
+            super::source_meta::capture_primary_title(app, owner, generation, deadline)
+        } else {
+            None
+        };
+        metadata_budget = metadata_budget.saturating_sub(started.elapsed());
+        (playback, title)
+    };
+    let mut acquire = |owner: &Target, guard: &mut dyn FnMut() -> bool| {
+        if !guard() {
+            return Err(capture::Error::Cancelled);
+        }
+        let before = sample_source(owner);
+        if !guard() {
+            return Err(capture::Error::Cancelled);
+        }
+        let source_captured_at = SystemTime::now();
+        if *owner == target {
+            captured_at = source_captured_at;
+        }
+        let pixels = capture::capture(
+            capture::Target::Window {
+                id: owner.window_id,
+                pid: owner.process.pid,
+                bounds: owner.quartz_points,
+            },
+            guard,
+        )?;
+        let after = sample_source(owner);
+        if !guard() {
+            return Err(capture::Error::Cancelled);
+        }
+        source_metadata.push(super::capture_provenance::SourceMetadata {
+            target: owner.clone(),
+            captured_at: source_captured_at,
+            playback: super::capture_provenance::stable_playback(before.0, after.0),
+            title: super::capture_provenance::stable_title(before.1, after.1),
+        });
+        Ok(pixels)
+    };
+    let mut service = super::capture_provenance::ObservedService {
+        acquire: &mut acquire,
+    };
     let captured = pipeline::run(
-        &mut pipeline::NativeService,
+        &mut service,
         &request,
         &runtime.generation,
         &mut |r, stage| {
@@ -1239,12 +1385,12 @@ pub fn capture_window(
                 pipeline::Checkpoint::DuringSourceCapture(id) => Some(id),
                 _ => None,
             };
-            if !source_current() {
+            if !source_current(source_id) {
                 return Err(pipeline::Error::PolicyUnavailable);
             }
             let proof = sample_at(app, r, &displays, Some(check), source_id)
                 .map_err(|_| pipeline::Error::PolicyUnavailable)?;
-            if !source_current() {
+            if !source_current(source_id) {
                 return Err(pipeline::Error::PolicyUnavailable);
             }
             Ok(proof)
@@ -1255,12 +1401,11 @@ pub fn capture_window(
     if content_stamp() != input_stamp {
         return Err("The screen content changed during capture.".into());
     }
-    let playback = before_playback.and_then(|before| {
-        playback_for_target(app, &target, generation)
-            .filter(|after| before.same_source(after))
-            .map(|_| before)
-    });
-    if content_stamp() != input_stamp || !source_current() {
+    let playback = source_metadata
+        .iter()
+        .find(|m| m.target == target)
+        .and_then(|m| m.playback.clone());
+    if content_stamp() != input_stamp || !source_current(None) {
         return Err(
             "The screen content or browser document changed during capture metadata checks.".into(),
         );
@@ -1275,35 +1420,10 @@ pub fn capture_window(
         playback,
         browser_source,
         display_sources,
+        source_metadata,
+        captured_at,
         tutor_position: AtomicU32::new(0),
     })
-}
-
-fn playback_for_target(
-    app: &AppHandle,
-    target: &Target,
-    generation: u64,
-) -> Option<super::media::PlaybackSnapshot> {
-    if let Some(playback) = super::browser_bridge::playback(app, target, generation, false) {
-        return Some(playback);
-    }
-    let handle = app.clone();
-    let target = target.clone();
-    let (tx, rx) = mpsc::sync_channel(1);
-    let deadline = Instant::now() + Duration::from_millis(450);
-    app.run_on_main_thread(move || {
-        let current =
-            || Instant::now() < deadline && target_is_current_main(&handle, &target, generation);
-        if current() {
-            let result =
-                super::media::playback_for_target_main(&target, generation, deadline, &current);
-            if current() {
-                let _ = tx.send(result);
-            }
-        }
-    })
-    .ok()?;
-    rx.recv_timeout(Duration::from_millis(500)).ok().flatten()
 }
 
 /// Call from a worker immediately before transport, persistence, or drawing a delayed result.
@@ -1384,6 +1504,25 @@ pub fn is_target_current(app: &AppHandle, target: &Target, generation: u64) -> b
 mod tests {
     use super::super::privacy::ProcessIdentity;
     use super::*;
+    #[test]
+    fn clip_focus_is_metadata_only_and_never_extends_circle_presentation() {
+        use super::super::overlay::Surface;
+        assert!(!stored_focus_allowed(Surface::Clip, true, false));
+        assert!(stored_focus_allowed(Surface::Clip, true, true));
+        for mode in [false, true] {
+            assert!(stored_focus_allowed(Surface::Card, false, mode));
+            assert!(!stored_focus_allowed(Surface::Draw, false, mode));
+            assert!(stored_focus_allowed(Surface::Draw, true, mode));
+            for surface in [
+                Surface::Ink,
+                Surface::Quiz,
+                Surface::Notes,
+                Surface::Pointer,
+            ] {
+                assert!(!stored_focus_allowed(surface, true, mode));
+            }
+        }
+    }
     fn target() -> Target {
         Target {
             window_id: 99,
@@ -1433,6 +1572,8 @@ mod tests {
             playback: None,
             browser_source: None,
             display_sources: vec![],
+            source_metadata: vec![],
+            captured_at: SystemTime::UNIX_EPOCH + Duration::from_secs(100),
             tutor_position: AtomicU32::new(0),
         })
     }
@@ -1476,13 +1617,60 @@ mod tests {
         }
     }
     #[test]
+    fn capture_time_and_native_title_belong_to_the_original_source() {
+        let mut frame = display_crop_fixture();
+        let original = frame.target.clone();
+        let original_time = SystemTime::UNIX_EPOCH + Duration::from_secs(200);
+        frame
+            .source_metadata
+            .push(super::super::capture_provenance::SourceMetadata {
+                target: original.clone(),
+                captured_at: original_time,
+                playback: None,
+                title: Some(crate::screen::secret::SecretBytes::from_vec(
+                    b"Original document".to_vec(),
+                )),
+            });
+        assert_eq!(frame.owner_captured_at(&original), original_time);
+        assert_eq!(frame.primary_title().as_deref(), Some("Original document"));
+        // Moving to another native target cannot retarget the captured title or date.
+        frame.target.window_id += 1;
+        assert_eq!(frame.primary_title(), None);
+        assert_eq!(frame.owner_captured_at(&frame.target), frame.captured_at());
+        assert_eq!(frame.owner_captured_at(&original), original_time);
+    }
+    #[test]
+    fn full_display_metadata_requires_a_single_pixel_owner() {
+        let mut frame = display_crop_fixture();
+        assert_eq!(frame.server_meta().app, None); // black surrounding pixels
+        frame.target.quartz_points = frame.captured.metadata.quartz_points;
+        frame.request.target = frame.target.clone();
+        let monitor = frame.request.monitor.as_mut().unwrap();
+        monitor.windows[0].bounds = frame.target.quartz_points;
+        monitor.approved[0] = frame.target.clone();
+        assert_eq!(frame.server_meta().app.as_deref(), Some("textedit.exe"));
+        monitor_unapproved_occluder(&mut frame);
+        assert_eq!(frame.server_meta().app, None);
+    }
+    fn monitor_unapproved_occluder(frame: &mut NativeFrame) {
+        frame.request.monitor.as_mut().unwrap().windows.insert(
+            0,
+            pipeline::VisibleWindow {
+                id: 999,
+                pid: 999,
+                bounds: Rect::new(-9., 1., 1., 1.).unwrap(),
+                layer: 1,
+            },
+        );
+    }
+    #[test]
     fn one_source_monitor_stays_display_capture_with_monitor_local_crop_coordinates() {
         let window = retained_fixture(Instant::now());
         assert!(!window.is_display_capture());
         assert!(window.crop_owner(crop(0, 0, 1, 1)).is_none());
         let frame = display_crop_fixture();
         assert!(frame.is_display_capture());
-        assert!(!frame.has_multiple_sources());
+        assert_eq!(frame.request.monitor.as_ref().unwrap().approved.len(), 1);
         // Retina captured-image pixels, offset from monitor origin, not window-local
         // coordinates or the smaller JPEG's encoded dimensions.
         assert_eq!(frame.crop_owner(crop(8, 2, 16, 6)), Some(&frame.target));
@@ -1521,7 +1709,7 @@ mod tests {
             },
         ];
         assert!(frame.is_display_capture());
-        assert!(frame.has_multiple_sources());
+        assert_eq!(frame.request.monitor.as_ref().unwrap().approved.len(), 2);
         assert_eq!(frame.crop_owner(crop(8, 0, 16, 8)), Some(&frame.target));
         assert_eq!(frame.crop_owner(crop(0, 0, 2, 8)), Some(&other));
         assert!(frame.crop_owner(crop(6, 0, 10, 8)).is_none());

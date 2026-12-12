@@ -59,11 +59,19 @@ let crop: Rect | null = null;
 let deadline = 0;
 let countdown = 0;
 let busy = false;
+let generation = 0;
+let activeNonce: string | null = null;
 
-async function load(): Promise<void> {
+async function load(detail?: unknown): Promise<void> {
   reset();
+  const opening = z.object({ nonce: z.string().min(1).max(128) }).safeParse(detail);
+  activeNonce = opening.success ? opening.data.nonce : null;
+  const requestGeneration = generation;
   const parsed = PreviewInfo.safeParse(await invoke("screen_clip_ready").catch(() => null));
-  if (!parsed.success || !image || !svg) return;
+  if (requestGeneration !== generation || !parsed.success || !image || !svg) return;
+  const returnedNonce = parsed.data.imageUrl.split("/").at(-2) ?? null;
+  if (activeNonce !== null && activeNonce !== returnedNonce) return;
+  activeNonce = returnedNonce;
   info = parsed.data;
   crop = info.crop;
   const [w, h] = info.frame;
@@ -78,6 +86,8 @@ async function load(): Promise<void> {
 }
 
 function reset(): void {
+  generation += 1;
+  activeNonce = null;
   info = null;
   crop = null;
   busy = false;
@@ -209,17 +219,20 @@ svg?.addEventListener("pointerup", () => {
 });
 
 async function save(): Promise<void> {
-  if (!crop || busy) return;
+  if (!crop || !activeNonce || busy) return;
   busy = true;
+  const saveGeneration = generation;
   render();
   if (status) status.textContent = "Saving…";
   try {
     await invoke("screen_clip_save", {
+      nonce: activeNonce,
       crop,
       includeNotes: notesToggle?.checked ?? true,
       includeLink: (linkToggle?.checked ?? false) && !linkToggle?.disabled,
     });
   } catch (error) {
+    if (saveGeneration !== generation) return;
     busy = false;
     if (status) status.textContent = typeof error === "string" ? error : "Couldn't save the clip.";
     render();
@@ -227,7 +240,7 @@ async function save(): Promise<void> {
 }
 
 function cancel(): void {
-  void invoke("screen_clip_cancel").catch(() => undefined);
+  if (activeNonce) void invoke("screen_clip_cancel", { nonce: activeNonce }).catch(() => undefined);
   reset();
 }
 
@@ -248,5 +261,5 @@ window.addEventListener("dragstart", (event) => {
   event.preventDefault();
 });
 
-on("mew:clip-open", () => void load());
+on("mew:clip-open", (detail) => void load(detail));
 on("mew:clip-reset", reset);

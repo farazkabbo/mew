@@ -1,5 +1,7 @@
 # neb build status (master plan, 2026-12-05)
 
+Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
+
 Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
 
 Current Mac adapter closeout: [supported paths, verification and boundaries](MAC_ADAPTER_CLOSEOUT.md).

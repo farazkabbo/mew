@@ -9,6 +9,14 @@ pub(crate) struct CapturedSource {
     pub(super) generation: u64,
 }
 impl CapturedSource {
+    /// A later title from the same document is still not the captured title.
+    pub(crate) fn captured_title(&self, fresh: &wire::Window) -> Option<String> {
+        (!fresh.incognito
+            && same_source(&self.binding.window, fresh)
+            && self.binding.window.tab.title == fresh.tab.title)
+            .then(|| self.binding.window.tab.title.clone())
+    }
+
     pub(super) fn matches(
         &self,
         target: &Target,
@@ -182,6 +190,18 @@ mod tests {
             browser_identifier: source.binding.target.process.bundle_id.clone(),
             trusted: true,
         }
+    }
+    #[test]
+    fn captured_title_refuses_new_subjects_without_navigation() {
+        let source = captured();
+        let fresh = source.binding.window.clone();
+        assert_eq!(source.captured_title(&fresh), Some(fresh.tab.title.clone()));
+        let mut changed = fresh.clone();
+        changed.tab.title = "New private notification".into();
+        assert!(source.captured_title(&changed).is_none());
+        let mut private = fresh;
+        private.incognito = true;
+        assert!(source.captured_title(&private).is_none());
     }
     #[test]
     fn retained_document_a_cannot_take_provenance_from_fresh_mutable_binding_b() {

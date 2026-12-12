@@ -206,6 +206,7 @@ test("the clip preview shows the picture from mewclip:// and saves only the crop
   await page.getByRole("button", { name: "Save" }).click();
   const save = (await shell.calls()).find((c) => c.cmd === "screen_clip_save");
   expect(save?.args).toEqual({
+    nonce: "0123456789abcdef0123456789abcdef",
     crop: [100, 100, 600, 300],
     includeNotes: false,
     includeLink: true,
@@ -237,6 +238,105 @@ test("a display preview requests a verified crop link without claiming a foregro
   const save = (await shell.calls()).find((c) => c.cmd === "screen_clip_save");
   expect(save?.args).toMatchObject({ includeLink: true });
   expect(shell.violations).toEqual([]);
+});
+
+test("an older clip save failure cannot change a replacement preview", async ({ page }) => {
+  const preview = {
+    imageUrl: "http://mewclip.localhost/0123456789abcdef0123456789abcdef/frame.jpg",
+    frame: [1600, 900],
+    crop: [100, 100, 600, 300],
+    strokes: [],
+    cards: [],
+    source: { app: "display.exe", title: null, link: null, includeLink: true },
+    place: null,
+    expiresInMs: 60_000,
+  };
+  const shell = await openShellPage(page, "clip-preview.html", { screen_clip_ready: preview });
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI__: { core: { invoke: (cmd: string, args: unknown) => Promise<unknown> } };
+      rejectOldSave: (reason: string) => void;
+    };
+    const original = host.__TAURI__.core.invoke;
+    let saves = 0;
+    host.__TAURI__.core.invoke = (cmd, args) => {
+      if (cmd !== "screen_clip_save") return original(cmd, args);
+      saves += 1;
+      return new Promise((_resolve, reject) => {
+        if (saves === 1) host.rejectOldSave = reject;
+      });
+    };
+  });
+  await shell.dispatch("mew:clip-open", {});
+  await expect(page.locator("#save")).toBeEnabled();
+  await page.locator("#save").click();
+  await expect(page.locator("#status")).toHaveText("Saving…");
+  await shell.dispatch("mew:clip-open", {});
+  await expect(page.locator("#save")).toBeEnabled();
+  await page.locator("#save").click();
+  await page.evaluate(() =>
+    (window as unknown as { rejectOldSave: (reason: string) => void }).rejectOldSave(
+      "The old preview was replaced.",
+    ),
+  );
+  await expect(page.locator("#status")).toHaveText("Saving…");
+  await expect(page.locator("#save")).toBeDisabled();
+  expect(shell.violations).toEqual([]);
+});
+
+test("a cancelled clip cannot reappear from a late ready reply", async ({ page }) => {
+  const shell = await openShellPage(page, "clip-preview.html");
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI__: { core: { invoke: (cmd: string, args: unknown) => Promise<unknown> } };
+      finishReady: (value: unknown) => void;
+    };
+    const original = host.__TAURI__.core.invoke;
+    host.__TAURI__.core.invoke = (cmd, args) =>
+      cmd === "screen_clip_ready"
+        ? new Promise((resolve) => {
+            host.finishReady = resolve;
+          })
+        : original(cmd, args);
+  });
+  await shell.dispatch("mew:clip-open", {});
+  await shell.dispatch("mew:clip-reset", {});
+  await page.evaluate(() =>
+    (window as unknown as { finishReady: (value: unknown) => void }).finishReady({
+      imageUrl: "http://mewclip.localhost/0123456789abcdef0123456789abcdef/frame.jpg",
+      frame: [100, 100],
+      crop: [0, 0, 100, 100],
+      strokes: [],
+      cards: [],
+      source: { app: "display.exe", title: null, link: null, includeLink: true },
+      place: null,
+      expiresInMs: 60_000,
+    }),
+  );
+  await expect(page.locator("#frame")).not.toHaveAttribute("src", /mewclip/);
+  await expect(page.locator("#source")).toHaveText("");
+});
+
+test("a replacement ready reply cannot change the displayed preview identity", async ({ page }) => {
+  const shownNonce = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const shell = await openShellPage(page, "clip-preview.html", {
+    screen_clip_ready: {
+      imageUrl: "http://mewclip.localhost/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/frame.jpg",
+      frame: [100, 100],
+      crop: [0, 0, 100, 100],
+      strokes: [],
+      cards: [],
+      source: { app: "display.exe", title: null, link: null, includeLink: true },
+      place: null,
+      expiresInMs: 60_000,
+    },
+  });
+  await shell.dispatch("mew:clip-open", { nonce: shownNonce });
+  await expect(page.locator("#frame")).not.toHaveAttribute("src", /mewclip/);
+  await page.locator("#cancel").click();
+  const cancel = (await shell.calls()).find((call) => call.cmd === "screen_clip_cancel");
+  expect(cancel?.args).toEqual({ nonce: shownNonce });
+  expect((await shell.calls()).some((call) => call.cmd === "screen_clip_save")).toBe(false);
 });
 
 test("the clip preview refuses an image from anywhere but mewclip://", async ({ page }) => {

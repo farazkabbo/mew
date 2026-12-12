@@ -213,6 +213,7 @@ pub fn wire_name(bundle: &str) -> Option<&'static str> {
         "com.bean-osx.bean" => Some("bean.exe"),
         "com.literatureandlatte.scrivener3" => Some("scrivener.exe"),
         "pro.writer.mac" => Some("iawriter.exe"),
+        "co.fluder.fsnotes" => Some("fsnotes.exe"),
         "com.apple.finder" => Some("explorer.exe"),
         "com.microsoft.vscode" => Some("code.exe"),
         "com.microsoft.vscodeinsiders" => Some("code-insiders.exe"),
@@ -276,6 +277,7 @@ mod tests {
             ("com.bean-osx.Bean", "bean.exe"),
             ("com.literatureandlatte.scrivener3", "scrivener.exe"),
             ("pro.writer.mac", "iawriter.exe"),
+            ("co.fluder.FSNotes", "fsnotes.exe"),
         ] {
             assert_eq!(wire_name(bundle), Some(label));
             assert_eq!(classify_app(bundle), AppClass::Unknown);

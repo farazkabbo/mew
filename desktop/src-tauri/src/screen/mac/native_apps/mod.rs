@@ -182,6 +182,10 @@ fn control_supported(bundle: &str) -> bool {
             | "com.bean-osx.Bean"
             | "com.literatureandlatte.scrivener3"
             | "pro.writer.mac"
+            // Released preferences identity and native NSTextView editor:
+            // github.com/glushchenko/fsnotes/wiki/Advanced-settings
+            // github.com/glushchenko/fsnotes/blob/master/FSNotes/View/EditTextView.swift
+            | "co.fluder.FSNotes"
     )
 }
 fn eligible(bundle: &str) -> bool {
@@ -411,6 +415,21 @@ pub fn mac_native_apps(window: tauri::Webview, request: Request) -> Result<View,
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fsnotes_control_is_exact_and_does_not_authorize_helpers_or_other_platforms() {
+        assert!(super::eligible("co.fluder.FSNotes"));
+        assert!(super::control_supported("co.fluder.FSNotes"));
+        for id in [
+            "co.fluder.FSNotes.helper",
+            "co.fluder.FSNotes-ios",
+            "co.fluder.fsnotes",
+            "co.fluder.FSNotes.fake",
+            "org.example.FSNotes",
+        ] {
+            assert!(!super::control_supported(id));
+        }
+    }
+
     use super::*;
     #[test]
     fn ia_writer_has_exact_document_producer_identity() {

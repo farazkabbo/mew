@@ -20,6 +20,9 @@ pub struct Bridge {
     pub server: Arc<broker::Server>,
     bindings: Mutex<Vec<Binding>>,
 }
+#[path = "browser_playback.rs"]
+mod captured_media;
+pub(crate) use captured_media::captured_playback;
 #[path = "browser_source.rs"]
 mod source;
 pub(crate) use source::{capture_source, refresh_source, refresh_source_before, CapturedSource};
@@ -71,7 +74,7 @@ fn on_main(
                 })
                 && (capture_session::target_is_current_main(&handle, &expected, generation)
                     || retained
-                        && capture_session::stored_target_current_main(
+                        && capture_session::stored_metadata_target_current_main(
                             &handle, &expected, generation,
                         ));
             let _ = tx.send(valid);
@@ -743,61 +746,4 @@ pub fn mac_browser_companion(
     Ok(
         serde_json::json!({ "pending": bridge.server.pending(), "connections": bridge.server.status(), "pairings": bridge.server.pairings(), "safari": bridge.server.safari_status() }),
     )
-}
-
-/// Optional website playback metadata for an already authorized capture target. The panel's
-/// media permission is not reused as capture authority, and provider content stays unchanged.
-pub(crate) fn playback(
-    app: &AppHandle,
-    expected: &Target,
-    generation: u64,
-    retained: bool,
-) -> Option<super::media::PlaybackSnapshot> {
-    let window = probe(app, expected, generation, retained)?;
-    let connection = bound_connection(app, expected)?;
-    let bridge = app.try_state::<Bridge>()?;
-    let response = bridge
-        .server
-        .request(
-            &connection,
-            generation,
-            wire::Operation::Media,
-            broker::Target {
-                window_id: Some(window.id),
-                tab_id: Some(window.tab.id),
-                document_id: Some(window.tab.document_id.clone()),
-                ..Default::default()
-            },
-        )
-        .ok()?;
-    if response.status != wire::Status::Ok {
-        return None;
-    }
-    let returned = response.window?;
-    if !on_main(
-        app,
-        expected,
-        generation,
-        retained,
-        Some(returned.clone()),
-        Instant::now() + Duration::from_millis(450),
-    ) {
-        return None;
-    }
-    if !bounds_match(&returned, expected.quartz_points) || returned.tab.url != window.tab.url {
-        return None;
-    }
-    let media = response.media?;
-    Some(super::media::PlaybackSnapshot {
-        playing: media.playing,
-        position_sec: Some(media.position_sec.floor() as u32),
-        source_url: crate::screen::source::sanitize_url(&returned.tab.url)?.to_string(),
-        binding: Some(super::media::PlaybackBinding {
-            connection,
-            window: returned.id,
-            tab: returned.tab.id,
-            document: returned.tab.document_id,
-            media: media.id,
-        }),
-    })
 }

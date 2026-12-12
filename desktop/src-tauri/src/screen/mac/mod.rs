@@ -8,6 +8,7 @@ pub mod browser_bridge;
 pub mod browser_mode;
 pub mod call_signals;
 pub mod capture;
+mod capture_provenance;
 pub mod capture_session;
 pub mod chores;
 pub mod circle;

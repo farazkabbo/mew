@@ -173,32 +173,16 @@ impl Service for NativeService {
         monitor: Option<&Monitor>,
         guard: &mut dyn FnMut(&Target) -> bool,
     ) -> Result<Pixels, capture::Error> {
-        if let Some(monitor) = monitor {
-            return display_composite::capture(
-                target,
-                monitor,
-                &monitor.approved,
-                guard,
-                |source, guard| {
-                    capture::capture(
-                        capture::Target::Window {
-                            id: source.window_id,
-                            pid: source.process.pid,
-                            bounds: source.quartz_points,
-                        },
-                        guard,
-                    )
+        capture_with(target, monitor, guard, |source, current| {
+            capture::capture(
+                capture::Target::Window {
+                    id: source.window_id,
+                    pid: source.process.pid,
+                    bounds: source.quartz_points,
                 },
-            );
-        }
-        capture::capture(
-            capture::Target::Window {
-                id: target.window_id,
-                pid: target.process.pid,
-                bounds: target.quartz_points,
-            },
-            &mut || guard(target),
-        )
+                current,
+            )
+        })
     }
 
     fn recognize(&mut self, pixels: &Pixels) -> Result<Vec<OcrLine>, capture::Error> {
@@ -206,6 +190,21 @@ impl Service for NativeService {
     }
     fn encode(&mut self, redacted: &Pixels) -> Result<SecretBytes, capture::Error> {
         capture::encode_jpeg(redacted, 0.8)
+    }
+}
+
+/// The observer wraps an actual acquisition exactly once per approved source. Policy
+/// checkpoints remain guards, never implicit metadata acquisition boundaries.
+pub(super) fn capture_with(
+    target: &Target,
+    monitor: Option<&Monitor>,
+    guard: &mut dyn FnMut(&Target) -> bool,
+    mut acquire: impl FnMut(&Target, &mut dyn FnMut() -> bool) -> Result<Pixels, capture::Error>,
+) -> Result<Pixels, capture::Error> {
+    if let Some(monitor) = monitor {
+        display_composite::capture(target, monitor, &monitor.approved, guard, acquire)
+    } else {
+        acquire(target, &mut || guard(target))
     }
 }
 
@@ -677,6 +676,62 @@ mod tests {
             rules: RedactionRules::default(),
             pause_during_calls: true,
         }
+    }
+    #[test]
+    fn acquisition_observer_runs_once_per_actual_source_not_per_guard_checkpoint() {
+        let mut primary = request().target;
+        primary.quartz_points = Rect::new(0., 0., 2., 2.).unwrap();
+        let mut other = primary.clone();
+        other.window_id += 1;
+        other.quartz_points = Rect::new(2., 0., 2., 2.).unwrap();
+        let monitor = Monitor {
+            id: 1,
+            bounds: Rect::new(0., 0., 4., 2.).unwrap(),
+            windows: [&primary, &other]
+                .into_iter()
+                .map(|t| VisibleWindow {
+                    id: t.window_id,
+                    pid: t.process.pid,
+                    bounds: t.quartz_points,
+                    layer: 0,
+                })
+                .collect(),
+            approved: vec![primary.clone(), other.clone()],
+        };
+        let mut acquired = vec![];
+        let mut guard_calls = 0;
+        let result = capture_with(
+            &primary,
+            Some(&monitor),
+            &mut |_| {
+                guard_calls += 1;
+                true
+            },
+            |target, guard| {
+                assert!(guard());
+                assert!(guard());
+                acquired.push(target.window_id);
+                Ok(Pixels {
+                    width: 2,
+                    height: 2,
+                    channels: 4,
+                    data: SecretBytes::from_vec(vec![255; 16]),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(acquired, [primary.window_id, other.window_id]);
+        assert!(guard_calls > acquired.len());
+        assert_eq!((result.width, result.height), (4, 2));
+        let mut touched = false;
+        assert!(
+            capture_with(&primary, Some(&monitor), &mut |_| false, |_, _| {
+                touched = true;
+                Err(capture::Error::Native)
+            })
+            .is_err()
+        );
+        assert!(!touched);
     }
     /// Test-only positive evidence. Production has no permissive sampler.
     fn proof(request: &Request, serial: u64) -> PolicyProof {

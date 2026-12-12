@@ -1267,12 +1267,18 @@ fn read_question(
         "api/screen/read-question",
         body.as_slice(),
         &stamp,
-        &|| !active() || !still(app, serial),
+        &|| {
+            !active()
+                || !still(app, serial)
+                || !current_retained(app, &frame)
+                || !active()
+                || !still(app, serial)
+        },
     )
     .map_err(|e| e.to_string())?;
     let read =
         wire::parse_read_question(reply.as_slice()).ok_or("Neb couldn't read that question.")?;
-    if !active() || !still(app, serial) {
+    if !active() || !still(app, serial) || !current_retained(app, &frame) {
         return Err("The selection expired.".into());
     }
     if read.questions.is_empty() {
@@ -1338,7 +1344,7 @@ fn ask_for(app: &AppHandle, question: String, ticket: ActionTicket) -> Result<()
     show_for(app, json!({"mode":"thinking"}), serial);
     let result: Result<(), String> = (|| {
         let (jpeg, width, height) = focus_image(&frame, focus)?;
-        let source = super::source_meta::read_crop(
+        let provenance = super::source_meta::question_source(
             app,
             &frame,
             crate::screen::privacy::redact::PixelRect {
@@ -1348,6 +1354,7 @@ fn ask_for(app: &AppHandle, question: String, ticket: ActionTicket) -> Result<()
                 bottom: focus.bottom,
             },
         );
+        let source = provenance.source;
         let head = AskHead {
             session_id: id,
             question: if question.is_empty() {
@@ -1383,10 +1390,8 @@ fn ask_for(app: &AppHandle, question: String, ticket: ActionTicket) -> Result<()
                     region: box_in(b.rect, focus_bounds(focus)),
                 })
                 .collect(),
-            app: frame.server_meta().app,
-            kind: if source.timestamp_sec.is_some()
-                || frame.server_meta().video_playing == Some(true)
-            {
+            app: super::source_meta::attributed_app(&source),
+            kind: if provenance.video || source.timestamp_sec.is_some() {
                 ContentKind::Video
             } else if source.url.is_some() {
                 ContentKind::Browser
@@ -1427,7 +1432,11 @@ fn ask_for(app: &AppHandle, question: String, ticket: ActionTicket) -> Result<()
             "api/screen/circle-ask",
             body.as_slice(),
             &stamp,
-            &|| !ticket_current(app, ticket),
+            &|| {
+                !ticket_current(app, ticket)
+                    || !current_retained(app, &frame)
+                    || !ticket_current(app, ticket)
+            },
             |chunk| {
                 for line in lines.push(chunk) {
                     if let Some(event) = wire::parse_circle_event(&line) {
@@ -1759,7 +1768,15 @@ fn sync_saved_destination(app: &AppHandle, ticket: ActionTicket) -> Result<(), S
                 s.destination.as_ref(),
                 s.applied_destination.as_ref(),
             )
-            .map(|(clip_id, place)| (clip_id, place, s.frame.server_meta().app))
+            .map(|(clip_id, place)| {
+                (
+                    clip_id,
+                    place,
+                    s.saved_entry
+                        .as_ref()
+                        .and_then(|saved| saved.source_app.clone()),
+                )
+            })
         };
         let Some((clip_id, place, source_app)) = next else {
             return Ok(());

@@ -635,15 +635,6 @@ impl PlaybackSnapshot {
         }
     }
 }
-/// Read-only capture/source media metadata; caller supplies its exact-target authorization.
-pub(crate) fn playback_for_target_main(
-    expected: &super::pipeline::Target,
-    generation: u64,
-    deadline: Instant,
-    current: &dyn Fn() -> bool,
-) -> Option<PlaybackSnapshot> {
-    browser::playback_for_target_main(expected, generation, deadline, current)
-}
 pub fn intent_generation(app: &AppHandle) -> Option<u64> {
     let state = service(app).ok()?;
     let token = state.shared.generation.load(Ordering::Acquire);
