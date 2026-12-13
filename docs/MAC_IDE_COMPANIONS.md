@@ -1,6 +1,25 @@
-# Xcode and JetBrains: implementation and acceptance
+# Mac source companions: implementation and acceptance
+
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Additional ordinary native applications have a separate [local approval path](MAC_NATIVE_APPS.md); it does not replace JetBrains or Xcode source ownership.
+
+## Dedicated source-only continuation (2026-12-12)
+
+Nova and MacVim now reuse the broker for explicit Apply of new text at an empty source caret.
+MarkEdit uses a fixed direct public EditorView/immutable-state bridge. This new authenticated
+Write variant uploads the user instruction only; selections and context-dependent requests refuse.
+None of these producers gains automatic mode, capture classification or generic AX input.
+Native signed read approval, one source window, focus/account/consent and fresh source guards
+remain required. Nova additionally combines a workspace Apply confirmation with independent
+canonical AXDocument matching before disclosure/Commit; it is a document-bound trusted producer contract,
+not OS-attested XPC host ownership. Nova queued edits are explicitly not revision CAS.
+
+App resources include installable Nova/MacVim ZIPs and standalone guides. Use
+[canonical setup and limits](MAC_DEDICATED_INTEGRATIONS.md), [Nova](../ide-companion/nova/README.md),
+[MacVim](../ide-companion/macvim/README.md), [MarkEdit](../ide-companion/markedit/README.md), and
+[final verification](MAC_DEDICATED_VERIFICATION.md). The JetBrains/Xcode-specific history and
+counts below describe their earlier implementation; their source-selection behavior is unchanged.
 
 ## What is implemented
 

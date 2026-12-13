@@ -1,6 +1,6 @@
 # How neb is built
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -19,6 +19,23 @@ build status and past decisions, see [HANDOFF.md](HANDOFF.md).
 The product is called **neb**. Its old name, **Mew**, is still all through the code: the repo,
 package names (`@mew/…`) and the Python package `mew_api`. "Mew" is also the name of the gate
 model that decides when the tutor speaks.
+
+## Dedicated Mac producers
+
+`source_access.rs` binds explicit signed read grants to one frontmost source window independently
+of capture classification. `source_write.rs` calls the existing authenticated Write route with
+`context: source_only`; shared validation forbids image/material/monitor input, and server/native
+guards permit new content at an empty caret only. MarkEdit uses fixed embedded source-CAS scripts;
+Nova/MacVim use the bounded IDE broker. Nova also matches an independently read canonical native
+AXDocument digest and requires a Cancel-first workspace confirmation. It claims document-bound
+trusted-producer authority, not OS-attested XPC parentage.
+
+`media_ipc.rs` implements private pinned mpv/IINA sockets; `media_local.rs` supplies kernel-attested
+loopback TCP for fixed Clementine protobuf and Roon MOO/WebSocket adapters. Native peer/code
+proof precedes credentials; two fresh matching snapshots and immediate identity rechecks precede
+one control. Roon owns one explicitly selected zone session. No media provider authorizes capture,
+source attribution or a general command proxy. [Contracts/setup](MAC_DEDICATED_INTEGRATIONS.md)
+and [final verification](MAC_DEDICATED_VERIFICATION.md) record the complete scope.
 
 ## Mac capture source ownership
 

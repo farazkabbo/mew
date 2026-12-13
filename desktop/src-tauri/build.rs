@@ -198,6 +198,24 @@ fn build_mac_capture() {
         .status()
         .expect("Apple Objective-C compiler");
     assert!(status.success(), "Mac call inventory failed to compile");
+    println!("cargo:rerun-if-changed=native/macos/MediaPeer.c");
+    let media_peer = out.join("neb_media_peer.o");
+    let status = Command::new("xcrun")
+        .args([
+            "clang",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-target",
+            &target,
+            "-c",
+            "native/macos/MediaPeer.c",
+            "-o",
+        ])
+        .arg(&media_peer)
+        .status()
+        .expect("Apple C compiler");
+    assert!(status.success(), "Mac media peer metadata bridge failed");
     let status = Command::new("xcrun")
         .args(["libtool", "-static", "-o"])
         .arg(&archive)
@@ -206,6 +224,7 @@ fn build_mac_capture() {
         .arg(&handoff)
         .arg(&safari_wake)
         .arg(&signals)
+        .arg(&media_peer)
         .status()
         .expect("Apple libtool is required");
     assert!(status.success(), "Mac capture archive failed");
@@ -231,6 +250,7 @@ fn build_mac_capture() {
     for framework in [
         "Foundation",
         "AppKit",
+        "ApplicationServices",
         "Metal",
         "QuartzCore",
         "CoreAudio",

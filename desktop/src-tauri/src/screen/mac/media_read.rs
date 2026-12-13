@@ -22,12 +22,39 @@ pub(super) struct Reading {
     pub native_warning: Option<Failure>,
 }
 impl Providers {
+    #[cfg(test)]
     pub fn refresh(
         &mut self,
         generation: u64,
         control: Result<(), Failure>,
         running: impl FnOnce() -> Result<Vec<&'static str>, Failure>,
         mut native: impl FnMut(&str, Instant) -> Result<Option<Track>, Failure>,
+        browser: impl FnOnce() -> Result<Option<Track>, Failure>,
+        valid: impl Fn() -> bool,
+    ) -> Result<Reading, Failure> {
+        self.refresh_with_ipc(
+            generation,
+            control,
+            running,
+            &mut native,
+            (false, |_| {
+                Ok(Reading {
+                    track: None,
+                    native_warning: None,
+                })
+            }),
+            browser,
+            valid,
+        )
+    }
+    #[allow(clippy::too_many_arguments)] // One arbitration policy with independently mocked bounded providers.
+    pub fn refresh_with_ipc(
+        &mut self,
+        generation: u64,
+        control: Result<(), Failure>,
+        running: impl FnOnce() -> Result<Vec<&'static str>, Failure>,
+        mut native: impl FnMut(&str, Instant) -> Result<Option<Track>, Failure>,
+        dedicated: (bool, impl FnOnce(Instant) -> Result<Reading, Failure>),
         browser: impl FnOnce() -> Result<Option<Track>, Failure>,
         valid: impl Fn() -> bool,
     ) -> Result<Reading, Failure> {
@@ -67,7 +94,8 @@ impl Providers {
                 .filter(|(offset, suspended)| {
                     suspended.is_none() && running.contains(&NATIVE_IDS[index + offset])
                 })
-                .count() as u32;
+                .count() as u32
+                + u32::from(dedicated.0);
             let provider_deadline = deadline.min(Instant::now() + remaining / active);
             let result = native(id, provider_deadline);
             if !valid() {
@@ -90,12 +118,15 @@ impl Providers {
         if playing == 1 {
             tracks.retain(|t| t.playing);
         }
-        let native_warning = self.suspended.iter().flatten().copied().next();
+        let mut native_warning = self.suspended.iter().flatten().copied().next();
+        let dedicated = (dedicated.1)(deadline)?;
+        native_warning = native_warning.or(dedicated.native_warning);
+        let native = select(tracks.pop(), dedicated.track)?;
         let browser = browser()?;
         if !valid() {
             return Err(Failure::Cancelled);
         }
-        let track = select(tracks.pop(), browser)?;
+        let track = select(native, browser)?;
         if track.is_none() {
             if let Some(failure) = native_warning {
                 return Err(failure);
@@ -122,6 +153,7 @@ mod tests {
             playing,
             browser: None,
             companion: None,
+            ipc: None,
             art: None,
             artwork_url: None,
         }

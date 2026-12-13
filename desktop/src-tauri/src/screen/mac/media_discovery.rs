@@ -154,6 +154,7 @@ pub(super) fn read(
                 playing: media.playing,
                 browser: None,
                 companion: Some(identity),
+                ipc: None,
                 art: None,
                 artwork_url: None,
             });

@@ -72,7 +72,7 @@ mod editor_protocol;
 #[path = "../screen/secret.rs"]
 mod editor_secret;
 #[cfg(target_os = "macos")]
-fn editor_relay() -> Result<(), ()> {
+fn editor_relay(source: Option<&str>) -> Result<(), ()> {
     use editor_protocol as wire;
     use std::{
         io::{self, Write},
@@ -81,7 +81,13 @@ fn editor_relay() -> Result<(), ()> {
         path::PathBuf,
         time::{Duration, Instant},
     };
-    if std::env::args_os().skip(1).collect::<Vec<_>>() != [std::ffi::OsString::from("--editor")] {
+    let flag = match source {
+        Some("nova") => "--nova-editor",
+        Some("macvim") => "--macvim-editor",
+        None => "--editor",
+        _ => return Err(()),
+    };
+    if std::env::args_os().skip(1).collect::<Vec<_>>() != [std::ffi::OsString::from(flag)] {
         return Err(());
     }
     // Stdin/stdout are pipes owned by the invoking IDE. A watchdog bounds even a malicious
@@ -98,6 +104,19 @@ fn editor_relay() -> Result<(), ()> {
         UnixStream::connect(home.join("Library/Application Support/app.mew.desktop/ide.sock"))
             .map_err(|_| ())?;
     auth::authenticate_server(&socket).map_err(|_| ())?;
+    if let Some(source) = source {
+        let pid = match source {
+            "nova" => auth::own_nova_host_pid(),
+            "macvim" => auth::own_macvim_host_pid(),
+            _ => return Err(()),
+        }
+        .map_err(|_| ())?;
+        wire::write(
+            &mut io::stdout().lock(),
+            &serde_json::json!({"type":"host","version":1,"idePid":pid}),
+        )
+        .map_err(|_| ())?;
+    }
     let deadline = Instant::now() + Duration::from_secs(5);
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -226,7 +245,12 @@ fn editor_watch() -> Result<(), ()> {
 fn main() {
     #[cfg(target_os = "macos")]
     let ok = if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--editor")) {
-        editor_relay().is_ok()
+        editor_relay(None).is_ok()
+    } else if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--nova-editor")) {
+        editor_relay(Some("nova")).is_ok()
+    } else if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--macvim-editor"))
+    {
+        editor_relay(Some("macvim")).is_ok()
     } else if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--editor-watch"))
     {
         editor_watch().is_ok()

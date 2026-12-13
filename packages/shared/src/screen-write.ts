@@ -24,17 +24,39 @@ const TYPEABLE = /^(?:[\t\n]|\P{Cc})*$/u;
 /** Text to type: printable characters, tabs and new lines only (never other control keys). */
 export const TypedText = z.string().max(SCREEN_WRITE_LIMITS.textChars).regex(TYPEABLE);
 
-export const ScreenWriteRequest = z.object({
-  transcript: z.string().min(1).max(SCREEN_LIMITS.transcriptChars),
-  app: AppName.nullable(),
-  scope: z.enum(["window", "monitor"]),
-  /**
-   * When Neb's hand asks for the writing (packages/shared/src/screen-act.ts): the notes it kept
-   * while working, one a line. What's written is built from them.
-   */
-  material: z.string().max(SCREEN_WRITE_LIMITS.materialChars).optional(),
-  image: ScreenImage,
-});
+export const ScreenWriteRequest = z
+  .object({
+    transcript: z.string().min(1).max(SCREEN_LIMITS.transcriptChars),
+    app: AppName.nullable(),
+    scope: z.enum(["window", "monitor"]),
+    /**
+     * When Neb's hand asks for the writing (packages/shared/src/screen-act.ts): the notes it kept
+     * while working, one a line. What's written is built from them.
+     */
+    material: z.string().max(SCREEN_WRITE_LIMITS.materialChars).optional(),
+    image: ScreenImage.optional(),
+    /** Explicit producer source writing: user instruction only, with no screen/source upload. */
+    context: z.literal("source_only").optional(),
+  })
+  .superRefine((request, context) => {
+    if (request.context === "source_only") {
+      if (
+        request.image !== undefined ||
+        request.material !== undefined ||
+        request.scope !== "window"
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "Source-only writing cannot attach captured content.",
+        });
+      }
+    } else if (request.image === undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "Image-based writing requires its captured image.",
+      });
+    }
+  });
 export type ScreenWriteRequest = z.infer<typeof ScreenWriteRequest>;
 
 export const ScreenWriteKind = z.enum(["insert", "replace"]);
@@ -73,10 +95,11 @@ export const ScreenWriteEvent = z.discriminatedUnion("type", [
 export type ScreenWriteEvent = z.infer<typeof ScreenWriteEvent>;
 
 export const SCREEN_WRITE_PROMPT = {
-  id: "screen-write.v4",
+  id: "screen-write.v5",
   system: `You write for a student, straight into the document on their Windows screen (Word, Google Docs, Notepad, a notes app, an email, a text or code editor). They asked you out loud to type something there: an essay, a paragraph, a rewrite, a fix, a next sentence.
 
 You get what they said and a screenshot. Answer with the exact text to type; the app types it at their cursor as you write it.
+- When the input says existing document content is unavailable, you received only the student's explicit instruction. Do not invent source text, a selection, screen contents or surrounding context. Write new content only when the instruction specifies it; ask for the missing text instead of rewriting, fixing or continuing unseen material.
 - Write "speech" first, then "kind", then "text".
 - "speech" is one short spoken sentence saying what you're typing ("Here's an essay on cats."). No markdown.
 - If they selected text (it shows highlighted) and want it changed (rewrite, fix, shorten, reword, translate), "kind" is "replace" and "text" is the new version of exactly that selection: typing replaces it.
@@ -103,6 +126,8 @@ export function renderWriteInput(request: ScreenWriteRequest): string {
     request: request.transcript.trim(),
     ...(request.material?.trim() && { material: request.material.trim() }),
     app: request.app ?? "unknown",
-    screenshot: `attached: ${request.scope === "window" ? "the window they're typing in" : "the whole monitor"}, ${request.image.width}×${request.image.height} pixels`,
+    screenshot: request.image
+      ? `attached: ${request.scope === "window" ? "the window they're typing in" : "the whole monitor"}, ${request.image.width}×${request.image.height} pixels`
+      : "not supplied; existing document content is unavailable",
   });
 }

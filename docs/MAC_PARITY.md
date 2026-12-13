@@ -1,6 +1,6 @@
 # Windows and Mac desktop feature ledger
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -47,6 +47,21 @@ Paths below are relative to `desktop/src-tauri/src/screen/` unless noted otherwi
 
 The Windows modules remain Windows-gated because they contain Win32/WinRT implementations. A module count or matching command count is not a parity percentage. Several Windows settings commands map to one locally authorized Mac settings patch; Windows-only pass-through pointer mechanisms map to actual Mac panel buttons rather than arbitrary input IPC.
 
+## Dedicated source and media continuation (2026-12-12)
+
+Source-only Write now has a reachable no-image path for MarkEdit, Nova and MacVim. It generates
+self-contained new content at an empty caret, without source/image/material upload. MarkEdit
+uses fixed synchronous source-state CAS; Nova/MacVim use explicit Apply and no automatic mode.
+Nova combines workspace confirmation with canonical native AXDocument binding, not XPC parent
+attestation. Existing native read approvals and per-operation account/consent/window checks remain.
+
+Four explicit owner-configured providers supplement the eight built-in players: mpv/IINA private
+JSON IPC, Clementine authenticated local protobuf and a paired Roon zone session. Exact native
+peer/code/endpoint proofs precede secrets and one control; no global session enumeration is added.
+Follow [setup/contracts](MAC_DEDICATED_INTEGRATIONS.md) and
+[the final verification boundary](MAC_DEDICATED_VERIFICATION.md). Older dated subsections below
+are historical snapshots, including their former no-new-service/dependency scope.
+
 ## Mac compatibility and acceptance boundaries
 
 - Native coordinate spaces use Quartz points, display backing pixels and image-local OCR pixels explicitly. No global Windows physical-pixel coordinate assumption is reused for panel placement.
@@ -54,7 +69,7 @@ The Windows modules remain Windows-gated because they contain Win32/WinRT implem
 - Known-call/microphone checks are limited evidence. They do not establish universal absence of recording/sharing. Overlay visibility in external recordings is explicitly disclosed and opt-in.
 - Display capture defaults to the foreground window. A separate default-off option, with renewed versioned consent, includes up to 128 independently checked standard windows, including several from one process; supported native document apps and inspected Chrome/Brave backgrounds can contribute; previously foreground-mapped paired browsers also qualify after fresh account/profile/native-window checks. Other contexts stay black. This remains narrower than unrestricted Windows monitor capture.
 - Input sampling, AX names, content notifications, focus/Spaces/mixed-display behavior, microphone lifecycle and actual input delivery require installed-app testing. Unsupported notifications have a conservative visible-ink timeout.
-- Player controls depend on public scripting/AX evidence. Native Spotify, Music, TV, VLC, QuickTime, Cog, Swinsian, VOX and permitted website media through approved Chromium/Firefox companion profiles are implemented, alongside the legacy verified YouTube adapter. Private, ambiguous, unsupported or changed sources can refuse. Artwork can be absent.
+- Player controls depend on public scripting/AX evidence. Eight built-in players (Spotify, Music, TV, VLC, QuickTime, Cog, Swinsian, VOX), four configured providers (mpv, IINA, Clementine, Roon zone) and permitted website media through approved Chromium/Firefox companion profiles are implemented, alongside the legacy verified YouTube adapter. Private, ambiguous, unsupported or changed sources can refuse. Artwork can be absent.
 - Metadata that cannot be safely resolved is omitted. Public release signing/notarization, real signed updates, Windows native build/runtime and paid-provider integration are not established by the local synthetic suite.
 
 ## Organization and review

@@ -1,6 +1,6 @@
 # Additional native Mac applications
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -33,6 +33,17 @@ The additional approval catalogue is separate from the built-in adapters. TextEd
 Pages, Numbers, Keynote, Word, Excel and PowerPoint retain their existing standard native paths.
 Finder, VS Code/Cursor and their supported variants, JetBrains and Xcode retain their dedicated
 capture/control or companion contracts. Nine optional document producers is not the total app list.
+
+## Dedicated source-only producers
+
+MarkEdit, Nova and MacVim now use the same explicit signed **read** approval with independent
+source-producer proofs. They do not join the nine optional generic native control producers or
+automatic capture classification. The new Write flow sends the user instruction only and inserts
+new content at an empty caret: MarkEdit applies directly; Nova/MacVim require explicit Apply.
+Nova additionally requires workspace confirmation and an independent canonical native AXDocument
+match before disclosure/commit; this is document binding, not XPC parent attestation.
+The read approval grants no pixels; whole-window capture policy remains unchanged and can refuse
+these apps. See [setup, data boundaries and limits](MAC_DEDICATED_INTEGRATIONS.md).
 
 ## How permission stays tied to the app
 

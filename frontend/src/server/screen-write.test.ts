@@ -146,3 +146,53 @@ describe("typing into a document", () => {
     expect(part.map((e) => e.type)).toEqual(["start", "text", "error"]);
   });
 });
+
+describe("source-only generation", () => {
+  const source: ScreenWriteRequest = { ...WRITE, image: undefined, context: "source_only" };
+  it("refuses context-dependent source requests before calling the model", async () => {
+    const stream = vi.fn(async function* () {
+      yield JSON.stringify({ speech: "Typing", kind: "insert", text: "clarification" });
+    });
+    for (const transcript of [
+      "rewrite this",
+      "fix the selected function",
+      "continue the code above",
+      "write a shorter version of the selection",
+      "write the rest",
+      "write it better",
+      "write a shorter version of this function",
+      "write the next line of this file",
+    ]) {
+      const events = [];
+      for await (const event of writeForScreen({ ...source, transcript }, undefined, undefined, {
+        stream,
+        newTurnId: () => TURN,
+      }))
+        events.push(event);
+      expect(typed(events)).toBe("");
+      expect(events.at(-1)).toMatchObject({ type: "error" });
+    }
+    expect(stream).not.toHaveBeenCalled();
+  });
+  it("sends only instruction text and refuses a model replacement result", async () => {
+    const inputs: unknown[] = [];
+    const stream: ScreenWriteDeps["stream"] = async function* (request) {
+      inputs.push(request.input);
+      yield JSON.stringify({
+        speech: "Typing.",
+        kind: "replace",
+        text: "must not replace unseen source",
+      });
+    };
+    const events = [];
+    for await (const event of writeForScreen(source, undefined, undefined, {
+      stream,
+      newTurnId: () => TURN,
+    }))
+      events.push(event);
+    expect(typed(events)).toBe("");
+    expect(events.at(-1)).toMatchObject({ type: "error" });
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toEqual([expect.objectContaining({ type: "text" })]);
+  });
+});

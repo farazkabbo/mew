@@ -1,6 +1,6 @@
 # Neb on macOS
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -25,11 +25,13 @@ automated verification and real installed-app acceptance are separate statuses.
    and Mac still differ.
 2. [Manual testing guide](../desktop/MAC_TESTING.md): open the correct build, sign in, grant
    permissions and exercise each feature with disposable test data.
-3. [IDE companion setup](../ide-companion/README.md): JetBrains automatic/explicit editing and
+3. [Dedicated source/media setup](MAC_DEDICATED_INTEGRATIONS.md): MarkEdit direct insertion,
+   Nova/MacVim explicit Apply, private media provisioning and Roon zone selection.
+4. [IDE companion setup](../ide-companion/README.md): JetBrains automatic/explicit editing and
    Xcode's explicit source command, including local builds and owner activation.
-4. [App-control closeout](MAC_AUTOMATIC_CONTROL.md): automatic source ownership, folder navigation,
+5. [App-control closeout](MAC_AUTOMATIC_CONTROL.md): automatic source ownership, folder navigation,
    review findings and verification boundaries.
-5. [Desktop release guide](DESKTOP_RELEASE.md): signing, notarization, updates and distribution.
+6. [Desktop release guide](DESKTOP_RELEASE.md): signing, notarization, updates and distribution.
 
 ## Architecture in plain terms
 
@@ -50,7 +52,7 @@ reach both apps without copying the web app into a second repository.
 | Capture/privacy     | ScreenCaptureKit, public Accessibility metadata, Vision OCR, local redaction                       |
 | Credentials/sign-in | Browser sign-in, native account binding and origin-scoped Keychain storage                         |
 | Native tools        | Island, drawing, Circle/Ask, clips, studies, Hand, cursor modes and chores                         |
-| Media               | Supported native-player adapters and approved browser companions                                   |
+| Media               | Eight built-in adapters, four configured local providers and approved browser companions           |
 | JetBrains editing   | Optional Java17 plugin, pinned signed helper, guarded source transaction; automatic mode is opt-in |
 | Xcode editing       | Optional Swift/XcodeKit user-invoked source command and shared App Group                           |
 | Packaging           | `.app`/DMG through Tauri; owner signing/notarization and extension provisioning                    |

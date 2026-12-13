@@ -25,3 +25,16 @@ Emit Cargo `rustc-link-search=native=$OUT_DIR`, `rustc-link-lib=static=neb_captu
 Run `sh tests/verify.sh`. It compiles the native archive boundary, executes C FFI tests against generated pixels and cross-compiles the production source for Intel macOS 14.0. Tests cover invalid/null/truncated/oversized input, main-thread rejection, guard refusal before permission or discovery, native completion abandonment, JSON output callback, JPEG channel order through an independent ImageIO decoder, and real Vision OCR of a generated white buffer. No test queries screen permission, enumerates windows, requests capture, captures third-party pixels or prompts for access. The isolated test export is compiled only under `NEB_NATIVE_TESTS`.
 
 The synthetic suite passed on the host outside the tool sandbox. Inside the sandbox Vision's graphics allocator failed; this is an execution-environment limitation, not evidence that OCR succeeded there. Both arm64 and x86_64 macOS 14.0 production compilation passed against installed Swift 6.4.2 and the macOS 27.2 SDK. Actual packaged ScreenCaptureKit permission, revocation, target movement/topology, indicator timing, OS callback races, multiple scale factors and own-overlay exclusion remain controlled interactive verification work. Production availability must remain bounded by the consuming privacy gate until that work is complete.
+
+## Dedicated media and source metadata
+
+`MediaPeer.c` uses public libproc socket metadata to match the reverse established local TCP
+tuple to an exact selected process before PIN/token transmission. Listening on a port alone
+is insufficient. Its separate read-only source helpers validate a single focused nonsecure
+text window and expose a bounded native AXDocument URL for Nova document binding. No buffer
+text or screenshot is obtained by these helpers.
+
+Run `sh desktop/src-tauri/native/macos/tests/verify_media_peer.sh` from the repository root.
+It exercises synthetic loopback sockets and invalid geometry, then cross-compiles the C
+bridge for Intel; it never queries a real editor/player. See the
+[dedicated integration guide](../../../../docs/MAC_DEDICATED_INTEGRATIONS.md) for policy.

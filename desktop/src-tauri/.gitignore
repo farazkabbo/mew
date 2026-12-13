@@ -5,3 +5,6 @@
 
 # Built, target-specific native messaging helper sidecars.
 /binaries/
+
+# Reproducible optional producer resources, generated before Mac bundling.
+/resources/source-companions/

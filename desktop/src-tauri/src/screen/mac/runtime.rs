@@ -164,6 +164,9 @@ pub fn of(app: &AppHandle) -> Result<tauri::State<'_, Arc<Runtime>>, String> {
 }
 /// Apply preferences to installed services; no unavailable capture service is activated.
 pub fn apply(app: &AppHandle) -> Result<(), String> {
+    // Any preference generation change invalidates the panel's old identity lease.
+    // Reopening is a fresh explicit intent; never leave an open but permanently stale panel.
+    media::close(app)?;
     super::ask::cancel(app);
     super::study::stop_all(app);
     super::hand::stop_all(app);
@@ -188,6 +191,7 @@ pub fn cancel(app: &AppHandle) {
     if let Ok(r) = of(app) {
         r.generation.fetch_add(1, Ordering::AcqRel);
     }
+    let _ = media::close(app);
     super::ask::cancel(app);
     super::study::stop_all(app);
     super::hand::stop_all(app);

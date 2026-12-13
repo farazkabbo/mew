@@ -1,5 +1,6 @@
 //! Mutual local peer authentication. Browser messages never substitute for OS process identity.
-//! Release peers must have valid Apple-anchored signatures from the app's signing team.
+//! Browser/source peers retain Apple-anchored signatures; explicitly pinned media CLIs
+//! use a separate loaded-code attestation and acquire no browser/source/capture authority.
 use std::{
     ffi::c_void,
     io,
@@ -33,6 +34,8 @@ unsafe extern "C" {
     fn getsockopt(fd: i32, level: i32, name: i32, value: *mut c_void, len: *mut u32) -> i32;
     fn proc_pidpath(pid: i32, buffer: *mut c_void, size: u32) -> i32;
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
+    fn proc_listallpids(buffer: *mut c_void, size: i32) -> i32;
+    fn neb_media_tcp_peer(fd: i32, pid: i32) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -258,6 +261,119 @@ fn socket_peer(socket: &UnixStream) -> io::Result<i32> {
         return Err(denied());
     }
     Ok(pid)
+}
+/// A configured media socket attests the loaded executable, never a self-reported player PID.
+/// Unlike browser/source grants, an explicit media code pin may name an ad-hoc-signed CLI.
+/// It grants only the fixed playback protocol; no capture, input or browser authority.
+#[allow(dead_code)] // This shared source is also compiled into the browser relay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaPeer {
+    process: Process,
+    identifier: String,
+    code_hash: String,
+}
+#[allow(dead_code)]
+impl MediaPeer {
+    pub fn pid(&self) -> i32 {
+        self.process.pid
+    }
+    pub fn executable(&self) -> &std::path::Path {
+        &self.process.path
+    }
+    pub fn launch(&self) -> String {
+        format!("{}.{:06}", self.process.start[0], self.process.start[1])
+    }
+}
+fn media_pin_valid(identifier: &str, code_hash: &str, executable: &std::path::Path) -> bool {
+    !identifier.is_empty()
+        && identifier.len() <= 512
+        && !identifier.chars().any(char::is_control)
+        && (40..=128).contains(&code_hash.len())
+        && code_hash.len().is_multiple_of(2)
+        && code_hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && executable.is_absolute()
+}
+#[allow(dead_code)]
+pub fn authenticate_media(
+    socket: &UnixStream,
+    expected_identifier: &str,
+    expected_code_hash: &str,
+    expected_executable: &std::path::Path,
+) -> io::Result<MediaPeer> {
+    if !media_pin_valid(expected_identifier, expected_code_hash, expected_executable)
+        || expected_executable.canonicalize()? != expected_executable
+    {
+        return Err(denied());
+    }
+    let peer = process(socket_peer(socket)?)?;
+    let signed = signature(peer.pid, false)?;
+    if peer.path != expected_executable
+        || signed.identifier != expected_identifier
+        || signed.code_hash.as_deref() != Some(expected_code_hash)
+        || process(peer.pid)? != peer
+    {
+        return Err(denied());
+    }
+    Ok(MediaPeer {
+        process: peer,
+        identifier: signed.identifier,
+        code_hash: signed.code_hash.ok_or_else(denied)?,
+    })
+}
+#[allow(dead_code)]
+pub fn media_alive(peer: &MediaPeer) -> bool {
+    process(peer.process.pid).is_ok_and(|current| current == peer.process)
+        && signature(peer.process.pid, false).is_ok_and(|current| {
+            current.identifier == peer.identifier
+                && current.code_hash.as_deref() == Some(peer.code_hash.as_str())
+        })
+}
+/// Attest an established IPv4 loopback connection's actual server descriptor before credentials.
+/// A port, protocol banner or a process merely listening on the port is insufficient.
+#[allow(dead_code)]
+pub fn authenticate_loopback_media(
+    socket: &std::net::TcpStream,
+    identifier: &str,
+    code_hash: &str,
+    executable: &std::path::Path,
+) -> io::Result<MediaPeer> {
+    if !media_pin_valid(identifier, code_hash, executable)
+        || executable.canonicalize()? != executable
+    {
+        return Err(denied());
+    }
+    let count = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
+    if !(1..=16384).contains(&count) {
+        return Err(denied());
+    }
+    let mut pids = vec![0i32; count as usize + 128];
+    let found = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
+    if found <= 0 || found as usize >= pids.len() {
+        return Err(denied());
+    }
+    let mut matches = pids[..found as usize]
+        .iter()
+        .filter_map(|pid| process(*pid).ok())
+        .filter(|p| p.path == executable);
+    let peer = matches.next().ok_or_else(denied)?;
+    if matches.next().is_some() || unsafe { neb_media_tcp_peer(socket.as_raw_fd(), peer.pid) } != 1
+    {
+        return Err(denied());
+    }
+    let signed = signature(peer.pid, false)?;
+    if signed.identifier != identifier
+        || signed.code_hash.as_deref() != Some(code_hash)
+        || process(peer.pid)? != peer
+    {
+        return Err(denied());
+    }
+    Ok(MediaPeer {
+        process: peer,
+        identifier: signed.identifier,
+        code_hash: signed.code_hash.ok_or_else(denied)?,
+    })
 }
 fn same_publisher(a: Option<&str>, b: Option<&str>, development: bool) -> bool {
     match (a, b) {
@@ -514,6 +630,113 @@ pub fn editor_identifier(id: &str) -> bool {
             | "com.jetbrains.datagrip"
     )
 }
+/// Source transport capabilities do not change capture or generic native input policy.
+#[allow(dead_code)]
+pub fn source_editor_identifier(id: &str) -> bool {
+    editor_identifier(id) || matches!(id, "com.panic.Nova" | "org.vim.MacVim")
+}
+fn nova_host_path(sender: &Process, id: &str) -> io::Result<PathBuf> {
+    let expected = match id {
+        "com.panic.Nova" if sender.path.file_name().is_some_and(|n| n == "Nova") => {
+            sender.path.clone()
+        }
+        "com.panic.NovaExtensionService" => {
+            let app = sender.path.ancestors().nth(6).ok_or_else(denied)?;
+            let service = app.join(
+                "Contents/XPCServices/NovaExtensionService.xpc/Contents/MacOS/NovaExtensionService",
+            );
+            if service != sender.path || app.extension().is_none_or(|n| n != "app") {
+                return Err(denied());
+            }
+            app.join("Contents/MacOS/Nova")
+        }
+        _ => return Err(denied()),
+    };
+    if expected.canonicalize()? != expected {
+        return Err(denied());
+    }
+    Ok(expected)
+}
+fn nova_host(relay: &Process) -> io::Result<Process> {
+    let sender = process(relay.parent)?;
+    let signed = signature(sender.pid, true)?;
+    if signed.team.as_deref() != Some("VE8FC488U5") {
+        return Err(denied());
+    }
+    let expected = nova_host_path(&sender, &signed.identifier)?;
+    let count = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
+    if !(1..=16384).contains(&count) {
+        return Err(denied());
+    }
+    let mut pids = vec![0i32; count as usize + 128];
+    let found = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
+    if found <= 0 || found as usize >= pids.len() {
+        return Err(denied());
+    }
+    let mut hosts = pids[..found as usize]
+        .iter()
+        .filter_map(|pid| process(*pid).ok())
+        .filter(|p| p.path == expected);
+    let host = hosts.next().ok_or_else(denied)?;
+    if hosts.next().is_some() {
+        return Err(denied());
+    }
+    let host_signature = signature(host.pid, true)?;
+    if host_signature.identifier != "com.panic.Nova"
+        || host_signature.team.as_deref() != Some("VE8FC488U5")
+        || process(host.pid)? != host
+        || process(sender.pid)? != sender
+        || process(relay.pid)? != *relay
+        || sender.start < host.start
+    {
+        return Err(denied());
+    }
+    Ok(host)
+}
+/// Called only by the exact bundled relay; this host PID is native metadata, not plugin input.
+#[allow(dead_code)]
+pub fn own_nova_host_pid() -> io::Result<i32> {
+    let relay = process(unsafe { getpid() })?;
+    nova_host(&relay).map(|host| host.pid)
+}
+fn macvim_host(relay: &Process) -> io::Result<Process> {
+    let sender = process(relay.parent)?;
+    let signed = signature(sender.pid, true)?;
+    if signed.team.as_deref() != Some("WG3S88DD2E") {
+        return Err(denied());
+    }
+    let host = if signed.identifier == "Vim" {
+        let app = sender.path.ancestors().nth(3).ok_or_else(denied)?;
+        if sender.path != app.join("Contents/MacOS/Vim")
+            || app.extension().is_none_or(|v| v != "app")
+        {
+            return Err(denied());
+        }
+        let host = process(sender.parent)?;
+        if host.path != app.join("Contents/MacOS/MacVim") {
+            return Err(denied());
+        }
+        host
+    } else if signed.identifier == "org.vim.MacVim" {
+        sender.clone()
+    } else {
+        return Err(denied());
+    };
+    let signed = signature(host.pid, true)?;
+    if signed.identifier != "org.vim.MacVim"
+        || signed.team.as_deref() != Some("WG3S88DD2E")
+        || process(host.pid)? != host
+        || process(sender.pid)? != sender
+        || process(relay.pid)? != *relay
+    {
+        return Err(denied());
+    }
+    Ok(host)
+}
+#[allow(dead_code)]
+pub fn own_macvim_host_pid() -> io::Result<i32> {
+    macvim_host(&process(unsafe { getpid() })?).map(|host| host.pid)
+}
 #[allow(dead_code)]
 pub struct EditorPeer {
     process: Process,
@@ -522,6 +745,14 @@ pub struct EditorPeer {
 }
 #[allow(dead_code)]
 impl EditorPeer {
+    pub fn source_kind(&self) -> &'static str {
+        match self.identifier.as_str() {
+            "com.panic.Nova" => "nova",
+            "org.vim.MacVim" => "macvim",
+            "com.apple.dt.Xcode" => "xcode",
+            _ => "jetbrains",
+        }
+    }
     pub fn matches(&self, pid: i32, bundle: &str, launch_bits: u64) -> bool {
         // AppKit stores NSDate reference-epoch seconds as floating-point bits. libproc
         // stores Unix seconds/microseconds: convert explicitly before comparing.
@@ -544,10 +775,33 @@ pub fn authenticate_editor(
     reported_pid: i32,
 ) -> io::Result<EditorPeer> {
     let relay = authenticate_editor_sender(socket, xcode)?;
-    if !xcode && reported_pid != relay.parent {
+    let dedicated = if !xcode
+        && signature(relay.parent, true).is_ok_and(|s| {
+            matches!(
+                s.identifier.as_str(),
+                "com.panic.Nova" | "com.panic.NovaExtensionService"
+            )
+        }) {
+        Some(nova_host(&relay)?)
+    } else if !xcode
+        && signature(relay.parent, true)
+            .is_ok_and(|s| matches!(s.identifier.as_str(), "Vim" | "org.vim.MacVim"))
+    {
+        Some(macvim_host(&relay)?)
+    } else {
+        None
+    };
+    if !xcode && dedicated.is_none() && reported_pid != relay.parent {
         return Err(denied());
     }
-    let editor = process(reported_pid)?;
+    let editor = if let Some(host) = dedicated {
+        if reported_pid != host.pid {
+            return Err(denied());
+        }
+        host
+    } else {
+        process(reported_pid)?
+    };
     let signed = if xcode {
         signature_rule(
             reported_pid,
@@ -556,9 +810,15 @@ pub fn authenticate_editor(
     } else {
         signature(reported_pid, true)?
     };
-    if !editor_identifier(&signed.identifier)
+    if !source_editor_identifier(&signed.identifier)
         || (signed.identifier == "com.apple.dt.Xcode") != xcode
-        || (!xcode && signed.team.as_deref() != Some("2ZEFAR8TH3"))
+        || (!xcode
+            && signed.team.as_deref()
+                != Some(match signed.identifier.as_str() {
+                    "com.panic.Nova" => "VE8FC488U5",
+                    "org.vim.MacVim" => "WG3S88DD2E",
+                    _ => "2ZEFAR8TH3",
+                }))
         || process(reported_pid)? != editor
         || process(relay.pid)? != relay
     {
@@ -597,6 +857,27 @@ pub fn require_editor_sender(socket: &UnixStream, xcode: bool) -> io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn media_pin_requires_an_explicit_absolute_code_identity() {
+        let path = std::path::Path::new("/private/synthetic/mpv");
+        assert!(media_pin_valid("mpv", &"a".repeat(40), path));
+        for hash in [
+            "a".repeat(39),
+            "a".repeat(41),
+            "A".repeat(40),
+            "z".repeat(40),
+            "a".repeat(130),
+        ] {
+            assert!(!media_pin_valid("mpv", &hash, path));
+        }
+        assert!(!media_pin_valid("", &"a".repeat(40), path));
+        assert!(!media_pin_valid("mpv\n", &"a".repeat(40), path));
+        assert!(!media_pin_valid(
+            "mpv",
+            &"a".repeat(40),
+            std::path::Path::new("mpv")
+        ));
+    }
     #[test]
     fn native_application_grants_never_use_the_debug_adhoc_peer_exception() {
         let pid = unsafe { getpid() };

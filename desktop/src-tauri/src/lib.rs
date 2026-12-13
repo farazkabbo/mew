@@ -50,6 +50,10 @@ use reminders::Reminders;
 
 pub(crate) const MAIN: &str = "main";
 pub const TRAY_ID: &str = "mew";
+#[cfg(target_os = "macos")]
+pub fn configure_local_media() -> Result<(), String> {
+    screen::mac::media::configure_local_roon()
+}
 /// WebView2 arguments, the same for every window (windows sharing a profile must agree): wry's
 /// defaults, plus letting Screen Coach's answers play aloud without a click on the page (the
 /// question was asked with a hotkey, which the page doesn't see as a gesture).

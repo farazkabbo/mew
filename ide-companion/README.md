@@ -1,8 +1,29 @@
 # Neb source editor companions
 
-These optional companions let **Xcode and JetBrains editors apply one prepared source edit**.
-They are part of the same Neb app and reuse its account, consent, capture and generation flow.
+These optional companions let **JetBrains, Xcode, Nova and MacVim** apply prepared source edits.
+MarkEdit has a fixed built-in source bridge and needs no plugin. All reuse the same Neb account,
+consent and authenticated generation flow; capture and source authority remain separate.
 They do not run a second backend or need API keys of their own.
+
+## New source-only writing (MarkEdit, Nova and MacVim)
+
+This separate explicit Write flow generates self-contained new content at an **empty caret**.
+It sends the user instruction only, with no screenshot, source contents, path or gathered material.
+Selected ranges, source-dependent rewrite/fix/continuation requests and non-insert results refuse.
+MarkEdit applies directly through its fixed source-CAS bridge; Nova/MacVim prepare first and require
+explicit Apply. Neither new companion has automatic mode.
+
+Approve the signed running editor for reading in Neb Privacy → Other native apps, enable the
+existing account/Screen Coach/visible-overlay/click-type controls and keep one local source window
+open. This read approval and installing a plugin grant no capture or generic AX input authority.
+Nova additionally requires Cancel-first workspace confirmation and an independently matching
+native AXDocument digest before Offer/Commit, not an assertion of XPC parentage.
+
+The app ships optional packages in `Neb.app/Contents/Resources/source-companions`. Copy the ZIP
+outside the app and extract it; no repository checkout is needed. Follow the included guide or
+[Nova](nova/README.md), [MacVim](macvim/README.md), [MarkEdit](markedit/README.md) and
+[canonical setup/contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md).
+[Final verification](../docs/MAC_DEDICATED_VERIFICATION.md) separates fixtures from installed acceptance.
 
 ## Automatic JetBrains mode
 
@@ -44,6 +65,9 @@ IDs, a source digest and selection offsets, not source contents or file paths, t
 
 - [JetBrains installation, build and trust](jetbrains/README.md)
 - [Xcode packaging, owner signing and activation](xcode/README.md)
+- [Nova explicit source extension](nova/README.md)
+- [MacVim explicit source plugin](macvim/README.md)
+- [MarkEdit direct fixed bridge](markedit/README.md)
 - [Wire protocol and native authority checks](PROTOCOL.md)
 - [Manual acceptance checklist](../docs/MAC_IDE_COMPANIONS.md)
 

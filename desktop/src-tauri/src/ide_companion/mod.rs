@@ -26,6 +26,7 @@ struct Pending {
     mouse_stamp: u32,
     id: String,
     prepared_ms: u64,
+    source_only: bool,
 }
 struct Broker {
     pending: Mutex<Option<Pending>>,
@@ -37,6 +38,10 @@ struct Broker {
     xcode_ready: AtomicBool,
 }
 pub fn supports(bundle: &str) -> bool {
+    crate::browser_companion::auth::source_editor_identifier(bundle)
+}
+/// Source plugins cannot expand the existing positive whole-window capture classification.
+pub fn supports_capture(bundle: &str) -> bool {
     crate::browser_companion::auth::editor_identifier(bundle)
 }
 pub fn setup(app: &AppHandle) -> Result<(), String> {
@@ -149,7 +154,11 @@ fn live(app: &AppHandle, b: &Broker, p: &Pending) -> bool {
         && Instant::now() < p.expires
         && b.epoch.load(Ordering::Acquire) == p.epoch
         && service_call::credential_stamp(app).ok() == Some(p.account)
-        && capture_session::is_target_current(app, &p.target, p.generation)
+        && if crate::screen::mac::source_access::supported(&p.target.process.bundle_id) {
+            crate::screen::mac::source_access::current(app, &p.target)
+        } else {
+            capture_session::is_target_current(app, &p.target, p.generation)
+        }
 }
 pub fn prepare(
     app: &AppHandle,
@@ -184,6 +193,7 @@ pub fn prepare(
         .map_err(|_| "Source time unavailable.")?
         .as_millis() as u64;
     let p = Pending {
+        source_only: crate::screen::mac::source_access::supported(&target.process.bundle_id),
         target: target.clone(),
         generation,
         account,
@@ -274,6 +284,7 @@ mod tests {
             mouse_stamp: 0,
             id: "00000000-0000-4000-8000-000000000001".into(),
             prepared_ms: 100000,
+            source_only: false,
         }
     }
     #[test]

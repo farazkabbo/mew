@@ -1,0 +1,48 @@
+function! s:Require(value) abort
+  if !a:value | throw 'Neb source protocol refused' | endif
+endfunction
+function! s:Echo(state, value) abort
+  for [key,value] in items(a:state.echo)
+    call s:Require(has_key(a:value,key) && type(a:value[key]) == type(value) && a:value[key] ==# value)
+  endfor
+endfunction
+function! neb#transaction#Message(state, value) abort
+  let m = a:value
+  call s:Require(call(a:state.current, []))
+  if a:state.stage ==# 'host'
+    call neb#wire#Exact(m,['type','version','idePid'])
+    call s:Require(type(m.type) == v:t_string && m.type ==# 'host' && type(m.version) == v:t_number && m.version == 1 && type(m.idePid) == v:t_number && m.idePid > 0 && m.idePid <= 2147483647)
+    let a:state.echo = {'version':1,'session':neb#wire#NewID(),'document':neb#wire#NewID(),
+          \ 'revision':a:state.source.revision,'start':a:state.source.start,
+          \ 'end':a:state.source.end,'length':a:state.source.length}
+    let hello = extend(copy(a:state.echo),{'type':'hello','ide':'macvim','idePid':m.idePid})
+    let a:state.stage = 'offer'
+    call call(a:state.send, [hello])
+  elseif a:state.stage ==# 'offer'
+    call neb#wire#Exact(m,['type','version','request','session','document','revision','start','end','length','text','expiresAtUnixMs'])
+    call s:Require(m.type ==# 'offer')
+    call s:Echo(a:state,m)
+    call neb#wire#UUID(m.request)
+    call neb#source#Text(m.text)
+    call s:Require(type(m.expiresAtUnixMs) == v:t_number && m.expiresAtUnixMs > localtime()*1000+1000 && m.expiresAtUnixMs <= localtime()*1000+120000)
+    let a:state.text = m.text
+    let a:state.request = m.request
+    let a:state.expiry = m.expiresAtUnixMs
+    let a:state.stage = 'commit'
+    call call(a:state.send, [extend(copy(a:state.echo),{'type':'ready','request':m.request})])
+  elseif a:state.stage ==# 'commit'
+    call neb#wire#Exact(m,['type','version','request','session','document','revision','start','end','length','expiresAtUnixMs'])
+    call s:Echo(a:state,m)
+    call s:Require(m.type ==# 'commit' && m.request ==# a:state.request && m.expiresAtUnixMs == a:state.expiry
+          \ && type(m.expiresAtUnixMs) == v:t_number && localtime()*1000+1000 < a:state.expiry && call(a:state.current, []))
+    " Consume before mutation, even if a subsequent native operation or Result write fails.
+    let a:state.stage = 'finish'
+    let status = call(a:state.replace, [a:state.text])
+    let a:state.text = ''
+    call call(a:state.send, [{'type':'result','version':1,'request':a:state.request,
+          \ 'session':a:state.echo.session,'document':a:state.echo.document,'status':status}])
+    return status
+  else
+    throw 'Neb source protocol refused'
+  endif
+endfunction

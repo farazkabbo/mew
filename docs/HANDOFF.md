@@ -1,6 +1,6 @@
 # Handoff: state of the build
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -1210,7 +1210,7 @@ $_.CommandLine -match 'next|uvicorn|spawn_main' }`, then confirm ports 3000, 310
   decides); a useful model needs a few hundred labelled decisions per label. Warm inference
   with DistilBERT int8 took 93 ms in the browser here, over the brief's 30 ms for v2: try a
   smaller base (e.g. a 4-layer MiniLM/TinyBERT with a tokenizer.json) once data exists.
-- **Desktop:** Windows only (no macOS build, signing or auto-update). The hotkey and
+- **Historical desktop limitation (superseded by the Mac branch):** Windows only at this earlier milestone (no macOS build, signing or auto-update then). The hotkey and
   notifications were not exercised automatically (the owner was using the machine); the
   window, sidebar and intro were checked visually. Telemetry is per instance and in memory.
 - Quiz grading is the model's judgment against the lesson's answer. Maths answers aren't yet

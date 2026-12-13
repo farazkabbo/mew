@@ -23,6 +23,8 @@ mod apple_art;
 mod browser;
 #[path = "companion_media.rs"]
 mod companion;
+#[path = "media_ipc.rs"]
+mod ipc;
 #[path = "media_read.rs"]
 mod read_policy;
 
@@ -50,7 +52,7 @@ impl Failure {
         Self::Timeout => "The music player took too long to respond.",
         Self::Ambiguous => "More than one player is available. Leave one playing to choose it.",
         Self::Changed => "The player or track changed. Try the control again.",
-        _ => "Play media in Spotify, Music, TV, VLC, QuickTime, Cog, Swinsian, VOX, a permitted website in a paired browser, or a normal Chrome/Brave YouTube watch page.",
+        _ => "Play media in a supported native player, configured mpv/IINA, a permitted website in a paired browser, or a normal Chrome/Brave YouTube watch page.",
     }
     }
     fn native_read_notice(self) -> &'static str {
@@ -75,6 +77,8 @@ struct Track {
     browser: Option<browser::Identity>,
     #[serde(skip)]
     companion: Option<companion::Identity>,
+    #[serde(skip)]
+    ipc: Option<ipc::Identity>,
     #[serde(skip)]
     art: Option<String>,
     #[serde(default)]
@@ -104,6 +108,7 @@ impl Track {
             "com.apple.QuickTimePlayerX" if hashed_native_key(&self.track, "quicktime:") => {
                 "QuickTime Player"
             }
+            _ if ipc::accepts(self) => ipc::label(self)?,
             _ if companion::accepts(self) => "Browser",
             "com.google.Chrome" if browser::accepts(self) => "Chrome",
             "com.brave.Browser" if browser::accepts(self) => "Brave",
@@ -131,6 +136,11 @@ impl Track {
             now.can_next = next;
             now.can_previous = previous;
             now.skip_capabilities_reported = Some(true);
+        }
+        if let Some((next, previous, reported)) = ipc::capabilities(self) {
+            now.can_next = next;
+            now.can_previous = previous;
+            now.skip_capabilities_reported = Some(reported);
         }
         now.art = self.art.clone();
         Some(now)
@@ -332,6 +342,7 @@ fn run_command_before(
 struct Shared {
     open: AtomicBool,
     generation: AtomicU64,
+    runtime_generation: AtomicU64,
     target: Mutex<Option<Track>>,
     last_failure: Mutex<Option<Failure>>,
     native_warning: Mutex<Option<(u64, Failure)>>,
@@ -377,6 +388,10 @@ impl Shared {
     fn valid(&self, generation: u64) -> bool {
         self.open.load(Ordering::Acquire) && self.generation.load(Ordering::Acquire) == generation
     }
+    fn valid_for_runtime(&self, generation: u64, runtime_generation: u64) -> bool {
+        self.valid(generation)
+            && self.runtime_generation.load(Ordering::Acquire) == runtime_generation
+    }
 }
 enum Work {
     Panel(u64),
@@ -397,6 +412,14 @@ fn consent(app: &AppHandle) -> bool {
         consent_flags(config.paused, config.privacy.show_in_captures)
     })
 }
+fn current(app: &AppHandle, state: &Shared, generation: u64) -> bool {
+    super::runtime::of(app).is_ok_and(|runtime| {
+        let (config, reset) = runtime.snapshot();
+        !reset
+            && consent_flags(config.paused, config.privacy.show_in_captures)
+            && state.valid_for_runtime(generation, runtime.generation.load(Ordering::Acquire))
+    })
+}
 /// Registers an idle worker. Does not discover players or request permission.
 pub fn setup(app: &AppHandle) -> Result<(), String> {
     if app.try_state::<Service>().is_some() {
@@ -405,6 +428,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
     let shared = Arc::new(Shared {
         open: AtomicBool::new(false),
         generation: AtomicU64::new(0),
+        runtime_generation: AtomicU64::new(0),
         target: Mutex::new(None),
         last_failure: Mutex::new(None),
         native_warning: Mutex::new(None),
@@ -418,6 +442,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
             let mut runner = Osascript;
             let mut failed_generation = None;
             let mut readers = read_policy::Providers::default();
+            let mut dedicated = ipc::Providers::default();
             loop {
                 let work = match rx.recv_timeout(REFRESH) {
                     Ok(work) => Some(work),
@@ -425,23 +450,24 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
                 let generation = state.generation.load(Ordering::Acquire);
-                if !state.valid(generation)
-                    || !consent(&worker_app)
+                if !current(&worker_app, &state, generation)
                     || (work.is_none() && failed_generation == Some(generation))
                 {
                     continue;
                 }
-                let valid = || state.valid(generation) && consent(&worker_app);
+                let valid = || current(&worker_app, &state, generation);
                 let result = match work {
                     Some(Work::Panel(token)) if token != generation => continue,
                     Some(Work::Control(token, target, control)) => {
                         if token != generation {
                             continue;
                         }
-                        if target.companion.is_some() {
+                        if target.ipc.is_some() {
+                            ipc::control(&target, control, &valid)
+                        } else if target.companion.is_some() {
                             let control_state = state.clone();
                             let control_app = worker_app.clone();
-                            let gate = Arc::new(move || control_state.valid(generation) && consent(&control_app));
+                            let gate = Arc::new(move || current(&control_app, &control_state, generation));
                             companion::control(&worker_app, generation, &target, control, &valid, gate)
                         } else if target.browser.is_some() {
                             browser::query(&worker_app, generation, Some((*target, control)), None).map(|_| ())
@@ -474,7 +500,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
-                let reading = readers.refresh(
+                let reading = readers.refresh_with_ipc(
                     generation,
                     result,
                     running_native_players,
@@ -483,6 +509,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                             .run_before(&read_arguments(provider, previous.as_ref()), &valid, deadline)
                             .and_then(|bytes| parse(&bytes))
                     },
+                    (ipc::configured(), |deadline| dedicated.query_before(generation, &valid, deadline)),
                     || {
                         let retained = previous.clone().filter(|track| track.browser.is_some());
                         let prior_companion = previous
@@ -535,7 +562,7 @@ fn publish(
 ) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if !state.valid(generation) || !consent(&app_handle) {
+        if !current(&app_handle, &state, generation) {
             return;
         }
         if query
@@ -594,9 +621,14 @@ pub fn panel(app: &AppHandle, open: bool) -> Result<(), String> {
         return Err("Music controls require unpaused visible Mac overlays.".into());
     }
     let state = service(app)?;
+    let runtime_generation = super::runtime::of(app)?.generation.load(Ordering::Acquire);
     let Some(generation) = state.shared.transition(open) else {
         return Ok(());
     };
+    state
+        .shared
+        .runtime_generation
+        .store(runtime_generation, Ordering::Release);
     // Clear metadata immediately on open/close. Main-queue completion checks prevent an
     // older clear from overwriting a newer session after close/reopen.
     let shared = state.shared.clone();
@@ -628,7 +660,7 @@ pub fn close(app: &AppHandle) -> Result<(), String> {
 pub fn control(app: &AppHandle, control: Control) -> Result<(), String> {
     let state = service(app)?;
     let generation = state.shared.generation.load(Ordering::Acquire);
-    if !state.shared.valid(generation) || !consent(app) {
+    if !current(app, &state.shared, generation) {
         return Err("Open the music panel with unpaused visible Mac overlays first.".into());
     }
     let target = state
@@ -673,10 +705,10 @@ impl PlaybackSnapshot {
 pub fn intent_generation(app: &AppHandle) -> Option<u64> {
     let state = service(app).ok()?;
     let token = state.shared.generation.load(Ordering::Acquire);
-    (state.shared.valid(token) && consent(app)).then_some(token)
+    current(app, &state.shared, token).then_some(token)
 }
 pub fn is_current(app: &AppHandle, token: u64) -> bool {
-    consent(app) && service(app).is_ok_and(|s| s.shared.valid(token))
+    service(app).is_ok_and(|s| current(app, &s.shared, token))
 }
 /// Republish pins/current metadata without sending another AppleEvent.
 pub fn refresh(app: &AppHandle) {
@@ -696,6 +728,11 @@ pub fn open_pin(app: &AppHandle, id: &str) -> Result<(), String> {
 }
 pub fn unpin(app: &AppHandle, id: &str) -> Result<(), String> {
     super::media_pins::unpin(app, id)
+}
+
+/// Explicit owner-run local pairing, before any app/Keychain/runtime initialization.
+pub(crate) fn configure_local_roon() -> Result<(), String> {
+    ipc::configure_roon().map_err(|_| "Local Roon configuration refused. Verify the private code pin, local server, approval and zone selection.".into())
 }
 
 #[cfg(test)]
@@ -722,6 +759,7 @@ mod tests {
             playing: false,
             browser: None,
             companion: None,
+            ipc: None,
             art: None,
             artwork_url: None,
         }
@@ -971,6 +1009,7 @@ mod tests {
         let state = Shared {
             open: AtomicBool::new(false),
             generation: AtomicU64::new(0),
+            runtime_generation: AtomicU64::new(0),
             target: Mutex::new(None),
             last_failure: Mutex::new(None),
             native_warning: Mutex::new(None),
@@ -998,6 +1037,7 @@ mod tests {
         let state = Shared {
             open: AtomicBool::new(true),
             generation: AtomicU64::new(8),
+            runtime_generation: AtomicU64::new(0),
             target: Mutex::new(Some(fixture())),
             last_failure: Mutex::new(None),
             native_warning: Mutex::new(None),
@@ -1019,6 +1059,7 @@ mod tests {
         let state = Shared {
             open: AtomicBool::new(false),
             generation: AtomicU64::new(0),
+            runtime_generation: AtomicU64::new(0),
             target: Mutex::new(None),
             last_failure: Mutex::new(None),
             native_warning: Mutex::new(None),
@@ -1052,6 +1093,7 @@ mod tests {
         let state = Shared {
             open: AtomicBool::new(true),
             generation: AtomicU64::new(4),
+            runtime_generation: AtomicU64::new(0),
             target: Mutex::new(Some(fixture())),
             last_failure: Mutex::new(None),
             native_warning: Mutex::new(None),
@@ -1062,5 +1104,19 @@ mod tests {
         assert!(state.valid(5));
         state.open.store(false, Ordering::Release);
         assert!(!state.valid(5));
+    }
+    #[test]
+    fn account_reset_invalidates_media_before_the_close_callback_runs() {
+        let state = Shared {
+            open: AtomicBool::new(true),
+            generation: AtomicU64::new(4),
+            runtime_generation: AtomicU64::new(9),
+            target: Mutex::new(Some(fixture())),
+            last_failure: Mutex::new(None),
+            native_warning: Mutex::new(None),
+        };
+        assert!(state.valid_for_runtime(4, 9));
+        assert!(!state.valid_for_runtime(4, 10));
+        assert!(state.valid(4));
     }
 }

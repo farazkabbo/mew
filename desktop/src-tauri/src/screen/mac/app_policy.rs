@@ -20,7 +20,7 @@ pub enum PrivateState {
 }
 
 pub fn classify_app(bundle_id: &str) -> AppClass {
-    if crate::ide_companion::supports(bundle_id) {
+    if crate::ide_companion::supports_capture(bundle_id) {
         return AppClass::CaptureNative;
     }
     let bundle = bundle_id.to_ascii_lowercase();

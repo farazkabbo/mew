@@ -1,8 +1,63 @@
 # Mac manual testing guide
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](../docs/MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](../docs/MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
+
+## Dedicated source and configured media acceptance
+
+These are owner-run installed checks, not results inferred from fixtures. Use disposable local
+source/media and [the complete setup guide](../docs/MAC_DEDICATED_INTEGRATIONS.md). Record real
+producer/macOS versions and distinguish expected refusal, uncertainty and defects.
+
+1. **Packaged setup:** In Finder open Neb.app → Show Package Contents →
+   `Contents/Resources/source-companions`. Copy/extract the desired ZIP outside the app. Verify
+   its included standalone instructions, manifest and trust/reset workflow without a checkout.
+   Media setup requires separately installed Node22+ but downloads no packages.
+2. **Common source privacy:** Approve each signed running editor for reading in Privacy → Other
+   native apps; enable account, Screen Coach, visible overlays and click/type consent. Keep exactly
+   one window including hidden/minimized windows. Ask for self-contained new content at an empty
+   caret. Confirm this flow takes no capture and uploads neither source/path nor image/material.
+   Selected text and rewrite/fix/continue requests must refuse, with no source mutation.
+3. **MarkEdit:** Use one saved local document under `/Users` or `/Volumes`, allow Automation when
+   appropriate and verify direct insertion after complete generation. Undo once. Change source,
+   selection, focus, document, app grant or process during generation and expect refusal. Reject
+   previews, nested editors, read-only/composing buffers, dialogs and multiple documents/windows.
+4. **Nova:** Install the extension and explicitly trust the exact Neb app/helper. Prepare new text,
+   invoke Apply at the intended empty caret and confirm its Cancel-first workspace panel. Verify
+   canonical focused AXDocument binding with two different local files, renamed/symlinked files,
+   extra workspaces/windows, missing/directory AXDocument and restart/stale-runtime cases. No
+   native document match means refusal, not a title fallback. Check source/selection changes,
+   Unicode/CRLF, Undo and uncertain queued edits; no retry or automatic mode is permitted.
+5. **MacVim:** Install the extracted Vim package, run `:NebTrust` and `:NebApply` in the GUI at an
+   empty normal-mode caret. Verify one Undo, Unicode/CRLF/file options, source/changedtick changes,
+   focus/window/tab switches and lifetime. Reject nonempty visual ranges for this flow, terminal,
+   prompt, quickfix, command/insert mode, macros, completion, remote/read-only/binary buffers and
+   disabled Undo. Restart/reset/rebuild must require trust again.
+6. **Source cancellation:** During preparation and Apply, test Escape, pause, sign-out/account
+   replacement, permission removal, expiry and transport loss. An already dispatched operation
+   can be uncertain and cannot be rolled back by cancellation; inspect before another request.
+7. **mpv/IINA:** Provision the exact signed executable with `setup.mjs`, set the printed private
+   input-ipc-server path yourself, keep the socket `0600` and directory `0700`, then open Music.
+   Test signed CLI mpv without an app bundle, each fixed control, relative/local/HTTPS sources,
+   source/state changes, one IINA instance/window, changed/replaced sockets and unsigned/hash-
+   changed/broad-permission pins. No player launch or arbitrary JSON/run/eval command is allowed.
+8. **Clementine:** Enable its own authenticated remote, provision actual port/code using a private
+   settings file and verify title/state/control. Replace the endpoint with an unrelated same-user
+   listener: no authentication code may be sent. Test source/state/process changes and failed
+   writes. Dispatch has no command ACK and must not claim confirmed execution or retry.
+9. **Roon:** Provision its actual local API owner process/port, run the built Neb executable with
+   `--configure-local-media roon`, enable the extension in Roon and choose one displayed zone.
+   Verify that normal Music controls address only that configured zone, labeled Roon zone.
+   Change zone/core/queue/metadata/capabilities, revoke the extension/token, substitute a listener
+   or stop/relaunch the server; stale identities must refuse, never retarget or retry. No current-
+   queue-item or foreground-source attribution is claimed. Reconfigure the chosen zone explicitly.
+10. **All media:** Test one playing source, two playing sources, multiple paused sources, slow
+    reads, account changes, pause/reset and closing/hiding Music. Verify per-panel suspension,
+    unreported skip notices for mpv/IINA/Clementine, explicit Roon flags, no raw paths/tokens/codes
+    in UI/logs, no artwork fetch from configured providers and no new capture authorization.
+
+[Final automated verification](../docs/MAC_DEDICATED_VERIFICATION.md) is separate from these checks.
 
 ## Current app-control and media acceptance
 

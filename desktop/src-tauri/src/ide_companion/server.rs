@@ -197,11 +197,19 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         || (automatic && !prepared.as_deref().is_some_and(wire::id))
         || (!automatic && (prepared.is_some() || captured_at_unix_ms.is_some()))
         || (automatic && captured_at_unix_ms.is_none())
-        || ide != if xcode { "xcode" } else { "jetbrains" }
+        || if xcode {
+            ide != "xcode"
+        } else {
+            !matches!(ide.as_str(), "jetbrains" | "nova" | "macvim")
+        }
+        || (ide != "jetbrains" && automatic)
     {
         return Err(wire::invalid());
     }
     let peer = auth::authenticate_editor(&socket, xcode, ide_pid)?;
+    if peer.source_kind() != ide {
+        return Err(denied());
+    }
     if b.clients.fetch_add(1, Ordering::AcqRel) >= 4 {
         b.clients.fetch_sub(1, Ordering::AcqRel);
         return Err(denied());
@@ -233,11 +241,14 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         p
     };
     // Taking the slot consumes it even if transport or mutation later becomes uncertain.
-    if !peer.matches(
-        p.target.process.pid,
-        &p.target.process.bundle_id,
-        p.target.process.launch_time_bits,
-    ) || !automatic_current(&p, automatic)
+    if (p.source_only && c.start != c.end)
+        || !crate::screen::mac::source_access::document_matches(app, &p.target, &c.document)
+        || !peer.matches(
+            p.target.process.pid,
+            &p.target.process.bundle_id,
+            p.target.process.launch_time_bits,
+        )
+        || !automatic_current(&p, automatic)
         || !live(app, b, &p)
     {
         return reject(&mut io, "changed");
@@ -255,6 +266,7 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
                 &p.target.process.bundle_id,
                 p.target.process.launch_time_bits,
             ) && automatic_current(&p, automatic)
+                && crate::screen::mac::source_access::document_matches(app, &p.target, &c.document)
                 && live(app, b, &p)
         },
     )?;
@@ -268,6 +280,9 @@ fn watch(b: &Broker, socket: &mut UnixStream, pid: i32, after: &str) -> io::Resu
         return Err(wire::invalid());
     }
     let peer = auth::authenticate_editor(socket, false, pid)?;
+    if peer.source_kind() != "jetbrains" {
+        return Err(denied());
+    }
     if b.watchers.fetch_add(1, Ordering::AcqRel) >= 4 {
         b.watchers.fetch_sub(1, Ordering::AcqRel);
         return Err(denied());

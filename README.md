@@ -1,6 +1,6 @@
 # mew
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](docs/MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](docs/MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](docs/MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](docs/MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -17,7 +17,9 @@ Product brief: [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md) · Build status and de
 The Mac implementation lives in the same project as Windows. Start with [Mac setup and
 architecture](docs/MAC_APP.md), [current parity and limits](docs/MAC_PARITY.md), and the
 [manual test guide](desktop/MAC_TESTING.md). The optional [IDE companions](ide-companion/README.md)
-include opt-in automatic JetBrains source editing and Xcode's explicit source command.
+include opt-in automatic JetBrains source editing, Xcode's explicit source command and
+Nova/MacVim explicit Apply. MarkEdit uses a fixed direct bridge; the three new producers use
+[empty-caret source-only Write](docs/MAC_DEDICATED_INTEGRATIONS.md#source-only-write).
 Local builds/tests are separate from owner Apple signing, extension activation and distribution.
 
 Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
@@ -38,7 +40,8 @@ packages/ink/        Framework-free ink logic: geometry, line segmentation, undo
                      tutor's handwriting (glyphs, LaTeX, placement, plots and diagrams)
 desktop/             Neb for Windows and macOS: one Tauri v2 shell, native tools and shared notebook
 browser-extension/   Browser companions for supported profiles; Safari has native extension packaging
-ide-companion/       JetBrains automatic/explicit source editing and Xcode source command
+ide-companion/       JetBrains/Xcode companions plus Nova/MacVim and fixed MarkEdit source bridges
+media-companion/     Explicit owner provisioning for mpv/IINA/Clementine/Roon local media
 ml/                  Mew v2: dataset → fine-tuning → the in-browser gate model
 scripts/             Dev tooling (`pnpm health`, glyph table builder)
 ```

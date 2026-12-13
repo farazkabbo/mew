@@ -262,6 +262,7 @@ fn read_before(
         playing: media.playing,
         browser: None,
         companion: Some(identity),
+        ipc: None,
         art: None,
         artwork_url: None,
     }))
@@ -474,6 +475,7 @@ mod tests {
                 window,
                 media,
             }),
+            ipc: None,
             art: None,
             artwork_url: None,
         }

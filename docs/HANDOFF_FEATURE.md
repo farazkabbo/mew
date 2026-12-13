@@ -1,9 +1,16 @@
-# Handoff (Windows) — being built
+# Handoff — feature history and platform status
+
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 > Stop mid-task, say "hand this off to Rahbir", and your teammate picks up from that exact moment.
 > neb explains where you got to, out loud, with replays. No catch-up meeting.
 
-Status: built behind a flag (`HANDOFF_ENABLED=1` plus `HANDOFF_BETA_USERS`). Everything
+The Windows-specific implementation and acceptance notes below record the original November
+milestone. The Mac branch also implements guarded Handoff through `mac/handoff_runtime.rs` and
+CryptoKit; see [current parity](MAC_PARITY.md). Dedicated source/media integrations do not grant
+Handoff new capture or document-content access.
+
+Original milestone status: built behind a flag (`HANDOFF_ENABLED=1` plus `HANDOFF_BETA_USERS`). Everything
 user-facing says "being built". The owner's brief (2026-11-24) is the source; this file records
 what was built, the decisions, and the privacy story in plain words.
 

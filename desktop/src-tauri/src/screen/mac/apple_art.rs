@@ -345,6 +345,7 @@ mod tests {
             playing: true,
             browser: None,
             companion: None,
+            ipc: None,
             art: None,
             artwork_url: None,
         };

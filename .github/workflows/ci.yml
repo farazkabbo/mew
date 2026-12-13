@@ -113,9 +113,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
       - run: rustup default stable
-      - name: Build the Mac browser sidecar before Tauri resolves bundle resources
+      - name: Build Mac companions before Tauri resolves bundle resources
         if: runner.os == 'macOS'
-        run: node desktop/scripts/browser-companion.mjs build --profile debug
+        run: |
+          node desktop/scripts/build-source-companions.mjs
+          node desktop/scripts/browser-companion.mjs build --profile debug
       - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
       - run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Synthetic Mac native bridge checks
@@ -128,6 +130,8 @@ jobs:
           sh desktop/src-tauri/native/macos/tests/verify_ide_auth.sh
           bash ide-companion/jetbrains/test.sh
           bash ide-companion/xcode/test.sh
+          sh ide-companion/macvim/test.sh
+          sh desktop/src-tauri/native/macos/tests/verify_media_peer.sh
 
   secrets:
     runs-on: ubuntu-latest

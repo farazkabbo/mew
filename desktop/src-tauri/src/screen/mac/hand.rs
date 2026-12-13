@@ -181,23 +181,27 @@ pub fn route_intent(app: &AppHandle, text: &str, requested: Intent) -> Result<bo
             let result = if let Some(mode) = mode {
                 run(&handle, ticket, &text, mode)
             } else {
-                let result = capture_session::capture_window(
-                    &handle,
-                    pipeline::Intent::Ask,
-                    ticket.generation,
-                )
-                .and_then(|frame| {
-                    approve_step(
+                let result = if let Some(target) = super::source_access::candidate(&handle) {
+                    write_source_only(&handle, ticket, &text, target)
+                } else {
+                    capture_session::capture_window(
                         &handle,
-                        ticket,
-                        &frame,
-                        &Action::Write {
-                            request: text.clone(),
-                        },
-                        false,
-                    )?;
-                    write_document(&handle, ticket, &text, None, &frame)
-                });
+                        pipeline::Intent::Ask,
+                        ticket.generation,
+                    )
+                    .and_then(|frame| {
+                        approve_step(
+                            &handle,
+                            ticket,
+                            &frame,
+                            &Action::Write {
+                                request: text.clone(),
+                            },
+                            false,
+                        )?;
+                        write_document(&handle, ticket, &text, None, &frame)
+                    })
+                };
                 record(
                     &handle,
                     ticket,
@@ -747,7 +751,7 @@ fn open(
 /// Validate every stream event before dispatching that piece. A later failure retains an
 /// explicit partial-input result; a malformed piece itself never reaches native input.
 #[derive(Default)]
-struct Writing {
+pub(super) struct Writing {
     started: bool,
     done: bool,
     text: String,
@@ -760,7 +764,7 @@ impl Drop for Writing {
     }
 }
 impl Writing {
-    fn feed(&mut self, line: &str) {
+    pub(super) fn feed(&mut self, line: &str) {
         if self.error.is_some() {
             return;
         }
@@ -818,11 +822,11 @@ impl Writing {
         }
         Ok(())
     }
-    fn take_prepared(&mut self) -> Result<String, String> {
+    pub(super) fn take_prepared(&mut self) -> Result<String, String> {
         self.validate()?;
         Ok(std::mem::take(&mut self.text))
     }
-    fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self) -> Result<(), String> {
         if let Some(error) = &self.error {
             Err(error.clone())
         } else if !self.started || !self.done || self.text.is_empty() {
@@ -976,6 +980,63 @@ fn prepare_source(
     if !current(app, t) {
         crate::ide_companion::cancel(app);
         return Err("The source edit was cancelled.".into());
+    }
+    Ok(())
+}
+fn write_source_only(
+    app: &AppHandle,
+    t: Ticket,
+    request: &str,
+    target: pipeline::Target,
+) -> Result<(), String> {
+    if !current(app, t) || !super::source_access::current(app, &target) {
+        return Err("Approve this signed app for reading in Privacy → Other native apps, enable Let Neb click, and leave exactly one writable source window focused.".into());
+    }
+    let stamp = capture_session::content_stamp();
+    let valid = || current(app, t);
+    if super::markedit_source::supports(&target.process.bundle_id) {
+        let snapshot = super::markedit_source::snapshot(app, &target, &valid)?;
+        if !snapshot.is_insertion() {
+            return Err("Source-only writing inserts new content at an empty caret. Remove the selection and describe the new content to write.".into());
+        }
+        let mut text = super::source_write::generate(
+            app,
+            &t.account,
+            request,
+            &target.process.bundle_id,
+            &valid,
+        )?;
+        let outcome = if super::source_access::current(app, &target)
+            && super::markedit_source::current(app, &target, &snapshot, &valid)
+        {
+            super::markedit_source::apply(app, &target, snapshot, &text, &valid)
+        } else {
+            Err("The source or privacy settings changed before applying the edit.".into())
+        };
+        crate::screen::secret::wipe(unsafe { text.as_bytes_mut() });
+        outcome?;
+        say(
+            app,
+            "Source edit applied. Use Undo in MarkEdit to reverse it.",
+            t,
+        );
+    } else {
+        let text = super::source_write::generate(
+            app,
+            &t.account,
+            request,
+            &target.process.bundle_id,
+            &valid,
+        )?;
+        if !valid() || !super::source_access::current(app, &target) {
+            return Err("The source or privacy settings changed before preparing the edit.".into());
+        }
+        crate::ide_companion::prepare(app, &target, t.generation, t.account, text, stamp)?;
+        say(
+            app,
+            "Source edit prepared. Use Apply Neb's Prepared Edit in your editor.",
+            t,
+        );
     }
     Ok(())
 }

@@ -1,11 +1,13 @@
 # Mac media player adapters
 
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+
 Neb's island uses the same product UI as Windows. macOS reads supported players through fixed
 public interfaces rather than Windows GSMTC. Opening the panel is explicit; closing it,
 pausing/revoking consent or changing account invalidates queued results. The current producer
 sweep and exact exclusions are in [the completion record](MAC_APP_MEDIA_COMPLETION.md).
 
-## Native players
+## Eight built-in native players
 
 | Player      | Public adapter                                          | Controls                                                |
 | ----------- | ------------------------------------------------------- | ------------------------------------------------------- |
@@ -20,6 +22,21 @@ sweep and exact exclusions are in [the completion record](MAC_APP_MEDIA_COMPLETI
 
 Approved browser profiles use existing bounded HTML audio/video/MediaSession companion adapters.
 These are separate from native provider permission and cannot confer capture grants.
+
+## Four configured local providers
+
+| Provider   | Public contract                         | Owner setup / limits                                                                             |
+| ---------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| mpv        | Private Unix JSON IPC                   | Signed CLI executable and exact code pin; fixed source/state reads and pause/weak skip controls  |
+| IINA       | Configured mpv IPC                      | Exact signed IINA peer and private socket; one instance/window per endpoint                      |
+| Clementine | Authenticated local protobuf            | Explicit port/code in private settings file; established kernel peer proof before authentication |
+| Roon zone  | Local official MOO/1 WebSocket services | Owner-enabled Registered token, explicit core/zone selection and zone-session controls           |
+
+[Provisioning instructions](MAC_DEDICATED_INTEGRATIONS.md#configured-local-media-setup) include
+the exact `setup.mjs` and Neb Roon configuration commands. All four retain local secrets/source
+identity, require fresh native peer/code/source checks and never retry an uncertain mutation.
+Roon reports explicit capabilities; mpv/IINA/Clementine do not report dynamic skip flags through
+these contracts. No provider grants capture or attribution authority.
 
 ## Source and state
 
@@ -50,9 +67,9 @@ metadata calls are not preemptible, so this is not a hard wall-time guarantee fo
 Denied/timed-out providers remain suspended for the current panel session; explicit reopen resets
 that session. Playing/paused arbitration preserves existing ambiguity refusals and browser rules.
 
-The existing Automation purpose text covers requested playback reads/controls. No new permission,
-service/plugin, global media key, arbitrary socket, private framework or Control Center scrape
-is introduced.
+For the eight built-in adapters, existing Automation purpose text covers playback reads/controls.
+The four dedicated providers instead require explicit owner configuration. Neither path adds global
+media keys, arbitrary socket/command relays, private frameworks or Control Center scraping.
 
 ## Skip availability in the UI
 

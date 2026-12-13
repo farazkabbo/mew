@@ -14,10 +14,13 @@
       "hardenedRuntime": true,
       "entitlements": "Entitlements.plist"
     },
-    "externalBin": ["binaries/neb-browser-host"]
+    "externalBin": ["binaries/neb-browser-host"],
+    "resources": {
+      "resources/source-companions/": "source-companions/"
+    }
   },
   "build": {
-    "beforeDevCommand": "node scripts/browser-companion.mjs build --profile debug && pnpm run build:shell",
-    "beforeBuildCommand": "node scripts/browser-companion.mjs build && pnpm run build:shell"
+    "beforeDevCommand": "pnpm run build:source-companions && node scripts/browser-companion.mjs build --profile debug && pnpm run build:shell",
+    "beforeBuildCommand": "pnpm run build:source-companions && node scripts/browser-companion.mjs build && pnpm run build:shell"
   }
 }

@@ -27,6 +27,8 @@ const SAFETY_OVERLAP_CHARS = 200;
 export const SCREEN_WRITE_MESSAGES = {
   unsafe: "I can't type that one. Try asking another way.",
   nothing: "I couldn't write that just now. Try again in a moment.",
+  sourceOnly:
+    "Existing source was not sent. Describe the new content to write; unseen text cannot be rewritten or continued.",
 } as const;
 
 export type ScreenWriteDeps = {
@@ -57,6 +59,19 @@ export async function* writeForScreen(
   signal?: AbortSignal,
   deps: ScreenWriteDeps = screenWriteDeps,
 ): AsyncGenerator<ScreenWriteEvent> {
+  if (request.context === "source_only") {
+    const explicitNewContent =
+      /^(?:(?:hey\s+)?(?:neb|mew)[,:\s]+)?(?:(?:please|can you|could you|would you)\s+)?(?:write|type|insert|add|create|generate|draft|compose)\s+(?:new|a|an|some)\s+\S.{8,}/i;
+    const needsExistingSource =
+      /\b(?:rewrite|reword|rephrase|fix|correct|continue|shorten|translate|summari[sz]e|improve|refactor|optimi[sz]e|selected|selection|above|below|this|these|those|it|current|existing|previous|prior|same|rest|remaining)\b/i;
+    if (
+      !explicitNewContent.test(request.transcript.trim()) ||
+      needsExistingSource.test(request.transcript)
+    ) {
+      yield { type: "error", message: SCREEN_WRITE_MESSAGES.sourceOnly };
+      return;
+    }
+  }
   let raw = "";
   let started = false;
   let stopped = false;
@@ -68,6 +83,11 @@ export async function* writeForScreen(
       const speech = completedStringField(raw, "speech")?.trim();
       const kind = ScreenWriteKind.safeParse(completedStringField(raw, "kind"));
       if (!speech || !kind.success) return;
+      if (request.context === "source_only" && kind.data !== "insert") {
+        stopped = true;
+        yield { type: "error", message: SCREEN_WRITE_MESSAGES.sourceOnly };
+        return;
+      }
       started = true;
       const turnId = deps.newTurnId();
       if (unsafeReasons(speech).length > 0) {
@@ -114,7 +134,15 @@ export async function* writeForScreen(
       system: inLanguage(SCREEN_WRITE_PROMPT.system, language),
       input: [
         { type: "text" as const, text: renderWriteInput(request) },
-        { type: "image" as const, base64: request.image.jpeg, mimeType: "image/jpeg" as const },
+        ...(request.image
+          ? [
+              {
+                type: "image" as const,
+                base64: request.image.jpeg,
+                mimeType: "image/jpeg" as const,
+              },
+            ]
+          : []),
       ],
       schema: ScreenWriteModelResponse,
       // Writing needs no reasoning, and the student is waiting with the document open.

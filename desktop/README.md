@@ -1,6 +1,6 @@
 # Mew desktop app
 
-Current app-control/media completion: [supported contracts, producer sweep and exact limits](../docs/MAC_APP_MEDIA_COMPLETION.md). Ulysses, guarded native list navigation, Swinsian and VOX are implemented; unsupported native skip-state reporting is visible in the panel.
+Current dedicated integrations (2026-12-12): [owner setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](../docs/MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
 
 Final completion record: [feasible gaps, privacy boundaries and acceptance](../docs/MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
 
@@ -44,6 +44,15 @@ A [Tauri v2](https://v2.tauri.app) shell around the Mew web app. The window show
 
 The web app still runs on its servers (keys stay there): the desktop app needs the Next.js and
 API servers, either your `npm run dev` or a deployment.
+
+## Dedicated Mac integrations
+
+[The current guide](../docs/MAC_DEDICATED_INTEGRATIONS.md) covers explicit native read approvals,
+source-only new writing in MarkEdit/Nova/MacVim, private media code pins and the owner-run Roon
+core/zone selection command. Source-only Write requires an empty caret and sends no image or
+existing source. These contracts do not authorize generic app control or capture. Final check
+results are in [the verification record](../docs/MAC_DEDICATED_VERIFICATION.md); the Windows
+implementation details below are unchanged.
 
 ## Build and run
 

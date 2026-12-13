@@ -258,6 +258,7 @@ fn snapshot(
             art: None,
             artwork_url: None,
             companion: None,
+            ipc: None,
             browser: Some(Identity {
                 window: window.id,
                 bounds: [
@@ -508,6 +509,7 @@ mod tests {
             art: None,
             artwork_url: None,
             companion: None,
+            ipc: None,
             browser: Some(Identity {
                 window: 4,
                 bounds: [0., 0., 800., 600.],

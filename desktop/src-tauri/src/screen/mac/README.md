@@ -30,3 +30,18 @@ local host. That bridge cannot grant capture/input permission.
 Most files have local `#[cfg(test)]` modules. Run the whole native suite for cross-module
 changes; Node tests also cover fixed JXA adapters and bundled settings behavior. Synthetic tests
 must not query personal windows or deliver real desktop input.
+
+## Dedicated source and media contracts
+
+Read [the setup and architecture guide](../../../../../docs/MAC_DEDICATED_INTEGRATIONS.md)
+for the optional source/media producers. `source_access.rs` authorizes only dedicated source
+operations; it cannot grant capture or generic input. `source_write.rs` calls the existing
+authenticated Write service without an image or document content. `markedit_source.rs` owns
+the fixed MarkEdit bridge. Nova/MacVim use the shared `ide_companion` broker outside this
+directory; only JetBrains has its separately enabled automatic source mode.
+
+`media_ipc.rs` owns private mpv/IINA Unix sockets and local media lifecycle. `media_local.rs`
+adds explicitly pinned IPv4 loopback peers; `media_clementine.rs` and `media_roon.rs` contain
+fixed producer protocols. These adapters join the existing media actor and cancellation budget.
+Roon targets an owner-selected zone session and does not establish current-item provenance.
+None of these modules may become a general script/command/socket proxy.
