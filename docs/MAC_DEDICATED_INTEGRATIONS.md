@@ -1,6 +1,6 @@
 # Dedicated Mac source and media integrations
 
-Updated 2026-12-12 for `feature/macbook`, after `8b4e352`. This is the current setup and contract
+Updated 2026-12-17 for `feature/macbook`. This is the current setup and contract
 guide. It supersedes older conclusions that excluded configured sockets, producer plugins or
 paired local APIs from scope: the owner explicitly authorized those integrations. Capture,
 account, source and input privacy requirements remain unchanged.
@@ -11,12 +11,20 @@ are separate; no installed editor/player acceptance is asserted here.
 
 ## Coverage
 
-| Contract                                    | Producers                                                          | Entry point                                                                   |
-| ------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| Eight built-in native media adapters        | Spotify, Apple Music, Apple TV, VLC, QuickTime, Cog, Swinsian, VOX | Open Music with a supported player already running                            |
-| Four owner-configured local media providers | mpv, IINA, Clementine, Roon zone session                           | Provision the exact executable/endpoint below, then open Music                |
-| Source-only new writing                     | MarkEdit, Nova, MacVim                                             | Explicit Write request, writable saved local source, empty caret              |
-| Existing IDE source editing                 | JetBrains, Xcode                                                   | Existing explicit Apply; only JetBrains has separately enabled automatic mode |
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Other
+listed adapters are retained optional integrations; installing/configuring them is not a
+requirement for basic release acceptance. [The core handoff](MAC_CORE_COMPLETION.md) records the
+latest app-control/source changes and final automated results.
+
+| Contract                                    | Producers                                                          | Entry point                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Eight built-in native media adapters        | Spotify, Apple Music, Apple TV, VLC, QuickTime, Cog, Swinsian, VOX | Open Music with a supported player already running                           |
+| Four owner-configured local media providers | mpv, IINA, Clementine, Roon zone session                           | Provision the exact executable/endpoint below, then open Music               |
+| Source-only new writing                     | MarkEdit, Nova, MacVim                                             | Explicit Write request, writable saved local source, empty caret             |
+| Literal selection replacement               | MarkEdit, Nova, MacVim                                             | “Replace selection with …”                                                   |
+| Rewrite selected source                     | MarkEdit, Nova, MacVim                                             | Explicit rewrite command and Cancel-first consent to share the exact excerpt |
+| Optional automatic application              | JetBrains, MacVim                                                  | Locally enabled source companion                                             |
+| Existing IDE source editing                 | JetBrains, Xcode                                                   | Existing explicit Apply                                                      |
 
 Browser media remains a separate supported path. These are named producer contracts, not
 system-wide media enumeration or unrestricted control of an approved application.
@@ -62,6 +70,40 @@ MarkEdit do not join automatic capture classification. A plugin or bridge grants
 embedded-web capture, generic AX typing, menu or command authority. A separate capture must pass
 the existing capture checks and can refuse even when source-only Write is supported.
 
+### Selected text
+
+- **Literal replacement.** Say “Replace selection with” followed by the exact replacement. Neb
+  uses the dictated text without asking the writing model or reading the selection's contents.
+  Supported whitespace is preserved; an invalid or over-limit payload refuses rather than being
+  trimmed or truncated.
+  In MarkEdit, select the destination before asking. In Nova and MacVim, select the destination
+  before invoking the editor's Apply command. An empty caret cannot receive a literal replacement.
+- **Contextual rewrite.** In MarkEdit, select the text and say “Rewrite selected text,” optionally
+  followed by an instruction such as “make it shorter.” In Nova, use **Editor → Rewrite Selected
+  Text with Neb…**. In MacVim, use the documented Visual-mode rewrite mapping. The two plugins
+  ask for a clarity rewrite. Review the exact excerpt in **Neb's own native dialog**, then explicitly
+  select **Share and Rewrite**. Cancel is the default. Neb sends the approved excerpt and the instruction to the
+  authenticated Write service. It replaces the original selection only with a complete, validated
+  response while the same editor, selection, document revision and privacy authority remain current.
+
+Neb's native consent dialog states: "Only this selection is shared. Text already sent cannot be
+recalled. If the source changes, Neb will not apply the replacement."
+
+The original producer lease is checked during request construction, immediately before dispatch,
+and again at the first body read that hands approved bytes to the HTTP SDK. The relay carries two
+fresh, bounded producer challenges for the latter checks. Bytes accepted by the SDK can already
+be buffered or in transit; later cancellation cannot recall them. The checks do not make socket
+writes atomic with editor changes. A changed source stops subsequent work and refuses application.
+
+The selected-source path checks one excerpt of at most 2,000 UTF-16 units with native redaction
+before showing it for approval. Detected protected details stop the rewrite. The request carries
+the instruction, editor label and exact approved excerpt through the existing Write account,
+rate-limit and provider path. Other buffer contents, screenshots, source hashes and file paths
+stay local. The exact rendered request must also pass the shared provider redactor unchanged;
+protected content is refused rather than replaced with placeholders. The generated replacement is
+buffered in full and must contain only supported visible text, with tab/newline allowed, and at
+most 12,000 UTF-16 units. No partial selected-source replacement is applied or offered.
+
 ### MarkEdit: direct application
 
 No plugin, service, socket or script installation is needed. Neb embeds fixed audited programs
@@ -70,10 +112,14 @@ command. macOS may request Automation permission for Neb to address MarkEdit.
 
 With one saved local document under `/Users` or `/Volumes`, focus an empty caret and invoke Write.
 The native caller snapshots the target before generation, rechecks it afterward and applies one
-insertion. The producer retains actual editor/immutable CodeMirror state, selection, file identity
+insertion. That same producer can replace one verified nonempty range on explicit request. It
+retains actual editor/immutable CodeMirror state, selection, file identity
 and a single-use expiring nonce. Final comparison and one literal transaction dispatch are
-synchronous; ordinary MarkEdit Undo reverses the insertion. Source stays in its owning webview;
-native snapshots contain opaque tokens, hashes and bounded offsets, not source or paths.
+synchronous. Ordinary MarkEdit Undo reverses it. Insertion and literal replacement snapshots contain
+only opaque tokens, hashes and bounded offsets. A rewrite stages the selected excerpt through
+private local IPC. Only an owned native preview can temporarily borrow focus, and any changed
+editor state or unexpected activation cancels the lease. Focus must return to the same source
+before sharing and stay current through the edit.
 
 Read-only/composing buffers, nested editors, previews, dialogs, unknown API shapes, multiple
 documents/windows and stale state refuse. Generated text is data only; it cannot supply executable
@@ -87,9 +133,10 @@ JavaScript or a configurable bridge. A filtered/uncertain dispatch never retries
 2. Choose **Extensions → Trust Neb Companion Build…**, select your verified Neb.app and inspect
    the app/helper signing hashes before trusting. Rebuilds/updates require **Reset Neb Companion
    Trust** followed by explicit trust again.
-3. Prepare new text with Neb, focus the intended empty caret, then invoke **Editor → Apply Neb's
-   Prepared Edit**. The workspace action panel lists Cancel first; explicitly choose **Apply**.
-   The source snapshot is created after confirmation.
+3. For prepared text, focus the intended caret or selected range, then invoke **Editor → Apply Neb's
+   Prepared Edit**. Explicitly choose **Apply** in the Cancel-first workspace action panel.
+   To rewrite a selection, use **Editor → Rewrite Selected Text with Neb…** and inspect the
+   excerpt in Neb's native dialog. The same original source state is required across approval and apply.
 4. Inspect the result; use Nova Undo if needed. **Cancel Neb Source Edit** and native cancellation
    stop pending work but cannot undo an already queued editor operation.
 
@@ -98,8 +145,9 @@ signed runtime/helper, bundle location, process lifetimes and runtime birth rela
 app are checked. Positive workspace confirmation and the actual active TextEditor are combined
 with the exact single focused native AXWindow's `AXDocument` URL. Native and producer independently
 canonicalize/hash the local document identity before Offer and Commit. Missing, directory, remote
-or mismatching evidence refuses; files must be under `/Users` or `/Volumes`. Only opaque document
-and source digests/offsets reach the broker, with native read approval still independently required.
+or mismatching evidence refuses. Files must be under `/Users` or `/Volumes`. The broker receives
+opaque document and source digests/offsets, and receives bounded excerpt text only during an
+explicit selected-source rewrite.
 
 Nova's public edit API queues atomic operations on another thread and has no revision
 compare-and-set parameter. The callback rechecks context before one plain-text edit is queued.
@@ -107,29 +155,35 @@ Observed changes, failed promises or ambiguous final state yield uncertainty, no
 automatic rollback. No automatic mode is provided. Actual AXDocument behavior, activation and
 Undo require installed acceptance. See [Nova details](../ide-companion/nova/README.md).
 
-### MacVim: explicit Apply
+### MacVim: explicit Apply and optional automatic mode
 
 1. Install `ide-companion/macvim/autoload/` and `plugin/` in a Vim package directory, for example
    `~/.vim/pack/neb/start/neb-source/`.
 2. Run `:NebTrust`, select your verified Neb.app and inspect the app/helper hashes. Cancel is the
    default. Trust stays in RAM for this MacVim process; restart or rebuilding Neb requires trust
    again. `:NebResetTrust` clears it.
-3. Prepare new text with Neb, return to an ordinary writable local buffer in normal mode with an
-   empty caret, and run `:NebApply`. `<Plug>(NebApply)` is also supplied. Selected ranges refuse
-   this source-only flow even though its local source primitive can represent range edits.
+3. For new text at a normal-mode caret, run `:NebApply`. For literal replacement in a characterwise
+   or linewise Visual selection, use `<Plug>(NebApply)` via your own mapping. For contextual rewriting,
+   use `<Plug>(NebRewrite)` in Visual mode and review the excerpt before sharing.
+4. To enable automatic application for this MacVim process, run `:NebAutomaticOn` and confirm.
+   An eligible stable source caret or Visual selection must be present before Neb prepares the
+   edit. A changed context retires that edit from automatic use. Run `:NebAutomaticOff` to disable.
 
 The helper derives the UI PID through the real signed MacVim/Vim producer chain. UTF-8, actual
 buffer/window/tab identity, changedtick, source digest, selection, mode, file options, permissions
 and lifetime are guarded. Insert/command mode, macro execution/recording, completion menus,
 terminal/prompt/quickfix/scratch buffers, remote paths and disabled Undo refuse. Fixed synchronous
 buffer operations form one normal Undo block. Partial failure or a lost ACK is uncertain, with no
-retry or automatic Undo. `:NebCancel` cancels pending work. No automatic mode is provided. See
+retry or automatic Undo. `:NebCancel` cancels pending work. Automatic mode is off by default
+and never initiates selected-source sharing. See
 [MacVim details](../ide-companion/macvim/README.md).
 
 ### Source transaction limits
 
 Nova/MacVim preparation holds one wiping native RAM slot for at most two minutes. Apply uses the
 existing bounded binary Offer/Ready/Commit/Result protocol and one five-second transaction deadline.
+An explicit contextual rewrite adds a separate short consent stage and a bounded service call
+before Offer. The selection preview nonce cannot authorize another request.
 Source/revision/selection and account, consent, process/window checks repeat before disclosure and
 dispatch. Consuming the slot is final: an absent ACK can mean an edit happened. Inspect the source
 before preparing another request. No adapter saves, builds, runs, executes snippets or passes

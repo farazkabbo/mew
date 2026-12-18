@@ -11,7 +11,12 @@ use reqwest::{
     header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE},
 };
 use sha2::{Digest, Sha256};
-use std::{fmt, io::Read, sync::OnceLock, time::Duration};
+use std::{
+    fmt,
+    io::Read,
+    sync::{mpsc, OnceLock},
+    time::Duration,
+};
 use tauri::{AppHandle, Manager, Runtime, Url};
 
 const JSON_LIMIT: usize = 256 * 1024;
@@ -86,6 +91,7 @@ pub fn post_bound<R: Runtime>(
         JSON_LIMIT,
         cancelled,
         Some(stamp),
+        None,
         |chunk| {
             reply.as_mut_slice()[used..used + chunk.len()].copy_from_slice(chunk);
             used += chunk.len();
@@ -164,6 +170,7 @@ fn post_bytes_inner<R: Runtime>(
         max_reply,
         cancelled,
         stamp,
+        None,
         |chunk| {
             reply.as_mut_slice()[used..used + chunk.len()].copy_from_slice(chunk);
             used += chunk.len();
@@ -190,6 +197,7 @@ pub fn post_stream<R: Runtime>(
         STREAM_LIMIT,
         cancelled,
         None,
+        None,
         on_chunk,
     )
 }
@@ -211,6 +219,29 @@ pub fn post_stream_bound<R: Runtime>(
         STREAM_LIMIT,
         cancelled,
         Some(stamp),
+        None,
+        on_chunk,
+    )
+}
+/// Recheck the producer-owned selection after building the request and immediately before send.
+pub(super) fn post_source_bound<R: Runtime>(
+    app: &AppHandle<R>,
+    body: &[u8],
+    stamp: &[u8; 32],
+    cancelled: &dyn Fn() -> bool,
+    before_send: &dyn Fn() -> bool,
+    on_chunk: impl FnMut(&[u8]),
+) -> Result<(), CallError> {
+    call(
+        app,
+        "api/screen/write",
+        "draft",
+        body,
+        "application/json",
+        STREAM_LIMIT,
+        cancelled,
+        Some(stamp),
+        Some(before_send),
         on_chunk,
     )
 }
@@ -290,6 +321,7 @@ fn call<R: Runtime>(
     max_reply: usize,
     cancelled: &dyn Fn() -> bool,
     stamp: Option<&[u8; 32]>,
+    before_send: Option<&dyn Fn() -> bool>,
     on_chunk: impl FnMut(&[u8]),
 ) -> Result<(), CallError> {
     check(cancelled)?;
@@ -315,6 +347,7 @@ fn call<R: Runtime>(
         content_type,
         max_reply,
         cancelled,
+        before_send,
         on_chunk,
     )?;
     check(cancelled)?;
@@ -329,15 +362,68 @@ fn call<R: Runtime>(
 struct WipingReader {
     bytes: SecretBytes,
     offset: usize,
+    permit: Option<mpsc::Sender<mpsc::SyncSender<bool>>>,
 }
 impl Read for WipingReader {
     fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+        if output.is_empty() {
+            return Ok(0);
+        }
+        if let Some(permit) = self.permit.take() {
+            let (reply, answer) = mpsc::sync_channel(1);
+            let allowed = permit.send(reply).is_ok()
+                && answer
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap_or(false);
+            if !allowed {
+                self.bytes.wipe();
+                self.offset = self.bytes.len();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Source body lease changed",
+                ));
+            }
+        }
         let count = output.len().min(self.bytes.len() - self.offset);
         output[..count].copy_from_slice(&self.bytes.as_slice()[self.offset..self.offset + count]);
         wipe(&mut self.bytes.as_mut_slice()[self.offset..self.offset + count]);
         self.offset += count;
         Ok(count)
     }
+}
+
+// The SDK requires an owned Send+'static reader. Keep the original borrowed producer callback
+// on this caller and let its scoped request worker ask permission before reading any body byte.
+// SDK acceptance is the privacy commit boundary; later delivery/cancellation may be uncertain.
+fn with_body_permit<T: Send>(
+    operation: impl FnOnce() -> T + Send,
+    receiver: mpsc::Receiver<mpsc::SyncSender<bool>>,
+    current: &dyn Fn() -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<T, CallError> {
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(operation);
+        let mut denied = false;
+        while !worker.is_finished() {
+            match receiver.recv_timeout(Duration::from_millis(25)) {
+                Ok(reply) => {
+                    let allowed = !cancelled() && current() && !cancelled();
+                    denied |= !allowed;
+                    let _ = reply.send(allowed);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+        let result = worker.join().map_err(|_| CallError::Failed)?;
+        if denied {
+            Err(CallError::Cancelled)
+        } else {
+            Ok(result)
+        }
+    })
 }
 fn status_result(status: u16, head: &[u8]) -> Result<(), CallError> {
     match status {
@@ -364,6 +450,7 @@ fn send(
     content_type: &str,
     max_reply: usize,
     cancelled: &dyn Fn() -> bool,
+    before_send: Option<&dyn Fn() -> bool>,
     mut on_chunk: impl FnMut(&[u8]),
 ) -> Result<u16, CallError> {
     let _timing = crate::mac_log::span(crate::mac_log::Phase::Request);
@@ -375,6 +462,7 @@ fn send(
     wipe(unsafe { text.as_bytes_mut() });
     let mut authorization = authorization.map_err(|_| CallError::Failed)?;
     authorization.set_sensitive(true);
+    let (permit, receive_permit) = mpsc::channel();
     let request = client
         .post(url.clone())
         .timeout(if url.path() == "/api/screen/intent" {
@@ -393,11 +481,20 @@ fn send(
             WipingReader {
                 bytes: SecretBytes::from_vec(body.to_vec()),
                 offset: 0,
+                permit: before_send.map(|_| permit),
             },
             body.len() as u64,
         ));
     check(cancelled)?;
-    let response = request.send();
+    if before_send.is_some_and(|current| !current()) {
+        return Err(CallError::Cancelled);
+    }
+    check(cancelled)?;
+    let response = if let Some(current) = before_send {
+        with_body_permit(|| request.send(), receive_permit, current, cancelled)?
+    } else {
+        request.send()
+    };
     check(cancelled)?;
     let mut response = response.map_err(|_| CallError::Failed)?;
     let status = response.status().as_u16();
@@ -499,6 +596,7 @@ mod tests {
             "application/json",
             limit,
             cancelled,
+            None,
             on_chunk,
         )
     }
@@ -522,6 +620,110 @@ mod tests {
             assert!(endpoint(&origin, path).is_err(), "{path}");
         }
         assert!(endpoint(&Url::parse("http://neb.test").unwrap(), "api/screen/ask").is_err());
+    }
+    #[test]
+    fn changed_producer_revision_after_preparation_prevents_connection() {
+        let sink = TcpListener::bind("127.0.0.1:0").unwrap();
+        sink.set_nonblocking(true).unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/api/screen/write",
+            sink.local_addr().unwrap()
+        ))
+        .unwrap();
+        let revision = std::cell::Cell::new(1);
+        let original = revision.get();
+        let checked = std::cell::Cell::new(false);
+        let cancellation_checks = std::cell::Cell::new(0);
+        let result = send(
+            client().unwrap(),
+            &url,
+            b"approved",
+            b"fixture",
+            "device",
+            "application/json",
+            1024,
+            &|| {
+                cancellation_checks.set(cancellation_checks.get() + 1);
+                // The second cancellation check occurs after the HTTP builder has copied
+                // the approved request, without any physical input or session cancellation.
+                if cancellation_checks.get() == 2 {
+                    revision.set(2);
+                }
+                false
+            },
+            Some(&|| {
+                checked.set(true);
+                revision.get() == original
+            }),
+            |_| panic!(),
+        );
+        assert_eq!(result, Err(CallError::Cancelled));
+        assert!(checked.get());
+        assert_eq!(
+            sink.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+    #[test]
+    fn changed_original_source_at_first_body_read_releases_no_bytes() {
+        let revision = std::sync::atomic::AtomicU64::new(1);
+        let original = revision.load(Ordering::Acquire);
+        let (permit, receive) = mpsc::channel();
+        let mut reader = WipingReader {
+            bytes: SecretBytes::from_vec(b"approved excerpt".to_vec()),
+            offset: 0,
+            permit: Some(permit),
+        };
+        let result = with_body_permit(
+            || {
+                revision.store(2, Ordering::Release);
+                let mut output = [b'!'; 32];
+                assert_eq!(
+                    reader.read(&mut output).unwrap_err().kind(),
+                    std::io::ErrorKind::PermissionDenied
+                );
+                assert_eq!(
+                    output, [b'!'; 32],
+                    "no approved byte crossed the SDK boundary"
+                );
+                assert!(reader.bytes.as_slice().iter().all(|byte| *byte == 0));
+                assert_eq!(reader.read(&mut output).unwrap(), 0, "denial cannot retry");
+            },
+            receive,
+            &|| revision.load(Ordering::Acquire) == original,
+            &|| false,
+        );
+        assert_eq!(result, Err(CallError::Cancelled));
+    }
+    #[test]
+    fn body_permit_uses_original_caller_and_only_the_first_nonempty_read() {
+        let caller = std::thread::current().id();
+        let checks = std::cell::Cell::new(0);
+        let (permit, receive) = mpsc::channel();
+        let mut reader = WipingReader {
+            bytes: SecretBytes::from_vec(b"approved".to_vec()),
+            offset: 0,
+            permit: Some(permit),
+        };
+        let result = with_body_permit(
+            || {
+                let mut output = [0; 4];
+                assert_eq!(reader.read(&mut []).unwrap(), 0);
+                assert_eq!(reader.read(&mut output).unwrap(), 4);
+                assert_eq!(&output, b"appr");
+                assert_eq!(reader.read(&mut output).unwrap(), 4);
+                assert_eq!(&output, b"oved");
+            },
+            receive,
+            &|| {
+                assert_eq!(std::thread::current().id(), caller);
+                checks.set(checks.get() + 1);
+                true
+            },
+            &|| false,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(checks.get(), 1);
     }
     #[test]
     fn headers_and_stream_are_native_and_bounded() {
@@ -645,6 +847,7 @@ mod tests {
                 "application/json",
                 1024,
                 &|| false,
+                None,
                 |_| panic!()
             ),
             Err(CallError::Failed)
@@ -656,6 +859,7 @@ mod tests {
         let mut reader = WipingReader {
             bytes: SecretBytes::from_vec(b"secret".to_vec()),
             offset: 0,
+            permit: None,
         };
         let mut out = [0; 2];
         assert_eq!(reader.read(&mut out).unwrap(), 2);

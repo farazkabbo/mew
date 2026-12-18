@@ -198,6 +198,7 @@ pub fn route_intent(app: &AppHandle, text: &str, requested: Intent) -> Result<bo
                                 request: text.clone(),
                             },
                             false,
+                            None,
                         )?;
                         write_document(&handle, ticket, &text, None, &frame)
                     })
@@ -220,7 +221,7 @@ pub fn route_intent(app: &AppHandle, text: &str, requested: Intent) -> Result<bo
                 );
                 result
             };
-            controls::complete_run(&handle, ticket, result);
+            controls::complete_run(&handle, ticket, result, None);
         })
         .is_err()
     {
@@ -251,6 +252,51 @@ fn bound(frame: &NativeFrame) -> BoundTarget {
         generation: frame.generation,
     }
 }
+fn arm_command(
+    app: &AppHandle,
+    t: Ticket,
+    frame: &NativeFrame,
+    action: &actions::Action,
+) -> Result<super::app_commands::SourceLease, String> {
+    if !current(app, t) || !capture_session::is_current(app, frame) {
+        return Err("The command source changed.".into());
+    }
+    let target = bound(frame);
+    let action = action.clone();
+    let grant = super::native_apps::grant(app, &target.process, true)
+        .map(|grant| policy::NativeLease::after_verified_target(&target, grant));
+    let active = Arc::new(AtomicBool::new(true));
+    let live = active.clone();
+    let handle = app.clone();
+    let deadline = Instant::now() + Duration::from_millis(450);
+    let (send, receive) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        if !live.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return;
+        }
+        let probe = super::app_commands::context_probe(&action);
+        let result = super::app_commands::arm(&handle, &target, &action, || {
+            live.load(Ordering::Acquire)
+                && Instant::now() < deadline
+                && current(&handle, t)
+                && policy::authorize(&handle, &target, &probe, None, None, grant.as_ref()).is_ok()
+                && current(&handle, t)
+                && Instant::now() < deadline
+                && live.load(Ordering::Acquire)
+        });
+        let _ = send.send(result);
+    })
+    .map_err(|_| "Couldn't verify the command source.")?;
+    let result = receive.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    active.store(false, Ordering::Release);
+    match result {
+        Ok(Ok(lease)) => Ok(lease),
+        _ => Err(
+            "Leave the original writable source focused before requesting this app command.".into(),
+        ),
+    }
+}
+
 fn perform(
     app: &AppHandle,
     t: Ticket,
@@ -258,6 +304,22 @@ fn perform(
     action: actions::Action,
     label: Option<String>,
 ) -> Result<(), String> {
+    perform_approved(app, t, target, action, label, None)
+}
+fn perform_approved(
+    app: &AppHandle,
+    t: Ticket,
+    target: BoundTarget,
+    action: actions::Action,
+    label: Option<String>,
+    permit: Option<&super::app_commands::Permit>,
+) -> Result<(), String> {
+    let command = super::app_commands::requested(&target.process.bundle_id, &action);
+    let command_expires = permit.map(|permit| permit.expires());
+    let source_id = permit.and_then(|permit| permit.claim(&target, &action));
+    if command.is_some() && source_id.is_none() {
+        return Err("This app command needs its own explicit native confirmation.".into());
+    }
     if !current(app, t)
         || !capture_session::is_target_current(
             app,
@@ -288,22 +350,57 @@ fn perform(
             return;
         }
         let input = || {
-            actions::perform(&target, &action, |expected, action| {
-                if !active.load(Ordering::Acquire)
-                    || Instant::now() >= deadline
-                    || !current(&handle, t)
-                {
-                    return Err(actions::Error::Cancelled);
-                }
-                policy::authorize(
-                    &handle,
-                    expected,
-                    action,
-                    label.as_deref(),
-                    browser.as_ref(),
-                    native.as_ref(),
+            if command.is_some() {
+                let probe = super::app_commands::context_probe(&action);
+                super::app_commands::dispatch(
+                    &target,
+                    &action,
+                    source_id.unwrap_or(0),
+                    || {
+                        active.load(Ordering::Acquire)
+                            && Instant::now() < deadline
+                            && current(&handle, t)
+                            && command_expires.is_some_and(|expires| Instant::now() < expires)
+                            && policy::authorize(
+                                &handle,
+                                &target,
+                                &probe,
+                                None,
+                                browser.as_ref(),
+                                native.as_ref(),
+                            )
+                            .is_ok()
+                            && current(&handle, t)
+                            && command_expires.is_some_and(|expires| Instant::now() < expires)
+                            && Instant::now() < deadline
+                            && active.load(Ordering::Acquire)
+                    },
+                    || {
+                        current(&handle, t)
+                            && command_expires.is_some_and(|expires| Instant::now() < expires)
+                            && Instant::now() < deadline
+                            && active.load(Ordering::Acquire)
+                    },
                 )
-            })
+            } else {
+                actions::perform(&target, &action, |expected, action| {
+                    if !active.load(Ordering::Acquire)
+                        || Instant::now() >= deadline
+                        || !current(&handle, t)
+                    {
+                        return Err(actions::Error::Cancelled);
+                    }
+                    policy::authorize(
+                        &handle,
+                        expected,
+                        action,
+                        label.as_deref(),
+                        browser.as_ref(),
+                        native.as_ref(),
+                    )
+                })
+                .map(|_| ())
+            }
         };
         let result = if controls::borrows_pointer(&action) {
             borrowing(&handle, t, input)
@@ -317,7 +414,11 @@ fn perform(
     .map_err(|_| "Couldn't schedule native input.")?;
     let result = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     live.store(false, Ordering::Release);
-    match result{Ok(Ok(_))=>Ok(()),_=>Err("Native input stopped because the app, focus or privacy check couldn't be verified. Any partial input stays in your document; use Undo if needed.".into())}
+    match result {
+        Ok(Ok(()))=>Ok(()),
+        _ if command.is_some()=>Err("The app command could not be confirmed. Inspect the app before requesting it again; this command will not be retried.".into()),
+        _=>Err("Native input stopped because the app, focus or privacy check couldn't be verified. Any partial input stays in your document; use Undo if needed.".into()),
+    }
 }
 fn type_text(app: &AppHandle, t: Ticket, target: &BoundTarget, text: &str) -> Result<(), String> {
     type_text_until(
@@ -551,7 +652,21 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
         }
         say(app, &reply.speech, t);
         let target = bound(&frame);
-        approve_step(app, t, &frame, &reply.action, just_typed)?;
+        let command_permit = approve_step(
+            app,
+            t,
+            &frame,
+            &reply.action,
+            just_typed,
+            Some((mode, goal)),
+        )?;
+        let ends_command_run = command_permit.is_some()
+            && !matches!(
+                &reply.action,
+                Action::Key {
+                    key: hand::PlainKey::CtrlF
+                }
+            );
         if crate::ide_companion::supports(&frame.target.process.bundle_id) {
             match &reply.action {
                 Action::Type { text } => {
@@ -610,7 +725,14 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
                             actions::Button::Secondary
                         },
                     };
-                    perform(app, t, target.clone(), action.clone(), Some(label.clone()))?;
+                    perform_approved(
+                        app,
+                        t,
+                        target.clone(),
+                        action.clone(),
+                        Some(label.clone()),
+                        command_permit.as_ref(),
+                    )?;
                     if double {
                         pause(app, t, Duration::from_millis(45))?;
                         let second = match action {
@@ -623,7 +745,14 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
                             }
                             _ => unreachable!(),
                         };
-                        perform(app, t, target, second, Some(label.clone()))?;
+                        perform_approved(
+                            app,
+                            t,
+                            target,
+                            second,
+                            Some(label.clone()),
+                            command_permit.as_ref(),
+                        )?;
                     }
                     format!("Clicked {label}.")
                 }
@@ -656,7 +785,7 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
                     "Typed a short line.".into()
                 }
                 Action::Key { key: k } => {
-                    perform(app, t, target, key(k)?, None)?;
+                    perform_approved(app, t, target, key(k)?, None, command_permit.as_ref())?;
                     format!("Pressed {}.", k.name())
                 }
                 Action::Write { request } => {
@@ -694,6 +823,11 @@ fn run(app: &AppHandle, t: Ticket, goal: &str, mode: Mode) -> Result<(), String>
             }),
         );
         let description = result?;
+        // Menu opening, saving and creating are one operation. A new model plan cannot
+        // inherit this consent or select an executable item in the resulting menu.
+        if ends_command_run {
+            return Ok(());
+        }
         just_typed = typed;
         if description.is_empty() {
             return Ok(());
@@ -753,6 +887,7 @@ fn open(
 #[derive(Default)]
 pub(super) struct Writing {
     started: bool,
+    kind: Option<write::WriteKind>,
     done: bool,
     text: String,
     speech: Option<String>,
@@ -769,8 +904,9 @@ impl Writing {
             return;
         }
         match write::parse_write_event(line) {
-            Some(WriteEvent::Start { speech, .. }) if !self.started && !self.done => {
+            Some(WriteEvent::Start { speech, kind, .. }) if !self.started && !self.done => {
                 self.started = true;
+                self.kind = Some(kind);
                 self.speech = Some(speech);
             }
             Some(WriteEvent::Text { text }) if self.started && !self.done => {
@@ -825,6 +961,16 @@ impl Writing {
     pub(super) fn take_prepared(&mut self) -> Result<String, String> {
         self.validate()?;
         Ok(std::mem::take(&mut self.text))
+    }
+    pub(super) fn take_prepared_kind(
+        &mut self,
+        expected: write::WriteKind,
+    ) -> Result<String, String> {
+        self.validate()?;
+        if self.kind != Some(expected) {
+            return Err("The writing reply did not match the requested source operation.".into());
+        }
+        self.take_prepared()
     }
     pub(super) fn validate(&self) -> Result<(), String> {
         if let Some(error) = &self.error {
@@ -1037,6 +1183,133 @@ fn write_source_only(
             "Source edit prepared. Use Apply Neb's Prepared Edit in your editor.",
             t,
         );
+    }
+    Ok(())
+}
+
+pub(super) fn selected_source(
+    app: &AppHandle,
+    generation: u64,
+    request: super::source_write::SelectedRequest<'_>,
+) -> Result<(), String> {
+    use super::source_write::SelectedRequest;
+    if runtime::of(app)?.generation.load(Ordering::Acquire) != generation {
+        return Err("That source request was cancelled.".into());
+    }
+    let target = super::source_access::candidate(app)
+        .ok_or("Focus a supported local editor and select the text you want to replace.")?;
+    if matches!(request, SelectedRequest::Rewrite(_))
+        && !super::markedit_source::supports(&target.process.bundle_id)
+    {
+        return Err("Use Rewrite Selected Text from your editor's Neb companion. It shows the selection before sharing it.".into());
+    }
+    let ticket = begin(app, "Edit selected source")?;
+    watch_for_stop(app, ticket);
+    let result = selected_source_inner(app, ticket, &target, request);
+    let pending = crate::ide_companion::has_pending(app, ticket.generation, ticket.account);
+    record(
+        app,
+        ticket,
+        if pending {
+            LogKind::Wait
+        } else {
+            LogKind::Type
+        },
+        "",
+        if result.is_ok() {
+            Outcome::Done
+        } else {
+            Outcome::Failed
+        },
+    );
+    controls::complete_run(
+        app,
+        ticket,
+        result,
+        super::markedit_source::supports(&target.process.bundle_id)
+            .then_some("Source edit applied. Use Undo to reverse it."),
+    );
+    Ok(())
+}
+
+fn selected_source_inner(
+    app: &AppHandle,
+    ticket: Ticket,
+    target: &pipeline::Target,
+    request: super::source_write::SelectedRequest<'_>,
+) -> Result<(), String> {
+    use super::{markedit_source, source_access, source_write};
+    use source_write::SelectedRequest;
+    let valid = || current(app, ticket);
+    if !valid() || !source_access::current(app, target) {
+        return Err("Approve this signed editor in Privacy → Other native apps and leave one writable source editor focused.".into());
+    }
+    let stamp = capture_session::content_stamp();
+    match request {
+        SelectedRequest::Literal(text) => {
+            if !crate::ide_companion::protocol::valid_text(text) {
+                return Err(
+                    "Say “Replace selection with” followed by the exact text to insert.".into(),
+                );
+            }
+            if !markedit_source::supports(&target.process.bundle_id) {
+                return crate::ide_companion::prepare_literal(
+                    app,
+                    target,
+                    ticket.generation,
+                    ticket.account,
+                    text.to_owned(),
+                    stamp,
+                );
+            }
+            let snapshot = markedit_source::snapshot(app, target, &valid)?;
+            if snapshot.is_insertion() {
+                return Err("Select the source text you want to replace.".into());
+            }
+            markedit_source::apply(app, target, snapshot, text, &valid)?;
+        }
+        SelectedRequest::Rewrite(instruction) => {
+            let (snapshot, excerpt) = markedit_source::selection(app, target, &valid)?;
+            let excerpt = std::str::from_utf8(excerpt.as_slice())
+                .map_err(|_| "Couldn't verify the selected text.")?;
+            let units = excerpt.encode_utf16().count() as u32;
+            source_write::reviewed_excerpt(app, excerpt, units)?;
+            borrowing(app, ticket, || {
+                super::source_consent::confirm(
+                    app,
+                    target,
+                    excerpt,
+                    &valid,
+                    &|| markedit_source::consent_phase(app, target, &snapshot, true, &valid),
+                    &|| markedit_source::consent_phase(app, target, &snapshot, false, &valid),
+                )
+            })??;
+            let confirmed_stamp = capture_session::content_stamp();
+            let live = || {
+                valid()
+                    && capture_session::content_stamp() == confirmed_stamp
+                    && source_access::current(app, target)
+            };
+            if !markedit_source::current(app, target, &snapshot, &live) {
+                return Err("The selection changed after confirmation.".into());
+            }
+            let text = crate::screen::secret::SecretBytes::from_vec(
+                source_write::rewrite(
+                    app,
+                    &ticket.account,
+                    instruction,
+                    &target.process.bundle_id,
+                    excerpt,
+                    units,
+                    &live,
+                    &|| markedit_source::current(app, target, &snapshot, &live),
+                )?
+                .into_bytes(),
+            );
+            let replacement = std::str::from_utf8(text.as_slice())
+                .map_err(|_| "The source rewrite was unavailable.")?;
+            markedit_source::apply(app, target, snapshot, replacement, &live)?;
+        }
     }
     Ok(())
 }

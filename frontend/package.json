@@ -12,7 +12,7 @@
     "lint": "eslint --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "node scripts/run-e2e.mjs",
     "eval:mew": "tsx --conditions=react-server evals/mew.eval.ts",
     "eval:tutor": "tsx --conditions=react-server evals/tutor.eval.ts",
     "eval:course": "tsx --conditions=react-server evals/course.eval.ts",

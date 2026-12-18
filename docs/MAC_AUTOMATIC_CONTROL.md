@@ -1,5 +1,10 @@
 # Mac automatic editing and app control closeout
 
+Current continuation: [fixed app commands, selected-source rewriting and MacVim automatic Apply](MAC_CORE_COMPLETION.md).
+MacVim automatic mode is disabled by default and scoped to its GUI process; it never approves
+source sharing. Nova and Xcode retain explicit Apply. The record below describes the earlier
+JetBrains/Finder implementation.
+
 The broader document continuation adds named row/cell/disclosure selection, focused writable text word selection, Bean approval, VS Code Insiders and VSCodium variants. See [current native-app support](MAC_NATIVE_APPS.md).
 
 For the 2026-12-11 broader-app continuation, see [native app approvals and controls](MAC_NATIVE_APPS.md). This page records the earlier JetBrains/Finder closeout.

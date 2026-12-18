@@ -1,5 +1,10 @@
 # Dedicated Mac integrations: verification and review
 
+This is the **December 12 integration snapshot**, not the final results for later source/control
+changes. Use [the current core handoff](MAC_CORE_COMPLETION.md#automated-verification) for current
+counts, audit findings, E2E results and review closure. Prior passed gates and dependency-audit
+results below apply only to their original tree.
+
 December 12, 2026. This record covers the dedicated integration change after `8b4e352` on
 `feature/macbook`. The fetched Windows baseline is `origin/main` at `52c6e66`, already included
 in this branch. The [integration guide](MAC_DEDICATED_INTEGRATIONS.md) describes setup, data

@@ -1,6 +1,11 @@
 # Handoff — feature history and platform status
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 > Stop mid-task, say "hand this off to Rahbir", and your teammate picks up from that exact moment.
 > neb explains where you got to, out loud, with replays. No catch-up meeting.

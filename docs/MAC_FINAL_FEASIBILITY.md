@@ -1,6 +1,11 @@
 # Final Mac feasibility and acceptance ledger
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 Windows baseline: `origin/main` at `52c6e66`, freshly fetched and already included in
 `feature/macbook`. This ledger is the current handoff; earlier dated milestone reports remain
@@ -45,14 +50,14 @@ FSNotes has first-party evidence for both its [released preferences identity](ht
 and [native NSTextView editor](https://github.com/glushchenko/fsnotes/blob/master/FSNotes/View/EditTextView.swift).
 Preview/web/secure/unknown surfaces still refuse, even in an approved app.
 
-| Other candidate inspected        | Reason it does not receive generic editing permission                                                                                                                                                                                               |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MarkEdit                         | Dedicated fixed public EditorView/immutable-state bridge now implements source-only empty-caret insertion; generic WebKit/AX control remains excluded.                                                                                              |
-| SubEthaEdit                      | Released identity is verified; a distinct safe source-only integration is not implemented. Script/shortcut surfaces do not inherit generic control.                                                                                                 |
-| Nisus Writer / Smultron          | Producer contracts include macro/command execution in ordinary-looking documents. No separate verified source-only control adapter was established.                                                                                                 |
-| Nova / MacVim                    | Dedicated explicit source producers now support source-only new writing. Nova has workspace confirmation plus native AXDocument binding; MacVim has its signed producer chain and synchronous source APIs. Neither gains capture or automatic mode. |
-| CodeEdit / terminals             | No implemented positive dedicated source contract; generic native text roles remain insufficient.                                                                                                                                                   |
-| Unsupported Electron/web editors | Publisher approval does not authorize embedded browser content. Supported dedicated browser/IDE contracts remain available.                                                                                                                         |
+| Other candidate inspected        | Reason it does not receive generic editing permission                                                                                                                                                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MarkEdit                         | The fixed public EditorView/immutable-state bridge supports new insertion, local literal replacement and native-consented bounded rewriting; generic WebKit/AX control remains excluded.                                                                                        |
+| SubEthaEdit                      | Released identity is verified; a distinct safe source-only integration is not implemented. Script/shortcut surfaces do not inherit generic control.                                                                                                                             |
+| Nisus Writer / Smultron          | Producer contracts include macro/command execution in ordinary-looking documents. No separate verified source-only control adapter was established.                                                                                                                             |
+| Nova / MacVim                    | Dedicated producers support new writing, literal replacement and native-consented bounded rewrite. Nova retains explicit Apply and native AXDocument binding. MacVim adds default-off process-scoped automatic Apply through its signed chain. Neither gains capture authority. |
+| CodeEdit / terminals             | No implemented positive dedicated source contract; generic native text roles remain insufficient.                                                                                                                                                                               |
+| Unsupported Electron/web editors | Publisher approval does not authorize embedded browser content. Supported dedicated browser/IDE contracts remain available.                                                                                                                                                     |
 
 These are evidence/control-contract exclusions, not claims that macOS makes future adapters
 impossible. They are not silently listed as implemented. Installing an unverified producer does
@@ -73,7 +78,7 @@ not expand the control catalogue. Its ordinary windows may qualify for explicit 
 
 All feature families in [the parity ledger](MAC_PARITY.md) have reachable Mac code paths. This
 does not claim universal third-party compatibility or identical behavior across operating systems.
-No known feasible item identified by this scoped audit is deliberately left half-implemented.
+The implemented support catalogue is finite. Additional third-party apps still need dedicated producer contracts and are not claimed as delivered; the basic media release scope is Spotify, Apple Music and supported browser media.
 
 ## Previous source-attribution review and automated evidence
 

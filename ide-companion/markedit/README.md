@@ -1,10 +1,10 @@
-# MarkEdit source-only Write
+# MarkEdit source editing
 
-Neb inserts newly generated content at one verified empty caret using MarkEdit's released
+Neb inserts newly generated content or replaces an explicitly selected range using MarkEdit's released
 `evaluate` command and published `MarkEdit.editorView` API. No plugin, helper service, socket,
 script installation, capture permission or generic Accessibility typing is added. See the
 [canonical setup](../../docs/MAC_DEDICATED_INTEGRATIONS.md#markedit-direct-application) and
-[verification record](../../docs/MAC_DEDICATED_VERIFICATION.md).
+[verification record](../../docs/MAC_CORE_COMPLETION.md#automated-verification).
 
 Connect Neb's account, enable Screen Coach, visible overlays and Let Neb click, then explicitly
 approve the signed running MarkEdit app for **reading** in Privacy → Other native apps. Leave one
@@ -12,16 +12,23 @@ saved local document/window open, focus an empty main-source caret and invoke Wr
 self-contained request such as “Write a new paragraph about photosynthesis.” macOS may require
 Automation permission. Updated/rebuilt MarkEdit needs native approval again.
 
-The authenticated request sends the user's instruction alone, without screenshot, source contents,
-path or gathered material. It cannot rewrite, fix, translate or continue unseen source. Nonempty
-selections refuse before generation; the server refuses source-dependent requests and non-insert
-results. The complete valid new text is generated before direct application. Use ordinary MarkEdit
+New-text generation sends the user's instruction alone, without screenshot, source contents,
+path or gathered material. This new-writing operation cannot rewrite, fix, translate or continue
+unseen source; it requires an empty caret. The server refuses source-dependent requests and
+non-insert results for that contract. Selected ranges use the separate operations below. The complete valid new text is generated before direct application. Use ordinary MarkEdit
 Undo to reverse it. The native read grant/bridge confers no screen-capture authority.
+
+Select a nonempty range and say “Replace selection with” followed by your exact dictated text
+for a local replacement. For a model rewrite, say “Rewrite selected text,” optionally followed by
+an instruction. The native preview displays the exact excerpt and defaults to Cancel. Neb uses
+local redaction and refuses to share a selection containing detected protected details. Choosing
+**Share and Rewrite** authorizes sending only the selected excerpt and instruction. Undo reverses
+the resulting edit. An empty or changed selection refuses.
 
 ## Source contract
 
 Saved local documents under `/Users` or `/Volumes`, one actual source editor, at most four million
-UTF-16 units and one caret qualify. Read-only/composing buffers, previews, nested editors, dialogs,
+UTF-16 units and one selection or caret qualify. Read-only/composing buffers, previews, nested editors, dialogs,
 tooltips, multiple documents/windows, unknown API shapes and changed focus refuse. The native
 caller snapshots before generation and rechecks current source and authority before applying.
 
@@ -29,11 +36,22 @@ caller snapshots before generation and rechecks current source and authority bef
 replacement data only, never JavaScript or a native command. Source is read only in its owning
 webview to compute a revision. The producer retains actual editor, immutable CodeMirror state,
 selection, hashed file identity and a single-use nonce for up to two minutes. Native snapshots
-are non-cloneable and contain tokens/hashes/offsets, not source text or paths.
+are non-cloneable and contain tokens/hashes/offsets. Only the explicit rewrite snapshot returns
+selected text, limited to 2,000 UTF-16 units. Native leases authorize a single owned focus
+transition for the modal. They resume ordinary blur invalidation before any request and require
+the same original editor state throughout, including checks immediately before HTTP dispatch and
+the first body read that hands approved bytes to the SDK. Accepted bytes can already be buffered
+or in transit and cannot be recalled; a changed source prevents replacement.
+Extra local focus transfers before the dialog opens or after restoration consume the lease.
+
+The exact rendered selected-source model input must also pass the shared provider redactor
+unchanged. A detected protected value refuses the request rather than replacing source with a
+placeholder. Selected model output is buffered in full and refuses hidden format controls or
+more than 12,000 UTF-16 units before any replacement is offered.
 
 Final source comparison, nonce consumption and one literal CodeMirror transaction dispatch are
 synchronous, without an await/event-loop turn. History isolation makes normal Undo reverse the
-insertion. The bridge repeats exact PID/launch, one-document/window and local-file proofs.
+edit. The bridge repeats exact PID/launch, one-document/window and local-file proofs.
 No save, run, build, snippet, clipboard, arbitrary evaluation or filesystem mutation API is exposed.
 Runtime strings are ordinary local memory, not a guaranteed secure heap.
 

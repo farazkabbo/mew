@@ -1,4 +1,4 @@
-//! Fixed producer-owned source replacements. No pixels, document text, paths or generic input.
+//! Fixed producer-owned source edits and explicitly requested selection excerpts.
 use super::{app_policy, capture_session, native_apps, pipeline::Target, privacy, runtime, target};
 use crate::screen::secret::SecretBytes;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ const REFUSED: &str = "MarkEdit's local source, focus or approval changed. Leave
 const UNCERTAIN: &str = "The MarkEdit edit could not be confirmed. Inspect the document and use MarkEdit Undo if needed; this edit will not be retried.";
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 1024;
+const MAX_EXCERPT_REPLY: u64 = 16_384;
 
 /// Non-cloneable local ownership. Debug intentionally omits opaque source identifiers.
 pub(crate) struct Snapshot {
@@ -51,7 +52,10 @@ enum Reply {
         start: u32,
         end: u32,
         length: u32,
+        #[serde(default)]
+        selected: Option<String>,
     },
+    Armed {},
     Current {},
     Applied {},
     Refused {},
@@ -209,6 +213,11 @@ fn exchange(
         return Err(REFUSED.into());
     }
     let bounds = target.quartz_points;
+    let max_reply = if request.operation == "snapshotSelection" {
+        MAX_EXCERPT_REPLY
+    } else {
+        MAX_REPLY
+    };
     let input = Wire {
         source: SOURCE,
         target: NativeTarget {
@@ -259,7 +268,7 @@ fn exchange(
         .name("neb-markedit-read".into())
         .spawn(move || {
             let mut bytes = Vec::new();
-            let ok = stdout.take(MAX_REPLY + 1).read_to_end(&mut bytes).is_ok();
+            let ok = stdout.take(max_reply + 1).read_to_end(&mut bytes).is_ok();
             let bytes = SecretBytes::from_vec(bytes);
             let _ = read_send.send((ok, bytes));
         });
@@ -290,7 +299,7 @@ fn exchange(
     let wrote = write_receive.recv_timeout(left()).map_err(|_| UNCERTAIN)?;
     if !read
         || !wrote
-        || output.as_slice().len() > MAX_REPLY as usize
+        || output.as_slice().len() > max_reply as usize
         || !valid()
         || !native_current(app, target, grant)
         || !valid()
@@ -305,6 +314,22 @@ pub(crate) fn snapshot(
     target: &Target,
     valid: &dyn Fn() -> bool,
 ) -> Result<Snapshot, String> {
+    snapshot_impl(app, target, false, valid).map(|(snapshot, _)| snapshot)
+}
+pub(super) fn selection(
+    app: &AppHandle,
+    target: &Target,
+    valid: &dyn Fn() -> bool,
+) -> Result<(Snapshot, SecretBytes), String> {
+    let (snapshot, selected) = snapshot_impl(app, target, true, valid)?;
+    Ok((snapshot, selected.ok_or(REFUSED)?))
+}
+fn snapshot_impl(
+    app: &AppHandle,
+    target: &Target,
+    with_excerpt: bool,
+    valid: &dyn Fn() -> bool,
+) -> Result<(Snapshot, Option<SecretBytes>), String> {
     if !supports(&target.process.bundle_id) || !valid() {
         return Err(REFUSED.into());
     }
@@ -318,7 +343,11 @@ pub(crate) fn snapshot(
         target,
         Some(&grant),
         Operation {
-            operation: "snapshot",
+            operation: if with_excerpt {
+                "snapshotSelection"
+            } else {
+                "snapshot"
+            },
             token: &expected_token,
             file: None,
             text: None,
@@ -332,24 +361,36 @@ pub(crate) fn snapshot(
         start,
         end,
         length,
+        selected,
     } = reply
     else {
         return Err(REFUSED.into());
     };
-    if token != expected_token || !metadata_valid(&token, &file, &revision, start, end, length) {
+    let selected = selected.map(|text| SecretBytes::from_vec(text.into_bytes()));
+    if token != expected_token
+        || !metadata_valid(&token, &file, &revision, start, end, length)
+        || with_excerpt != selected.is_some()
+        || selected.as_ref().is_some_and(|excerpt| {
+            !std::str::from_utf8(excerpt.as_slice())
+                .is_ok_and(|text| super::source_write::valid_excerpt(text, end - start))
+        })
+    {
         return Err(REFUSED.into());
     }
-    Ok(Snapshot {
-        target: target.clone(),
-        grant,
-        token: SecretBytes::from_vec(token.into_bytes()),
-        file,
-        revision,
-        start,
-        end,
-        length,
-        expires: started + Duration::from_secs(120),
-    })
+    Ok((
+        Snapshot {
+            target: target.clone(),
+            grant,
+            token: SecretBytes::from_vec(token.into_bytes()),
+            file,
+            revision,
+            start,
+            end,
+            length,
+            expires: started + Duration::from_secs(120),
+        },
+        selected,
+    ))
 }
 fn owned(target: &Target, snapshot: &Snapshot) -> bool {
     target == &snapshot.target
@@ -392,6 +433,33 @@ pub(crate) fn current(
             Ok(Reply::Current {})
         )
 }
+pub(super) fn consent_phase(
+    app: &AppHandle,
+    target: &Target,
+    snapshot: &Snapshot,
+    opening: bool,
+    valid: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if !owned(target, snapshot) || !valid() {
+        return Err(REFUSED.into());
+    }
+    let operation = if opening {
+        "armSelection"
+    } else {
+        "resumeSelection"
+    };
+    let reply = exchange(
+        app,
+        target,
+        Some(&snapshot.grant),
+        request(snapshot, operation),
+        valid,
+    )?;
+    match (opening, reply) {
+        (true, Reply::Armed {}) | (false, Reply::Current {}) => Ok(()),
+        _ => Err(REFUSED.into()),
+    }
+}
 pub(crate) fn apply(
     app: &AppHandle,
     target: &Target,
@@ -402,7 +470,14 @@ pub(crate) fn apply(
     if !owned(target, &snapshot) || !valid() || !crate::ide_companion::protocol::valid_text(text) {
         return Err(REFUSED.into());
     }
-    let mut request = request(&snapshot, "apply");
+    let mut request = request(
+        &snapshot,
+        if snapshot.is_insertion() {
+            "apply"
+        } else {
+            "replace"
+        },
+    );
     request.text = Some(text);
     match exchange(app, target, Some(&snapshot.grant), request, valid)? {
         Reply::Applied {} => Ok(()),

@@ -113,7 +113,8 @@ pub(super) fn approve_step(
     frame: &NativeFrame,
     action: &Action,
     just_typed: bool,
-) -> Result<(), String> {
+    intent: Option<(Mode, &str)>,
+) -> Result<Option<crate::screen::mac::app_commands::Permit>, String> {
     let (kind, _, label) = step_policy(action);
     let irreversible =
         matches!(action, Action::Key { key } if hand::enter_needs_confirming(*key, just_typed));
@@ -122,14 +123,52 @@ pub(super) fn approve_step(
     } else {
         Level::DoIt
     };
-    let (line, button, detail) = match copilot::gate(level, kind, &label, irreversible) {
-        Gate::Go => return Ok(()),
-        Gate::AskNext(line) => (line, "Next", "Step by step: I do one step at a time."),
-        Gate::Confirm(_) => (
-            "Press Enter?".into(),
-            "Press Enter",
-            "This may send or submit what I just typed. Cancel if you're not sure.",
-        ),
+    let command_action = match action {
+        Action::Key { key: k } => key(*k).ok(),
+        Action::Click {
+            point: p,
+            button: hand::Button::Right,
+            double: false,
+            ..
+        } => Some(actions::Action::Click {
+            point: point(frame, *p),
+            button: actions::Button::Secondary,
+            click_count: 1,
+        }),
+        _ => None,
+    }
+    .filter(|value| {
+        crate::screen::mac::app_commands::requested(&frame.target.process.bundle_id, value)
+            .is_some()
+    });
+    let menu_command = command_action.as_ref().and_then(|value| {
+        crate::screen::mac::app_commands::requested(&frame.target.process.bundle_id, value)
+    });
+    if menu_command.is_some_and(|command| {
+        !intent.is_some_and(|(mode, goal)| command.explicitly_requested(goal, mode == Mode::Do))
+    }) {
+        return Err(
+            "This command needs your explicit request in Do mode. Show mode cannot execute it."
+                .into(),
+        );
+    }
+    let source_lease = command_action
+        .as_ref()
+        .map(|action| arm_command(app, t, frame, action))
+        .transpose()?;
+    let (line, button, detail) = if let Some(command) = menu_command {
+        (format!("{} in the focused app?",command.title()),command.title(),
+         "Use this app's verified standard menu command once. Saving or opening app menus can run behavior configured in that app. Cancel leaves this step to you.")
+    } else {
+        match copilot::gate(level, kind, &label, irreversible) {
+            Gate::Go => return Ok(None),
+            Gate::AskNext(line) => (line, "Next", "Step by step: I do one step at a time."),
+            Gate::Confirm(_) => (
+                "Press Enter?".into(),
+                "Press Enter",
+                "This may send or submit what I just typed. Cancel if you're not sure.",
+            ),
+        }
     };
     let response = borrowing(app, t, || {
         crate::screen::mac::chores::native(
@@ -169,16 +208,23 @@ pub(super) fn approve_step(
     if !current(app, t) || !capture_session::is_current(app, frame) {
         return Err("The source or account changed during confirmation. Stopped.".into());
     }
-    Ok(())
+    Ok(command_action.zip(source_lease).map(|(action, source)| {
+        crate::screen::mac::app_commands::Permit::confirmed(bound(frame), action, source)
+    }))
 }
 
 /// Revoke ordinary tickets before scheduling terminal UI. This completion-only token can hide
 /// the old pointer and report an error, but cannot authorize input or show a pointer again.
-pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), String>) {
+pub(super) fn complete_run(
+    app: &AppHandle,
+    ticket: Ticket,
+    result: Result<(), String>,
+    success: Option<&'static str>,
+) {
     let prepared =
         result.is_ok() && crate::ide_companion::has_pending(app, ticket.generation, ticket.account);
     let message = if current(app, ticket) {
-        completion_notice(prepared, &result)
+        completion_notice(prepared, &result, success)
     } else {
         None
     };
@@ -233,11 +279,15 @@ pub(super) fn complete_run(app: &AppHandle, ticket: Ticket, result: Result<(), S
     });
 }
 
-fn completion_notice(prepared: bool, result: &Result<(), String>) -> Option<String> {
+fn completion_notice(
+    prepared: bool,
+    result: &Result<(), String>,
+    success: Option<&'static str>,
+) -> Option<String> {
     match result {
         Err(error) => Some(error.clone()),
-        Ok(()) if prepared => Some("Source edit prepared, not applied. JetBrains automatic mode can apply it; otherwise choose Apply Neb’s Prepared Edit in your IDE within two minutes. Escape cancels it.".into()),
-        Ok(()) => None,
+        Ok(()) if prepared => Some("Source edit prepared. Use Apply Neb's Prepared Edit or the NebApply mapping in your editor within two minutes. JetBrains and MacVim can apply it with automatic editing enabled. Escape cancels it.".into()),
+        Ok(()) => success.map(str::to_owned),
     }
 }
 #[cfg(test)]
@@ -245,12 +295,16 @@ mod completion_tests {
     use super::*;
     #[test]
     fn prepared_notice_is_distinct_from_applied_and_errors_take_precedence() {
-        let notice = completion_notice(true, &Ok(())).unwrap();
-        assert!(notice.contains("not applied"));
+        let notice = completion_notice(true, &Ok(()), None).unwrap();
+        assert!(notice.starts_with("Source edit prepared."));
         assert!(notice.contains("Apply Neb"));
-        assert_eq!(completion_notice(false, &Ok(())), None);
+        assert_eq!(completion_notice(false, &Ok(()), None), None);
         assert_eq!(
-            completion_notice(true, &Err("Stopped".into())),
+            completion_notice(false, &Ok(()), Some("Source edit applied.")),
+            Some("Source edit applied.".into())
+        );
+        assert_eq!(
+            completion_notice(true, &Err("Stopped".into()), Some("Source edit applied.")),
             Some("Stopped".into())
         );
     }

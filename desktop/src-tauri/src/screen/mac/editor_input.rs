@@ -11,6 +11,10 @@
 //! Additional producer identifiers inspected 2026-12-11:
 //! https://github.com/microsoft/vscode/blob/main/copilot_shim/REQUIREMENTS.md
 //! https://github.com/VSCodium/vscodium/blob/master/prepare_vscode.sh
+//! https://github.com/microsoft/vscode/blob/main/src/vs/editor/contrib/find/browser/findWidget.ts
+//! https://github.com/microsoft/vscode/blob/main/src/vs/base/browser/ui/findinput/findInput.ts
+//! https://github.com/microsoft/vscode/blob/main/src/vs/base/browser/ui/inputbox/inputBox.ts
+//! Chromium maps the widget's ARIA dialog to AXGroup/AXApplicationDialog.
 //! Missing/changed AX metadata denies input; these fixtures do not prove installed-app behavior.
 
 pub(super) fn supports_bundle(bundle: &str) -> bool {
@@ -110,6 +114,129 @@ pub(super) fn allows_path(bundle: &str, path: &[Node], input: bool, writable: bo
         })
 }
 
+pub(super) const FIND_DIALOG_SUBROLE: &str = "AXApplicationDialog";
+
+fn has_class(node: &Node, class: &str) -> bool {
+    node.classes.iter().any(|value| value == class)
+}
+
+fn find_ancestor(node: &Node) -> bool {
+    let ordinary_role = matches!(node.role.as_str(), "AXGroup" | "AXScrollArea");
+    let ordinary_subrole = node.subrole.is_none()
+        || node.role == "AXGroup" && node.subrole.as_deref() == Some("AXApplicationGroup");
+    ordinary_role && ordinary_subrole && !find_unsafe_classes(node)
+}
+
+fn find_unsafe_classes(node: &Node) -> bool {
+    node.classes.iter().any(|class| {
+        let class = class.to_ascii_lowercase();
+        [
+            "replace",
+            "xterm",
+            "terminal",
+            "repl",
+            "debug",
+            "chat",
+            "interactive",
+            "suggest",
+            "webview",
+            "quick-input",
+            "command",
+            "ime-text-area",
+        ]
+        .iter()
+        .any(|name| class.contains(name))
+    })
+}
+
+/// This is the DOM dialog exposed by Chromium, inside Monaco's main editor. The only
+/// dialog exception requires its visible, query-only state and the ordinary source ancestry.
+fn allows_find_widget_path(bundle: &str, path: &[Node]) -> bool {
+    let Some(widget) = path.first() else {
+        return false;
+    };
+    if !supports_bundle(bundle)
+        || path.len() > 24
+        || widget.role != "AXGroup"
+        || widget.subrole.as_deref() != Some(FIND_DIALOG_SUBROLE)
+        || !["editor-widget", "find-widget", "visible"]
+            .iter()
+            .all(|class| has_class(widget, class))
+        || path.iter().any(find_unsafe_classes)
+    {
+        return false;
+    }
+    let Some(editor) = path
+        .iter()
+        .position(|node| has_class(node, "monaco-editor"))
+    else {
+        return false;
+    };
+    editor > 0
+        && path[editor].role == "AXGroup"
+        && path[1..editor].iter().all(find_ancestor)
+        && allows_path(bundle, &path[editor..], false, false)
+}
+
+/// Verify the real find input, not the replacement input, a command palette, or an unrelated
+/// text field posing as part of the dialog. Electron versions expose the input or textarea role.
+pub(super) fn allows_find_path(bundle: &str, path: &[Node], writable: bool) -> bool {
+    let Some(input) = path.first() else {
+        return false;
+    };
+    if !writable
+        || path.len() > 24
+        || !matches!(input.role.as_str(), "AXTextField" | "AXTextArea")
+        || input.subrole.is_some()
+        || !has_class(input, "input")
+        || find_unsafe_classes(input)
+    {
+        return false;
+    }
+    let Some(widget) = path.iter().position(|node| has_class(node, "find-widget")) else {
+        return false;
+    };
+    if widget == 0 {
+        return false;
+    }
+    let ancestors = &path[1..widget];
+    ancestors.iter().all(find_ancestor)
+        && ancestors
+            .iter()
+            .filter(|node| node.role == "AXGroup" && has_class(node, "monaco-findInput"))
+            .count()
+            == 1
+        && allows_find_widget_path(bundle, &path[widget..])
+}
+
+pub(super) struct EditorPath<T> {
+    pub nodes: Vec<Node>,
+    elements: Vec<T>,
+    editor_index: usize,
+}
+
+impl<T> EditorPath<T> {
+    pub fn editor(&self) -> &T {
+        &self.elements[self.editor_index]
+    }
+
+    pub fn into_editor(mut self) -> T {
+        self.elements.swap_remove(self.editor_index)
+    }
+
+    /// The returned element comes from the same walk as the verified input ancestry.
+    pub fn find_dialog(&self, bundle: &str, writable: bool) -> Option<&T> {
+        if !allows_find_path(bundle, &self.nodes, writable) {
+            return None;
+        }
+        let index = self
+            .nodes
+            .iter()
+            .position(|node| has_class(node, "find-widget"))?;
+        self.elements.get(index)
+    }
+}
+
 /// Bounded parent traversal shared by native AX and synthetic metadata fixtures.
 pub(super) fn walk_path<T>(
     start: T,
@@ -117,7 +244,7 @@ pub(super) fn walk_path<T>(
     same: impl Fn(&T, &T) -> bool,
     valid: impl Fn() -> bool,
     mut read: impl FnMut(&T, bool) -> Option<(Node, Option<T>)>,
-) -> Option<(Vec<Node>, T)> {
+) -> Option<EditorPath<T>> {
     let mut current = start;
     let mut seen = Vec::new();
     let mut nodes = Vec::new();
@@ -139,7 +266,11 @@ pub(super) fn walk_path<T>(
         nodes.push(node);
         seen.push(current);
         if at_window {
-            return Some((nodes, seen.swap_remove(editor?)));
+            return Some(EditorPath {
+                nodes,
+                elements: seen,
+                editor_index: editor?,
+            });
         }
         current = parent?;
     }
@@ -165,6 +296,111 @@ mod tests {
             node("AXWebArea", &[], ""),
             node("AXWindow", &[], ""),
         ]
+    }
+    fn find_path() -> Vec<Node> {
+        let mut dialog = node("AXGroup", &["editor-widget", "find-widget", "visible"], "");
+        dialog.subrole = Some("AXApplicationDialog".into());
+        vec![
+            node("AXTextField", &["input"], ""),
+            node("AXGroup", &["monaco-findInput"], ""),
+            dialog,
+            node("AXGroup", &["monaco-editor"], ""),
+            node("AXGroup", &["part", "editor"], "workbench.parts.editor"),
+            node("AXWebArea", &[], ""),
+            node("AXWindow", &[], ""),
+        ]
+    }
+    #[test]
+    fn find_query_requires_actual_widget_in_the_same_source_editor() {
+        assert!(allows_find_path("com.microsoft.VSCode", &find_path(), true));
+        let mut multiline = find_path();
+        multiline[0].role = "AXTextArea".into();
+        assert!(allows_find_path("com.microsoft.VSCode", &multiline, true));
+        assert!(!allows_find_path(
+            "com.microsoft.VSCode",
+            &find_path(),
+            false
+        ));
+        assert!(!allows_find_path("com.google.Chrome", &find_path(), true));
+        for bad in [
+            "replace-widget",
+            "quick-input-widget",
+            "xterm",
+            "suggest-widget",
+            "webview",
+            "command-palette",
+        ] {
+            let mut nodes = find_path();
+            nodes[2].classes = vec![bad.into()];
+            assert!(
+                !allows_find_path("com.microsoft.VSCode", &nodes, true),
+                "{bad}"
+            );
+        }
+        let mut nodes = find_path();
+        nodes[0].role = "AXSecureTextField".into();
+        assert!(!allows_find_path("com.microsoft.VSCode", &nodes, true));
+        let mut nodes = find_path();
+        nodes[2].classes.push("replaceToggled".into());
+        assert!(!allows_find_path("com.microsoft.VSCode", &nodes, true));
+    }
+    #[test]
+    fn find_refuses_foreign_surfaces_inside_and_outside_the_editor() {
+        let bundle = "com.microsoft.VSCode";
+        for class in [
+            "quick-input",
+            "command-palette",
+            "xterm",
+            "chat",
+            "webview",
+            "replace-input",
+        ] {
+            for index in [1, 3, 4] {
+                let mut nodes = find_path();
+                nodes.insert(index, node("AXGroup", &[class], ""));
+                assert!(
+                    !allows_find_path(bundle, &nodes, true),
+                    "{class} at {index}"
+                );
+            }
+        }
+        let mut nodes = find_path();
+        nodes[1].classes = vec!["monaco-replaceInput".into()];
+        assert!(!allows_find_path(bundle, &nodes, true));
+        let mut nodes = find_path();
+        nodes[2].classes.retain(|c| c != "visible");
+        assert!(!allows_find_path(bundle, &nodes, true));
+        let mut nodes = find_path();
+        nodes[2].subrole = None;
+        assert!(!allows_find_path(bundle, &nodes, true));
+        let mut nodes = find_path();
+        nodes.insert(3, node("AXWebArea", &[], ""));
+        assert!(!allows_find_path(bundle, &nodes, true));
+        let mut nodes = find_path();
+        nodes.insert(3, nodes[2].clone());
+        assert!(!allows_find_path(bundle, &nodes, true));
+    }
+    #[test]
+    fn find_capture_binds_the_dialog_identity_from_the_writable_query_walk() {
+        let nodes = find_path();
+        let path = walk_path(
+            0,
+            &6,
+            |a, b| a == b,
+            || true,
+            |index, at_window| {
+                Some((
+                    nodes.get(*index)?.clone(),
+                    (!at_window).then_some(index + 1),
+                ))
+            },
+        )
+        .unwrap();
+        assert_eq!(path.find_dialog("com.microsoft.VSCode", true), Some(&2));
+        assert_eq!(path.find_dialog("com.microsoft.VSCode", false), None);
+        assert_eq!(path.find_dialog("com.google.Chrome", true), None);
+        assert_eq!(path.editor(), &3);
+        assert_eq!(path.into_editor(), 3);
     }
     #[test]
     fn traversal_reaches_exact_window_but_rejects_peer_cycle_failure_and_expiry() {

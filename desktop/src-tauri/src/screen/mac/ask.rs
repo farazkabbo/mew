@@ -184,7 +184,7 @@ pub fn screen_coach_ask(window: WebviewWindow, transcript: String) -> Result<(),
     }
     voice.listening = false;
     drop(voice);
-    let text = protocol::clean_transcript(&transcript);
+    let (text, literal) = voice_input(&transcript)?;
     if text.is_empty() && !study::takes_words(app) {
         super::circle::words_cancelled(app);
         return Ok(());
@@ -201,7 +201,7 @@ pub fn screen_coach_ask(window: WebviewWindow, transcript: String) -> Result<(),
                 generation,
                 account: owner(&handle),
             };
-            let result = ask(&handle, &text, generation);
+            let result = ask(&handle, &text, literal.as_deref(), generation);
             if let Err(message) = result {
                 deliver(
                     &handle,
@@ -267,7 +267,23 @@ fn initial_route(text: &str, coaching: bool, quiz: bool) -> InitialRoute {
         InitialRoute::Other
     }
 }
-fn ask(app: &AppHandle, text: &str, generation: u64) -> Result<(), String> {
+/// Only the explicit literal command can carry verbatim replacement text. Every other
+/// voice consumer continues to receive the bounded, cleaned transcript.
+fn voice_input(raw: &str) -> Result<(String, Option<String>), String> {
+    use super::source_write::{selected_request, SelectedRequest::Literal};
+    let clean = protocol::clean_transcript(raw);
+    if let Some(Literal(value)) = selected_request(raw) {
+        if crate::ide_companion::protocol::valid_text(value) {
+            return Ok((clean, Some(value.to_owned())));
+        }
+        return Err("Give the exact replacement in 1 to 12,000 printable characters.".into());
+    }
+    if matches!(selected_request(&clean), Some(Literal(_))) {
+        return Err("The replacement command contains unsupported characters.".into());
+    }
+    Ok((clean, None))
+}
+fn ask(app: &AppHandle, text: &str, literal: Option<&str>, generation: u64) -> Result<(), String> {
     match initial_route(text, study::is_coaching(app), study::takes_words(app)) {
         InitialRoute::Pause => return runtime::set_paused(app, true),
         InitialRoute::Quiz => {
@@ -281,6 +297,12 @@ fn ask(app: &AppHandle, text: &str, generation: u64) -> Result<(), String> {
     }
     if super::circle::has_session(app) {
         return super::circle::ask_voice(app, text);
+    }
+    if let Some(request) = literal
+        .map(super::source_write::SelectedRequest::Literal)
+        .or_else(|| super::source_write::selected_request(text))
+    {
+        return super::hand::selected_source(app, generation, request);
     }
     if crate::screen::intent::intent_of(text, study::is_coaching(app))
         == crate::screen::intent::Intent::Reannotate
@@ -427,6 +449,18 @@ pub fn screen_coach_spoken(window: WebviewWindow, token: u64) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn literal_input_preserves_source_bytes_and_refuses_an_invalid_or_oversized_payload() {
+        let value = format!("  first\tline\n{} 😀  ", "word ".repeat(400));
+        let raw = format!("Replace selection with {value}");
+        let (normal, literal) = voice_input(&raw).unwrap();
+        assert_eq!(normal, protocol::clean_transcript(&raw));
+        assert_eq!(literal.as_deref(), Some(value.as_str()));
+        assert!(voice_input(&format!("Replace selection with {}", "a".repeat(12001))).is_err());
+        assert!(voice_input("Replace selection with one\0two").is_err());
+        assert!(voice_input("Repl\0ace selection with manufactured").is_err());
+    }
+
     #[test]
     fn key_release_never_stops_a_replacement_or_manually_started_microphone() {
         let first = Instant::now();

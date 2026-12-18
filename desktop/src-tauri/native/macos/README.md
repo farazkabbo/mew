@@ -38,3 +38,20 @@ Run `sh desktop/src-tauri/native/macos/tests/verify_media_peer.sh` from the repo
 It exercises synthetic loopback sockets and invalid geometry, then cross-compiles the C
 bridge for Intel; it never queries a real editor/player. See the
 [dedicated integration guide](../../../../docs/MAC_DEDICATED_INTEGRATIONS.md) for policy.
+
+## Native selected-source consent
+
+`SourceConsent.m` implements Neb's own Cancel-first exact-excerpt preview and retains the original
+native process/window/source control through the one owned modal round trip. Its actual positive
+human decision is separate from producer arm/resume ACKs. Unrecognized notifications, extra focus
+transfers, changed source identity, account/permission loss or expiry refuse. The preview explains
+that approved text accepted by the HTTP SDK cannot be recalled and later source changes prevent
+applying the result. It grants no capture or generic input authority.
+
+Run `sh desktop/src-tauri/native/macos/tests/verify_source_consent.sh` from the repository root.
+The fixture compiles the production ARC Objective-C boundary, links and runs the C phase/focus
+fixture on the host architecture (ARM on Apple Silicon) and cross-compiles the production source
+for Intel. It does not open a consent dialog, inspect an installed
+editor or prove real AX/AppKit notification ordering. Installed consent appearance, keyboard
+behavior, source restoration and permission prompts remain owner acceptance. See
+[the current core handoff](../../../../docs/MAC_CORE_COMPLETION.md#source-editing).

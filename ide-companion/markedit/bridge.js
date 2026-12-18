@@ -23,7 +23,15 @@ function run() {
       !Number.isFinite(input.target.launch) ||
       !Number.isInteger(input.target.window) ||
       input.target.window <= 0 ||
-      !["snapshot", "current", "apply"].includes(input.request?.operation)
+      ![
+        "snapshot",
+        "snapshotSelection",
+        "armSelection",
+        "resumeSelection",
+        "current",
+        "apply",
+        "replace",
+      ].includes(input.request?.operation)
     )
       return refuse();
     function identity() {
@@ -109,9 +117,11 @@ function run() {
       javaScript: "(" + input.source + ")(" + JSON.stringify(request) + ")",
     });
     // Native Rust verifies exact reply shape and current authority again. Never print errors.
-    if (typeof result !== "string" || result.length > 1024) return refuse();
+    const excerpt = request.operation === "snapshotSelection";
+    if (typeof result !== "string" || result.length > (excerpt ? 13000 : 1024)) return refuse();
     var reply = JSON.parse(result);
-    if (request.operation === "snapshot" && reply.status === "ready") reply.file = file.file;
+    if ((request.operation === "snapshot" || excerpt) && reply.status === "ready")
+      reply.file = file.file;
     return JSON.stringify(reply);
   } catch (_) {
     return refuse();

@@ -1,6 +1,11 @@
 # Mac media player adapters
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 Neb's island uses the same product UI as Windows. macOS reads supported players through fixed
 public interfaces rather than Windows GSMTC. Opening the panel is explicit; closing it,

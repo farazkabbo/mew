@@ -10,6 +10,16 @@ function! neb#wire#UUID(value) abort
   endif
 endfunction
 
+function! neb#wire#Host(value) abort
+  call neb#wire#Exact(a:value,['type','version','idePid'])
+  if type(a:value.type) != v:t_string || a:value.type !=# 'host'
+        \ || type(a:value.version) != v:t_number || a:value.version != 1
+        \ || type(a:value.idePid) != v:t_number || a:value.idePid <= 0 || a:value.idePid > 2147483647
+    throw 'Neb source protocol refused'
+  endif
+  return a:value.idePid
+endfunction
+
 function! neb#wire#NewID() abort
   let bytes = readblob('/dev/urandom', 0, 16)
   if len(bytes) != 16 | throw 'Neb random identifier unavailable' | endif

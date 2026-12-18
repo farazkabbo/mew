@@ -15,16 +15,19 @@ function stop() {
   }
 }
 
-async function apply(editor) {
+async function apply(editor, rewrite = false) {
   stop();
   const generation = epoch;
   core.requireValue(TextEditor.isTextEditor(editor));
-  if (!(await confirm(nova.workspace, editor, () => generation === epoch))) return;
+  if (!rewrite && !(await confirm(nova.workspace, editor, () => generation === epoch))) return;
   const source = new Source(
     nova,
     { TextEditor, Range, InsertTextFormat },
     editor,
     () => epoch === generation,
+    () => {
+      if (epoch === generation && active) stop();
+    },
   );
   const transaction = { source, wire: null };
   active = transaction;
@@ -33,7 +36,7 @@ async function apply(editor) {
     const pin = await trust.saved(nova, { Process });
     core.requireValue(source.current() && active === transaction);
     const process = new Process(pin.helper, {
-      args: ["--nova-editor"],
+      args: [rewrite ? "--nova-rewrite" : "--nova-editor"],
       stdio: ["pipe", "pipe", "ignore"],
       shell: false,
       cwd: "/",
@@ -41,15 +44,21 @@ async function apply(editor) {
     const wire = new Wire(process);
     transaction.wire = wire;
     // The native helper authenticates the installed Nova runtime and derives the host PID.
-    timer = setTimeout(() => {
-      if (active === transaction) stop();
-    }, 5000);
+    timer = setTimeout(
+      () => {
+        if (active === transaction) stop();
+      },
+      rewrite ? 130000 : 5000,
+    );
     process.start();
     const pid = core.host(await wire.read());
-    const outcome = await core.transact(wire, source.captured, pid, source, {
+    const clock = {
       uuid: () => nova.crypto.randomUUID(),
       now: () => Date.now(),
-    });
+    };
+    const outcome = rewrite
+      ? await core.rewrite(wire, source.captured, pid, source, clock)
+      : await core.transact(wire, source.captured, pid, source, clock);
     // Let the helper forward Result before cleanup; killing it immediately can lose the ACK.
     await wire.finish();
     if (outcome !== true)
@@ -79,6 +88,13 @@ exports.activate = function () {
       apply(editor).catch(() => {
         nova.workspace.showWarningMessage(
           "Select one writable local source editor before applying a prepared edit.",
+        );
+      }),
+    ),
+    nova.commands.register("app.neb.source.rewrite", (editor) =>
+      apply(editor, true).catch(() => {
+        nova.workspace.showWarningMessage(
+          "Select text in one writable local source editor before asking Neb to rewrite it.",
         );
       }),
     ),

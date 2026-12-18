@@ -392,6 +392,28 @@ fn editor_action_allowed(action: &Action) -> bool {
     }
 }
 
+fn find_action_allowed(action: &Action) -> bool {
+    use super::actions::{Button, PlainKey};
+    match action {
+        Action::Text(text) => !text.is_empty() && !text.chars().any(char::is_control),
+        Action::Key(
+            PlainKey::Enter
+            | PlainKey::Escape
+            | PlainKey::Backspace
+            | PlainKey::Left
+            | PlainKey::Right
+            | PlainKey::Home
+            | PlainKey::End,
+        ) => true,
+        Action::Click {
+            button: Button::Primary,
+            click_count: 1,
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
 /// Editor permission is a per-event source-surface proof, never an app-wide grant.
 fn editor_matches(
     expected: &BoundTarget,
@@ -416,19 +438,27 @@ fn editor_matches(
         return None;
     }
     let writable = writable_value(&focused, deadline)?;
-    let (focus_path, focus_editor) = editor_path(&focused, window, expected.process.pid, deadline)?;
-    if !super::editor_input::allows_path(&expected.process.bundle_id, &focus_path, true, writable) {
-        return None;
-    }
-    if matches!(action, Action::Click { .. } | Action::Scroll { .. }) {
-        let (hit_path, hit_editor) = editor_path(target, window, expected.process.pid, deadline)?;
-        if !super::editor_input::allows_path(&expected.process.bundle_id, &hit_path, false, false)
-            || !equal(&focus_editor, &hit_editor)
-        {
+    let focus_path = editor_path(&focused, window, expected.process.pid, deadline)?;
+    let bundle = &expected.process.bundle_id;
+    if focus_path.find_dialog(bundle, writable).is_some() {
+        // Even a pointer action may operate only on the exact focused query.
+        if !find_action_allowed(action) || !equal(target, &focused) {
+            return Some(false);
+        }
+    } else {
+        if !super::editor_input::allows_path(bundle, &focus_path.nodes, true, writable) {
             return None;
         }
-    } else if !equal(target, &focused) {
-        return None;
+        if matches!(action, Action::Click { .. } | Action::Scroll { .. }) {
+            let hit = editor_path(target, window, expected.process.pid, deadline)?;
+            if !super::editor_input::allows_path(bundle, &hit.nodes, false, false)
+                || !equal(focus_path.editor(), hit.editor())
+            {
+                return None;
+            }
+        } else if !equal(target, &focused) {
+            return None;
+        }
     }
     // A focus switch into the integrated terminal while AX reads were pending invalidates
     // this event, even though the frontmost app and window have not changed.
@@ -440,6 +470,76 @@ fn editor_matches(
             && standard_editor_window(&again_window, deadline)?
             && Instant::now() < deadline,
     )
+}
+
+/// Verify this exact scanned dialog is the live focused query's ancestor in this window.
+pub(super) fn focused_find_query(
+    app: &Owned,
+    window: &Owned,
+    dialog: &Owned,
+    process: &super::privacy::ProcessIdentity,
+    deadline: Instant,
+) -> Option<Owned> {
+    let bundle = &process.bundle_id;
+    if !super::editor_input::supports_bundle(bundle) {
+        return None;
+    }
+    let focus = attr(app.0, "AXFocusedUIElement", deadline)?;
+    if !element(focus.0, process.pid) || !equal(window, &attr(focus.0, "AXWindow", deadline)?) {
+        return None;
+    }
+    let path = editor_path(&focus, window, process.pid, deadline)?;
+    let actual_dialog = path.find_dialog(bundle, writable_value(&focus, deadline)?)?;
+    (equal(actual_dialog, dialog)
+        && equal(window, &attr(app.0, "AXFocusedWindow", deadline)?)
+        && equal(&focus, &attr(app.0, "AXFocusedUIElement", deadline)?))
+    .then_some(focus)
+}
+
+/// A retained actual editor element, not a label or mutable window title.
+pub(crate) fn editor_source_identity(
+    expected: &BoundTarget,
+    window: &Owned,
+    focused: &Owned,
+    deadline: Instant,
+) -> Option<Owned> {
+    let writable = writable_value(focused, deadline)?;
+    let path = editor_path(focused, window, expected.process.pid, deadline)?;
+    super::editor_input::allows_path(&expected.process.bundle_id, &path.nodes, true, writable)
+        .then(|| path.into_editor())
+}
+
+/// The focused source and requested context-menu hit must belong to the same real editor.
+pub(crate) fn editor_context_hit(
+    expected: &BoundTarget,
+    app: &Owned,
+    window: &Owned,
+    hit: &Owned,
+    focused: &Owned,
+    deadline: Instant,
+) -> bool {
+    let Some(focused_path) = editor_path(focused, window, expected.process.pid, deadline) else {
+        return false;
+    };
+    let Some(hit_path) = editor_path(hit, window, expected.process.pid, deadline) else {
+        return false;
+    };
+    let Some(writable) = writable_value(focused, deadline) else {
+        return false;
+    };
+    let fresh = attr(app.0, "AXFocusedUIElement", deadline);
+    super::editor_input::allows_path(
+        &expected.process.bundle_id,
+        &focused_path.nodes,
+        true,
+        writable,
+    ) && super::editor_input::allows_path(
+        &expected.process.bundle_id,
+        &hit_path.nodes,
+        false,
+        false,
+    ) && equal(focused_path.editor(), hit_path.editor())
+        && fresh.as_ref().is_some_and(|value| equal(value, focused))
 }
 
 fn standard_editor_window(window: &Owned, deadline: Instant) -> Option<bool> {
@@ -468,7 +568,7 @@ fn editor_path(
     window: &Owned,
     pid: i32,
     deadline: Instant,
-) -> Option<(Vec<super::editor_input::Node>, Owned)> {
+) -> Option<super::editor_input::EditorPath<Owned>> {
     super::editor_input::walk_path(
         retain_slot(start.0)?,
         window,

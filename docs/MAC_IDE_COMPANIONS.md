@@ -1,15 +1,22 @@
 # Mac source companions: implementation and acceptance
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 Additional ordinary native applications have a separate [local approval path](MAC_NATIVE_APPS.md); it does not replace JetBrains or Xcode source ownership.
 
 ## Dedicated source-only continuation (2026-12-12)
 
-Nova and MacVim now reuse the broker for explicit Apply of new text at an empty source caret.
-MarkEdit uses a fixed direct public EditorView/immutable-state bridge. This new authenticated
-Write variant uploads the user instruction only; selections and context-dependent requests refuse.
-None of these producers gains automatic mode, capture classification or generic AX input.
+Nova and MacVim reuse the broker for new text at an empty source caret and literal replacement
+of one selected range. MarkEdit uses a fixed direct public EditorView/immutable-state bridge.
+New-writing generation uploads the user instruction alone. A separate explicit selected-source
+rewrite shares only a bounded excerpt after Neb's native preview/approval, then applies only to the
+same unchanged source. MacVim has default-off process-scoped automatic Apply; Nova remains explicit.
+These producers gain no capture classification or generic AX input authority.
 Native signed read approval, one source window, focus/account/consent and fresh source guards
 remain required. Nova additionally combines a workspace Apply confirmation with independent
 canonical AXDocument matching before disclosure/Commit; it is a document-bound trusted producer contract,

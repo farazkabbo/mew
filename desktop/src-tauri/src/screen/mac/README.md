@@ -4,7 +4,8 @@ The notebook UI and backend are shared with Windows. This directory supplies nat
 behavior: permissions, windows, capture, input and local application integration. Shared
 validation and state machines stay in the parent `screen` directory.
 
-Read [the parity ledger](../../../../../docs/MAC_PARITY.md) and
+Read [the current core handoff](../../../../../docs/MAC_CORE_COMPLETION.md),
+[the parity ledger](../../../../../docs/MAC_PARITY.md) and
 [manual guide](../../../../MAC_TESTING.md) before changing a feature. Start at `mod.rs` for
 module declarations, then follow the feature's caller rather than reading every file in order.
 
@@ -36,9 +37,22 @@ must not query personal windows or deliver real desktop input.
 Read [the setup and architecture guide](../../../../../docs/MAC_DEDICATED_INTEGRATIONS.md)
 for the optional source/media producers. `source_access.rs` authorizes only dedicated source
 operations; it cannot grant capture or generic input. `source_write.rs` calls the existing
-authenticated Write service without an image or document content. `markedit_source.rs` owns
-the fixed MarkEdit bridge. Nova/MacVim use the shared `ide_companion` broker outside this
-directory; only JetBrains has its separately enabled automatic source mode.
+authenticated Write service: new writing sends instructions alone; selected-source rewrite sends
+only an explicitly approved excerpt of at most 2,000 UTF-16 units and no image/path/whole buffer.
+Literal selection replacement stays local and preserves supported raw whitespace. `source_consent.rs`
+and native `SourceConsent.m` collect actual human approval and retain the original source through
+one owned modal focus round trip. `service_call.rs` checks that source before dispatch and first
+HTTP body acceptance; accepted bytes cannot be recalled. `markedit_source.rs` owns the fixed
+MarkEdit bridge. Nova/MacVim use the shared `ide_companion` broker outside this directory, including
+two fresh source challenges and the ordinary one-shot application transaction. JetBrains and
+MacVim have separate default-off automatic Apply; Nova and Xcode retain explicit commands.
+
+`app_command_policy.rs` defines fixed producer menu paths and explicit local Do intent.
+`app_commands.rs` retains the actual original writable AX source/window, requires native
+confirmation and rechecks deadlines/authority immediately before one public AX action. This
+seam grants no generic menus or key-chord fallback. `editor_input.rs`, `hand_policy_ax.rs` and
+`window_privacy.rs` separately prove the original focused Code Find query and exclude Replace,
+terminal, command/chat and unrelated dialog paths.
 
 `media_ipc.rs` owns private mpv/IINA Unix sockets and local media lifecycle. `media_local.rs`
 adds explicitly pinned IPv4 loopback peers; `media_clementine.rs` and `media_roon.rs` contain

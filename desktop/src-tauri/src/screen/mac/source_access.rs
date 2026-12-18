@@ -82,7 +82,7 @@ fn main<T: Send + 'static>(
         .ok()
 }
 /// Discovery only; caller must establish authorized source access before any operation.
-pub(super) fn candidate(app: &AppHandle) -> Option<Target> {
+pub(crate) fn candidate(app: &AppHandle) -> Option<Target> {
     main(app, |_| {
         let process = privacy::frontmost_process_identity()?;
         if !supported(&process.bundle_id) {

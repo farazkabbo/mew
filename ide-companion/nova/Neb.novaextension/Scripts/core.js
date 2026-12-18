@@ -152,19 +152,12 @@ function host(value) {
   return value.idePid;
 }
 
-async function transact(io, s, pid, target, clock) {
-  const started = clock.now();
-  let last = started;
-  const current = (expiry) => {
-    const now = clock.now();
-    requireValue(now >= last && now - started < 5000 && now < expiry && target.current());
-    last = now;
-  };
+function context(s, clock) {
   const session = clock.uuid(),
     document = s.document || clock.uuid();
   uuid(session);
   uuid(document);
-  const echo = {
+  return {
     version: 1,
     session,
     document,
@@ -173,9 +166,103 @@ async function transact(io, s, pid, target, clock) {
     end: s.end,
     length: s.length,
   };
+}
+
+function checkClock(target, clock, started) {
+  let last = started;
+  return (expiry) => {
+    const now = clock.now();
+    requireValue(now >= last && now < expiry && target.current());
+    last = now;
+  };
+}
+
+async function transact(io, s, pid, target, clock) {
+  const started = clock.now();
+  const current = checkClock(target, clock, started);
+  const echo = context(s, clock);
   current(started + 5000);
   await io.write({ type: "hello", ...echo, ide: "nova", idePid: pid });
   const offer = await io.read();
+  return complete(io, target, clock, current, started + 5000, echo, offer);
+}
+
+async function rewrite(io, s, pid, target, clock) {
+  const started = clock.now();
+  const current = checkClock(target, clock, started);
+  const echo = context(s, clock);
+  const selected = s.source.slice(s.start, s.end);
+  requireValue(
+    selected.trim().length > 0 &&
+      selected.length <= 2000 &&
+      !/(?![\n\t])[\p{Cc}\p{Cf}]/u.test(selected),
+  );
+  current(started + 5000);
+  await io.write({ type: "rewrite", ...echo, ide: "nova", idePid: pid });
+  const requested = await io.read();
+  exact(requested, ["type", "version", "request"]);
+  requireValue(requested.type === "selectionRequest" && requested.version === 1);
+  uuid(requested.request);
+  current(started + 5000);
+  await io.write({
+    type: "selection",
+    version: 1,
+    request: requested.request,
+    selection: selected,
+  });
+  const arm = await io.read();
+  exact(arm, ["type", "version", "request", "selection"]);
+  requireValue(
+    arm.type === "arm" &&
+      arm.version === 1 &&
+      arm.request === requested.request &&
+      arm.selection === selected,
+  );
+  current(started + 10000);
+  const consentDeadline = clock.now() + 30000;
+  await io.write({ type: "armed", version: 1, request: arm.request });
+  // Neb presents its own exact-text confirmation and restores the original focused control.
+  const resume = await io.read();
+  exact(resume, ["type", "version", "request", "challenge"]);
+  uuid(resume.challenge);
+  requireValue(
+    resume.type === "resume" &&
+      resume.version === 1 &&
+      resume.request === arm.request &&
+      resume.challenge !== arm.request,
+  );
+  current(consentDeadline);
+  await io.write({ type: "current", version: 1, request: resume.challenge });
+  // HTTP preparation may outlive that check. A fresh challenge at the actual send boundary
+  // must still match this original Source instance and its immutable revision/selection.
+  const checks = [];
+  for (let index = 0; index < 2; index++) {
+    const verify = await io.read();
+    exact(verify, ["type", "version", "request", "challenge"]);
+    uuid(verify.challenge);
+    requireValue(
+      verify.type === "verify" &&
+        verify.version === 1 &&
+        verify.request === arm.request &&
+        verify.challenge !== arm.request &&
+        verify.challenge !== resume.challenge &&
+        !checks.includes(verify.challenge),
+    );
+    current(started + 130000);
+    checks.push(verify.challenge);
+    await io.write({ type: "current", version: 1, request: verify.challenge });
+  }
+  const offer = await io.read();
+  requireValue(
+    offer.request !== arm.request &&
+      offer.request !== resume.challenge &&
+      !checks.includes(offer.request),
+  );
+  current(started + 130000);
+  return complete(io, target, clock, current, clock.now() + 5000, echo, offer);
+}
+
+async function complete(io, target, clock, current, deadline, echo, offer) {
   exact(offer, ["type", ...Object.keys(echo), "request", "text", "expiresAtUnixMs"]);
   requireValue(offer.type === "offer");
   for (const key of Object.keys(echo)) requireValue(offer[key] === echo[key]);
@@ -183,7 +270,7 @@ async function transact(io, s, pid, target, clock) {
   text(offer.text);
   const expiry = offer.expiresAtUnixMs;
   requireValue(Number.isSafeInteger(expiry) && expiry <= clock.now() + 120000);
-  current(expiry);
+  current(Math.min(expiry, deadline));
   const ready = { type: "ready", ...echo, request: offer.request };
   await io.write(ready);
   const commit = await io.read();
@@ -194,12 +281,19 @@ async function transact(io, s, pid, target, clock) {
       commit.expiresAtUnixMs === expiry,
   );
   for (const key of Object.keys(echo)) requireValue(commit[key] === echo[key]);
-  current(expiry);
+  current(Math.min(expiry, deadline));
   // A lost result is never retried. The target returns unknown after an uncertain queued edit.
-  const applied = await target.apply(offer.text, expiry, started + 5000);
+  const applied = await target.apply(offer.text, expiry, deadline);
   const status = applied === true ? "applied" : applied === false ? "refused" : "unknown";
   offer.text = "";
-  await io.write({ type: "result", version: 1, request: offer.request, session, document, status });
+  await io.write({
+    type: "result",
+    version: 1,
+    request: offer.request,
+    session: echo.session,
+    document: echo.document,
+    status,
+  });
   return applied;
 }
 
@@ -213,5 +307,6 @@ module.exports = {
   text,
   digest,
   host,
+  rewrite,
   transact,
 };

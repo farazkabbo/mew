@@ -1,14 +1,18 @@
 # Neb IDE edit protocol v1
 
-The owner approved Xcode, JetBrains, Nova and MacVim companions. JetBrains/Xcode apply a **prepared replacement of the source editor's selected range** through explicit
-`Apply Neb's Prepared Edit`, or JetBrains' separately enabled automatic mode. This is a distinct explicit source-edit transaction, not generic keyboard/console
-control. Neb prepares text through its existing authenticated Hand/Write path, holds only
-one pending edit in RAM for at most 120 seconds, and tells the user to invoke the IDE command.
-Nova/MacVim use explicit Apply for source-only **new content at an empty caret**; their native
-pending slot rejects nonempty ranges. They have no automatic mode. MarkEdit uses a separate
-fixed direct bridge, not this socket protocol. See [current contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md).
-No edit is claimed applied at preparation time. No arbitrary IDE action, shell, save/run,
-network provider, credentials, source text or file path travels from the plugin to Neb.
+The source companions share the authenticated local broker, but have distinct entry points.
+JetBrains/Xcode apply a prepared replacement to the source command's captured range; JetBrains
+also supports separately enabled automatic Apply. Nova/MacVim accept new insertion at an empty
+caret or local literal replacement at a nonempty range. MacVim has a default-off, process-scoped
+automatic Apply mode; Nova remains explicit. MarkEdit uses its fixed direct bridge rather than
+this socket protocol. [The core handoff](../docs/MAC_CORE_COMPLETION.md) describes current scope.
+
+A prepared edit occupies one wiping RAM slot for at most 120 seconds. Preparation is not an
+application result. Prepared Apply sends only opaque IDs, a source digest and bounded selection
+metadata from the plugin to Neb. It does not upload source or paths. A separate explicit
+Nova/MacVim rewrite protocol below requests a bounded selected excerpt and requires **Neb-owned
+native human consent** before provider disclosure. No plugin adds its own provider or API key,
+arbitrary IDE action, shell, save/run authority or generic keyboard/console control.
 
 ## Framing and exact messages
 
@@ -21,7 +25,9 @@ truncated to 128 bits and formatted identically; they are opaque local metadata,
 64 lowercase SHA-256 hex characters over the source buffer's UTF-8 bytes. All source offsets
 and lengths are UTF-16 units, up to 4000000; validate 0 <= start <= end <= length and reject
 surrogate-splitting ranges locally. Replacement text is 1..12000 Unicode scalar values,
-without NUL/C0 controls except tab, CR and LF. Never print wire payloads.
+without NUL/C0 controls except tab, CR and LF for the legacy prepared-edit wire contract. The new
+source-only/literal/selected-source paths additionally bound output to 12,000 UTF-16 units and
+refuse Cc/Cf controls and lone surrogates, allowing tab/newline. Never print wire payloads.
 
 1. Plugin -> Neb:
    `{"type":"hello","version":1,"ide":"jetbrains|xcode|nova|macvim","session":"UUID","idePid":123,"document":"UUID","revision":"HEX64","start":0,"end":0,"length":0}`
@@ -44,33 +50,85 @@ consumes the pending edit and is never automatically retried. Escape, account sw
 privacy changes and a replacement preparation invalidate pending work. Already dispatched
 operations cannot be rolled back; report that limit honestly.
 
-## JetBrains automatic extension to v1
+## Automatic prepared Apply extension to v1
 
 Existing explicit Hello remains valid without new fields. An automatic Hello additionally has
 `"automatic":true`, `"prepared":"UUID"` and `"capturedAtUnixMs":123`. The broker requires that exact
 pending ID and a source snapshot strictly older than preparation, bounded to three minutes.
-Manual Hello may not carry automatic-only context. Only JetBrains can request automatic mode.
+Manual Hello may not carry automatic-only context. Only JetBrains and MacVim can request automatic mode.
 Offer/Ready/Commit/result stay unchanged. The broker repeats the original captured input stamp
 and post-preparation mouse-motion check before disclosure/dispatch for automatic requests.
 
-A separate one-shot `--editor-watch` helper forwards metadata-only messages:
+A separate one-shot `--editor-watch` helper (JetBrains), or `--macvim-watch` (MacVim), forwards
+metadata-only messages:
 
 - Plugin: `{"type":"watch","version":1,"idePid":123,"after":""}`. `after` is empty initially or
   the last seen prepared UUID; it prevents rediscovering and retrying the same pending edit.
 - Broker: `{"type":"availability","version":1,"available":1,"edit":"UUID"}`, or
   `{"type":"availability","version":1,"available":0,"edit":""}` after a bounded idle wait.
 
-Both exact signed helper and actual JetBrains parent are authenticated before availability.
+The exact signed helper and its native-derived producer process are authenticated before
+availability. JetBrains uses its actual parent; MacVim uses its signed Vim-to-GUI producer chain.
 The wait cannot take the pending slot, disclose source text or authorize an edit. Four idle
 watchers are bounded separately from four editing workers; twelve total handshakes/connections
 are allowed. Idle waits do not own Escape. Each wait lasts at most twenty seconds; helpers
 exit within twenty-five seconds. The existing edit helper keeps its six-second hard lifetime.
 
-The plugin snapshots the source on EDT before waiting and retains document/selection/frame
+The JetBrains plugin snapshots the source on EDT before waiting and retains document/selection/frame
 identity. Document, caret, selection and editor-tab event listeners invalidate the lease even
 if the source later looks the same. A stale/uncertain prepared ID is retired rather than tried
 with a fresh context. Enable/disable/reset/unload invalidate automatic epochs and dispose leases.
 No background trust prompt or generic command interface is added.
+
+MacVim trust and automatic opt-in are process-scoped and disabled by default. It holds the original
+source identity/changedtick/caret or Visual range before preparation, uses metadata-only watcher
+messages, asynchronously checks code pins and captures the full source only when an edit is
+available. Input, mode, source/window/tab/focus or account/consent changes retire the edit. Automatic
+Apply can never initiate a selected-source rewrite or approve an excerpt disclosure.
+
+## Explicit selected-source rewrite extension to v1
+
+This is a distinct `--nova-rewrite` or `--macvim-rewrite` connection. Each helper first emits the
+native-derived `host` frame below. Only Nova and MacVim accept this exchange. Context fields
+(`session`, `document`, `revision`, `start`, `end`, `length`) have the same exact validation as
+Hello, with one nonempty range of **at most 2,000 UTF-16 units**. The opening frame carries no text:
+
+`{"type":"rewrite","version":1,"ide":"nova|macvim","idePid":123,"session":"UUID","document":"UUID","revision":"HEX64","start":0,"end":12,"length":100}`
+
+The exact ordered exchange is:
+
+| Sender        | Frame                                                                           | Required proof                                                                     |
+| ------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Neb           | `{"type":"selectionRequest","version":1,"request":"UUID"}`                      | Authenticated producer, native source/read grant, account and runtime              |
+| Producer      | `{"type":"selection","version":1,"request":"UUID","selection":"exact excerpt"}` | Same immutable captured source and range; exact UTF-16 length                      |
+| Neb           | `{"type":"arm","version":1,"request":"UUID","selection":"exact excerpt"}`       | Native protected-content check and original source before modal                    |
+| Producer      | `{"type":"armed","version":1,"request":"UUID"}`                                 | Exact excerpt/request; arms one owned modal focus round trip                       |
+| Neb native UI | Exact-text preview with Cancel first/default                                    | Actual positive human choice is retained in Neb, not supplied by the producer      |
+| Neb           | `{"type":"resume","version":1,"request":"UUID","challenge":"fresh UUID"}`       | Same native source control restored after the owned modal                          |
+| Producer      | `{"type":"current","version":1,"request":"challenge UUID"}`                     | Same original source, revision and selection; no extra focus transfer              |
+| Neb           | `{"type":"verify","version":1,"request":"UUID","challenge":"fresh UUID"}`       | Immediately before HTTP dispatch                                                   |
+| Producer      | `{"type":"current","version":1,"request":"challenge UUID"}`                     | Fresh exact original-source proof                                                  |
+| Neb           | A second `verify` with a distinct fresh challenge                               | Before the first body read hands approved bytes to the HTTP SDK                    |
+| Producer      | `current` echoing that second challenge                                         | A second fresh original-source proof                                               |
+| Both          | Ordinary Offer → Ready → Commit → Result above                                  | Complete validated response, unchanged original source and one guarded replacement |
+
+Each nonce, message type, version and shape must match. Early offers, duplicate/extra challenges,
+unsolicited data, EOF, expiry or mismatches refuse. Metadata/ACK exchanges have five-second
+budgets; the native modal phase is bounded, generation has a 90-second budget and final application
+has its own five-second absolute deadline. A producer ACK alone cannot authorize an upload.
+
+Only the approved immutable excerpt and fixed clarity-rewrite instruction travel to the existing
+authenticated Write service; raw paths and the whole buffer remain local. Native checks and the
+actual shared provider redactor must accept the rendered request unchanged. Protected content
+refuses instead of being replaced with placeholders. The complete selected response must pass
+visible-text and 12,000 UTF-16-unit validation before any Offer. No partial response is applied.
+
+The privacy commit point is acceptance of approved bytes by the HTTP SDK. The two source guards
+can refuse before that first acceptance, but do not make a document check atomic with socket/TLS
+transmission. Accepted bytes can already be buffered or in transit and cannot be recalled. Later
+source changes stop subsequent work and prevent application; they do not collect or disclose new
+source text. Native consent states this limit. This exchange never upgrades generic source focus
+leases to permit unrelated apps or controls.
 
 ## Transport and peers
 
@@ -95,7 +153,7 @@ Nova/MacVim use the exact signed sibling helper with fixed flags `--nova-editor`
 `{"type":"host","version":1,"idePid":123}`. Peers cannot select a different native host PID.
 MacVim uses the signed GUI/Vim parent chain. Nova verifies signed runtime/main identities, bundle
 location, unique main process and birth ordering, then independently requires native document
-binding; this is not OS-attested XPC parentage. Availability watchers remain JetBrains-only.
+binding; this is not OS-attested XPC parentage. Availability watchers support JetBrains and MacVim.
 
 ## Source proofs
 
@@ -123,8 +181,11 @@ revision CAS. Observed changes/failed promise/final mismatch are uncertain and n
 MacVim: explicit GUI source command with UTF-8/local/writable buffer, stable changedtick, source,
 selection, buffer/window/tab/mode/options and lifetime. Refuse command/terminal/remote/macro/menu
 contexts. Recheck synchronously before fixed buffer primitives forming one Undo block; partial
-resource errors or lost ACKs are uncertain, with no retry or automatic rollback. The source-only
-pending slot permits insertion at an empty caret only.
+resource errors or lost ACKs are uncertain, with no retry or automatic rollback. Prepared new text
+requires an empty caret; a prepared literal replacement requires one nonempty Visual range. Explicit
+Rewrite retains the original nonempty range through native consent, both pre-send challenges and
+application. Internal source lines use LF even when the file's guarded format is CRLF; byte-to-UTF16
+positions must match that buffer representation.
 
 ## Native integration API (root integration owner)
 
@@ -135,5 +196,8 @@ one bounded pending edit and returns after validation; it does not execute input
 The broker repeats runtime/account/consent/native-target guards at preparation and Offer/Commit.
 Legacy JetBrains/Xcode retain capture proofs. New Nova/MacVim source-only flow requires signed
 native read grants and dedicated source/window proofs, without granting or acquiring pixels.
+`rewrite.rs` owns the separate selected-source exchange; `source_consent.rs` and `SourceConsent.m`
+own the actual human approval, original native source and modal lifecycle. The provider boundary
+is `screen/mac/service_call.rs`; original-source challenges occur at dispatch and body acceptance.
 Runtime cancellation and Hand stop clear the pending edit; successful preparation survives
 normal Hand completion so the user can invoke the IDE command afterward.

@@ -1,9 +1,9 @@
 # Nova source companion
 
-This optional Nova extension inserts one prepared **new-content** response at an empty source
-caret. It has no automatic mode and does not rewrite selected or unseen text. See the canonical
+This optional Nova extension applies prepared new text at a caret or literal text to a selection.
+Its explicit rewrite command can share one approved excerpt to rewrite it for clarity. See the canonical
 [setup and contract](https://github.com/farazkabbo/mew/blob/feature/macbook/docs/MAC_DEDICATED_INTEGRATIONS.md#nova-explicit-apply-and-workspace-confirmation)
-and [verification record](https://github.com/farazkabbo/mew/blob/feature/macbook/docs/MAC_DEDICATED_VERIFICATION.md).
+and [verification record](https://github.com/farazkabbo/mew/blob/feature/macbook/docs/MAC_CORE_COMPLETION.md#automated-verification).
 
 ## Owner setup
 
@@ -26,12 +26,19 @@ steps here are sufficient for installation.
    Neb prepares a complete response. Focus the intended writable saved local source with an empty
    caret and invoke **Editor → Apply Neb's Prepared Edit**. Explicitly choose **Apply** in the
    workspace action panel; Cancel is listed first. The snapshot is taken after confirmation.
-5. Inspect the result. Normal Nova Undo reverses an insertion. **Cancel Neb Source Edit**, Escape
+5. To replace a selected range with your own words, say “Replace selection with …” to Neb.
+   Select the destination before invoking **Editor → Apply Neb's Prepared Edit** and choose **Apply**.
+6. For a contextual rewrite, select one excerpt and invoke **Editor → Rewrite Selected Text with
+   Neb…**. Neb's native dialog shows the exact excerpt after local redaction checks. Choose **Share and
+   Rewrite** to send the excerpt and replace the same unchanged selection. Cancel is the first choice.
+7. Inspect the result. Normal Nova Undo reverses the edit. **Cancel Neb Source Edit**, Escape
    and Neb cancellation stop pending work but cannot reverse an already queued operation.
 
-Remote/untitled files, selected ranges, multiple carets, active debug sessions, ambiguous source,
-read-only or missing native metadata refuse. Existing source never goes to the model, so rewrite,
-fix, translation and continuation requests depending on it refuse rather than inventing context.
+Remote/untitled files, multiple carets, active debug sessions, ambiguous source,
+read-only or missing native metadata refuse. New-text Write accepts an empty caret. Literal
+replacement accepts one selected range and sends no source. Only the contextual rewrite command
+can request and share a selection, up to 2,000 UTF-16 units. Detected protected details or a changed
+selection stop it.
 
 ## Document-bound producer authority
 
@@ -39,7 +46,12 @@ The extension uses actual `TextEditor`/`TextDocument` objects and `workspace.act
 Source, selection, path, syntax and destroy events invalidate its snapshot. The fixed helper first
 returns a native-derived host PID; the extension then uses bounded version-1 Offer/Ready/Commit/
 Result frames with a five-second transaction deadline. The native pending slot expires in two
-minutes and is consumed once.
+minutes and is consumed once. The rewrite flow has a separate bounded selection/consent exchange.
+Its original source stays bound through the provider request and the same five-second application
+protocol. Two fresh challenges verify the original snapshot immediately before HTTP dispatch and
+before its first body read. A producer acknowledgment alone cannot authorize sharing. Bytes
+accepted by the HTTP SDK can already be buffered or in transit and cannot be recalled; a changed
+source prevents replacement.
 
 Native checks authenticate signed Nova/runtime/helper identity, bundle location, process lifetime
 and runtime birth relative to the main app. Same-path uniqueness is **not OS-attested XPC
@@ -50,15 +62,18 @@ and Commit. Missing, directory, remote, changed or mismatching document evidence
 This is a document-bound trusted-producer contract. Actual Nova AXDocument behavior needs installed
 acceptance; no title/filename fallback grants authority.
 
-Full source and raw paths stay in extension RAM. IPC sends opaque document/session IDs, revision
+Full source and raw paths stay in extension RAM. The approved rewrite's bounded selection passes
+through local IPC. Other transactions send opaque document/session IDs, revision
 and selection offsets; replacement text is disclosed only after native account, consent, target
 and source checks. No screenshot/source/path is uploaded by source-only Write. The extension
 launches only `/usr/bin/codesign` for trust and the trusted fixed
-`neb-browser-host --nova-editor`, with no shell/PATH lookup, task, terminal, save/build/run,
+`neb-browser-host --nova-editor` or `--nova-rewrite`, with no shell/PATH lookup, task, terminal, save/build/run,
 clipboard, telemetry or provider API. Its permissions are process access and read-only filesystem
 metadata. Installing it grants no capture, browser or generic native editing authority.
 
 ## Edit and verification limits
+
+Nova retains explicit workspace confirmation and has no automatic source mode.
 
 Nova invokes the edit callback immediately to queue one plain-text operation. Its public API
 queues atomic edits to a secondary thread and exposes no revision compare-and-set parameter.

@@ -11,6 +11,7 @@ function fixture(text = "hello 🌍\nworld") {
   let now = 1000;
   let dispatches = 0;
   const listeners = new Map();
+  const windowEvents = new Map();
   const root = { contains: (node) => node === content };
   const content = {
     contains: (node) => node === content,
@@ -76,24 +77,37 @@ function fixture(text = "hello 🌍\nworld") {
     Date: { now: () => now },
     setTimeout: () => 1,
     clearTimeout: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (name, cb) => windowEvents.set(name, cb),
+    removeEventListener: (name) => windowEvents.delete(name),
   });
   vm.runInContext("globalThis.top = globalThis; globalThis.self = globalThis", context);
   const call = (request) =>
     JSON.parse(vm.runInContext(`(${program})(${JSON.stringify(request)})`, context));
   const snapshot = () => call({ operation: "snapshot", token, file });
+  const selectionSnapshot = () => call({ operation: "snapshotSelection", token, file });
+  const armSelection = () => call({ operation: "armSelection", token, file });
+  const resumeSelection = () => call({ operation: "resumeSelection", token, file });
   const current = () => call({ operation: "current", token, file });
-  const apply = (text = "replacement") => call({ operation: "apply", token, file, text });
+  const apply = (text = "replacement") => call({ operation: "replace", token, file, text });
   return {
     call,
     snapshot,
+    selectionSnapshot,
+    armSelection,
+    resumeSelection,
     current,
     apply,
     view,
     api,
     document,
     listeners,
+    windowEvents,
+    restore: () => {
+      document.hasFocus = () => false;
+      windowEvents.get("blur")();
+      document.hasFocus = () => true;
+      windowEvents.get("focus")();
+    },
     evaluate: (code) => vm.runInContext(code, context),
     state,
     setNow: (value) => {
@@ -200,7 +214,7 @@ test("fixed bridge binds the document and keeps source and paths out of replies"
   assert.equal(JSON.stringify(snapshot).includes("student"), false);
   assert.equal(f.call({ operation: "current", token, file: snapshot.file }).status, "current");
   assert.equal(
-    f.call({ operation: "apply", token, file: snapshot.file, text: "hello" }).status,
+    f.call({ operation: "replace", token, file: snapshot.file, text: "hello" }).status,
     "applied",
   );
 });
@@ -238,7 +252,7 @@ test("fixed bridge refuses a changed document path without applying to its repla
   const snapshot = f.snapshot();
   f.setPath("/Users/student/another.md");
   assert.equal(
-    f.call({ operation: "apply", token, file: snapshot.file, text: "replacement" }).status,
+    f.call({ operation: "replace", token, file: snapshot.file, text: "replacement" }).status,
     "refused",
   );
   assert.equal(f.source.count(), 0);
@@ -252,6 +266,126 @@ test("one synchronous source dispatch replaces the bound range and consumes toke
   assert.equal(f.count(), 1);
   assert.equal(f.apply().status, "refused");
   assert.equal(f.count(), 1);
+});
+
+test("explicit replacement refuses an empty caret and insert refuses a selection", () => {
+  const selected = fixture();
+  selected.snapshot();
+  assert.equal(selected.call({ operation: "apply", token, file, text: "X" }).status, "refused");
+  assert.equal(selected.count(), 0);
+  const caret = fixture();
+  caret.view.state = caret.state("document", 2, 2);
+  caret.snapshot();
+  assert.equal(caret.apply("X").status, "refused");
+  assert.equal(caret.count(), 0);
+  caret.snapshot();
+  assert.equal(caret.call({ operation: "apply", token, file, text: "X" }).status, "applied");
+  assert.equal(caret.view.state.doc.toString(), "doXcument");
+});
+
+test("excerpt snapshot exports only the exact bounded selection through the fixed native bridge", () => {
+  const f = bridgeFixture();
+  const value = f.call({ operation: "snapshotSelection", token });
+  assert.equal(value.status, "ready");
+  assert.match(value.file, /^[a-f0-9]{64}$/);
+  assert.equal(value.selected, "hello");
+  assert.equal(JSON.stringify(value).includes("world"), false);
+  assert.equal(JSON.stringify(value).includes("student"), false);
+  const tooLong = fixture("a".repeat(2001));
+  tooLong.view.state = tooLong.state("a".repeat(2001), 0, 2001);
+  assert.equal(tooLong.selectionSnapshot().status, "refused");
+});
+
+test("consent lease may resume once after owned focus restoration and still uses the original revision", () => {
+  const f = fixture();
+  assert.equal(f.selectionSnapshot().selected, "hello");
+  assert.equal(f.armSelection().status, "armed");
+  f.restore();
+  assert.equal(f.resumeSelection().status, "current");
+  assert.equal(f.apply("Hi").status, "applied");
+  assert.equal(f.view.state.doc.toString(), "Hi 🌍\nworld");
+  assert.equal(f.count(), 1);
+});
+
+test("an extra control transfer or second deactivation consumes consent", () => {
+  for (const move of [
+    (f) => f.listeners.get("blur")({ relatedTarget: {} }),
+    (f) => f.listeners.get("blur")(), // local blur before the native modal activates
+    (f) => f.windowEvents.get("focusin")({ target: {} }),
+    (f) => {
+      f.restore();
+      f.windowEvents.get("blur")();
+    },
+    (f) => {
+      f.restore();
+      f.listeners.get("blur")({ relatedTarget: {} });
+    },
+  ]) {
+    const f = fixture();
+    f.selectionSnapshot();
+    f.armSelection();
+    move(f);
+    assert.equal(f.resumeSelection().status, "refused");
+    assert.equal(f.count(), 0);
+  }
+});
+
+test("the original immutable state must still authorize upload after request preparation", () => {
+  for (const change of [
+    (f) => {
+      f.view.state = f.state("programmatically changed");
+    },
+    (f) => {
+      f.view.state = f.state("hello 🌍\nworld", 1, 4);
+    },
+    (f) => {
+      f.view.state = f.state("hello 🌍\nworld");
+    },
+  ]) {
+    const f = fixture();
+    f.selectionSnapshot();
+    f.armSelection();
+    f.restore();
+    f.resumeSelection();
+    assert.equal(f.current().status, "current");
+    change(f); // No simulated key, mouse, blur or focus event.
+    let uploads = 0;
+    if (f.current().status === "current") uploads++;
+    assert.equal(uploads, 0);
+    assert.equal(f.apply("stale").status, "refused");
+  }
+});
+
+test("a consent snapshot refuses pre-arm blur, mutation during preview and post-resume blur", () => {
+  for (const change of [
+    (f) => {
+      f.listeners.get("blur")();
+      assert.equal(f.armSelection().status, "refused");
+    },
+    (f) => {
+      f.armSelection();
+      f.view.state = f.state("hello 🌍\nworld");
+      assert.equal(f.resumeSelection().status, "refused");
+    },
+    (f) => {
+      f.armSelection();
+      f.restore();
+      assert.equal(f.resumeSelection().status, "current");
+      f.listeners.get("blur")();
+    },
+    (f) => {
+      f.armSelection();
+      f.restore();
+      assert.equal(f.resumeSelection().status, "current");
+      assert.equal(f.armSelection().status, "refused");
+    },
+  ]) {
+    const f = fixture();
+    f.selectionSnapshot();
+    change(f);
+    assert.equal(f.apply("Hi").status, "refused");
+    assert.equal(f.count(), 0);
+  }
 });
 
 test("immutable state identity rejects edits, selection changes, and change then undo", () => {
@@ -285,8 +419,8 @@ test("focus loss invalidates the lease even after focus returns", () => {
 
 test("wrong token, changed local document, expiry and replaced editor refuse", () => {
   for (const mutate of [
-    (f) => f.call({ operation: "apply", token: "c".repeat(32), file, text: "x" }),
-    (f) => f.call({ operation: "apply", token, file: "d".repeat(64), text: "x" }),
+    (f) => f.call({ operation: "replace", token: "c".repeat(32), file, text: "x" }),
+    (f) => f.call({ operation: "replace", token, file: "d".repeat(64), text: "x" }),
     (f) => {
       f.setNow(121001);
       return f.apply();

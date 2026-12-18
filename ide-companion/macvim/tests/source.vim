@@ -40,6 +40,20 @@ execute "normal! v\<Cmd>call NebTestCharacterSelection()\<CR>\<Esc>"
 call assert_equal(['aXb','second','third'],getline(1,'$'))
 undo
 call assert_equal(['a😀b','second','third'],getline(1,'$'),'one Undo restores character selection')
+set selection=exclusive
+call cursor(1,2)
+execute "normal! v\<Cmd>call NebTestCharacterSelection()\<CR>\<Esc>"
+call assert_equal(['aXb','second','third'],getline(1,'$'),'Vim selects one character when exclusive endpoints coincide')
+undo
+set selection=inclusive
+setlocal fileformat=dos
+call cursor(2,1)
+let s:snapshot = neb#source#Capture(0)
+call assert_equal(5,s:snapshot.start,'CRLF on disk counts as one internal newline')
+call assert_equal('applied',neb#source#Replace(s:snapshot,'X'))
+call assert_equal(['a😀b','Xsecond','third'],getline(1,'$'))
+undo
+call assert_equal('dos',&l:fileformat)
 call cursor(1,1)
 function! NebTestLineSelection() abort
   let visual=neb#source#Capture(1)

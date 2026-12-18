@@ -1,12 +1,15 @@
 # Mew desktop app
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](../docs/MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Windows and Mac share this Tauri project and the hosted notebook UI. Start with the
+[Mac setup and architecture](../docs/MAC_APP.md),
+[current implementation and automated checks](../docs/MAC_CORE_COMPLETION.md), and
+[manual testing guide](MAC_TESTING.md).
 
-Final completion record: [feasible gaps, privacy boundaries and acceptance](../docs/MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
-
-Current source update: [verified crop attribution](../docs/MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
-
-Current app/browser/player additions and review boundaries: [adapter closeout](../docs/MAC_ADAPTER_CLOSEOUT.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 VS Code Insiders and VSCodium stable/Insiders share the source-editor proof. Browser capture supports uniquely bound profiles when several profiles are connected.
 
@@ -18,7 +21,10 @@ and [IDE companion setup](../ide-companion/README.md) describe its current behav
 can apply Neb edits automatically after explicit opt-in; Xcode uses a source command. Finder
 supports verified ordinary-folder opening and Back in addition to selection/navigation.
 
-Windows-specific implementation details are documented below. The **same app/project** also has a Mac development build; see [Mac testing](MAC_TESTING.md) and the [current parity ledger](../docs/MAC_PARITY.md) for what is implemented and still open.
+The [parity ledger](../docs/MAC_PARITY.md) maps Windows behaviors to Mac implementations.
+Unknown/private source evidence still refuses; supported third-party contracts are finite.
+
+## Windows implementation
 
 A [Tauri v2](https://v2.tauri.app) shell around the Mew web app. The window shows the web app
 (the same pages, in Edge WebView2), and adds what a web page can't do:
@@ -48,11 +54,13 @@ API servers, either your `npm run dev` or a deployment.
 ## Dedicated Mac integrations
 
 [The current guide](../docs/MAC_DEDICATED_INTEGRATIONS.md) covers explicit native read approvals,
-source-only new writing in MarkEdit/Nova/MacVim, private media code pins and the owner-run Roon
-core/zone selection command. Source-only Write requires an empty caret and sends no image or
-existing source. These contracts do not authorize generic app control or capture. Final check
-results are in [the verification record](../docs/MAC_DEDICATED_VERIFICATION.md); the Windows
-implementation details below are unchanged.
+new writing, exact local literal replacement and an explicitly approved selection rewrite in
+MarkEdit/Nova/MacVim. Only new-writing generation requires an empty caret and uploads the instruction
+alone. The separate rewrite shares at most 2,000 UTF-16 units after Neb's native consent; no source
+path, image or whole buffer is uploaded. MacVim supports optional process-scoped automatic Apply.
+These source contracts grant no generic app control or capture. Fixed native commands require a
+separate original-source proof, explicit local Do request and native confirmation; see
+[the core handoff](../docs/MAC_CORE_COMPLETION.md). The Windows details below remain platform-specific.
 
 ## Build and run
 

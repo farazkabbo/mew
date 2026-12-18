@@ -216,6 +216,29 @@ fn build_mac_capture() {
         .status()
         .expect("Apple C compiler");
     assert!(status.success(), "Mac media peer metadata bridge failed");
+    println!("cargo:rerun-if-changed=native/macos/SourceConsent.m");
+    println!("cargo:rerun-if-changed=native/macos/source_consent_phase.h");
+    let source_consent = out.join("neb_source_consent.o");
+    let status = Command::new("xcrun")
+        .args([
+            "clang",
+            "-fobjc-arc",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-target",
+            &target,
+            "-c",
+            "native/macos/SourceConsent.m",
+            "-o",
+        ])
+        .arg(&source_consent)
+        .status()
+        .expect("Apple Objective-C compiler");
+    assert!(
+        status.success(),
+        "Mac source consent bridge failed to compile"
+    );
     let status = Command::new("xcrun")
         .args(["libtool", "-static", "-o"])
         .arg(&archive)
@@ -225,6 +248,7 @@ fn build_mac_capture() {
         .arg(&safari_wake)
         .arg(&signals)
         .arg(&media_peer)
+        .arg(&source_consent)
         .status()
         .expect("Apple libtool is required");
     assert!(status.success(), "Mac capture archive failed");

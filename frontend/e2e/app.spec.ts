@@ -37,7 +37,7 @@ async function expectOnboardingSaved(
   );
   await change();
   const acknowledged = await saved;
-  expect(acknowledged.ok()).toBe(true);
+  expect(acknowledged.status()).toBe(200);
   expect(await acknowledged.json()).toMatchObject({ onboarded });
 }
 

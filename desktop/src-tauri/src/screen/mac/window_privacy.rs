@@ -9,6 +9,13 @@ struct Node {
     children: Vec<usize>,
     belongs: bool,
     modal: Option<bool>,
+    find: FindNode,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FindNode {
+    Other,
+    Dialog,
+    Query,
 }
 #[derive(Clone, Copy)]
 enum Mode {
@@ -20,10 +27,12 @@ fn scan(deadline: Instant, read: impl FnMut(usize) -> Option<Node>) -> bool {
     scan_mode(deadline, Mode::Existing, read)
 }
 fn scan_mode(deadline: Instant, mode: Mode, mut read: impl FnMut(usize) -> Option<Node>) -> bool {
-    let mut pending = vec![(0, 0)];
+    let mut pending = vec![(0, 0, false)];
     let mut seen = HashSet::new();
     let mut content = false;
-    while let Some((id, depth)) = pending.pop() {
+    let mut find_dialog = false;
+    let mut find_query = false;
+    while let Some((id, depth, inside_find)) = pending.pop() {
         if Instant::now() >= deadline
             || depth > MAX_DEPTH
             || seen.len() >= MAX_NODES
@@ -40,6 +49,29 @@ fn scan_mode(deadline: Instant, mode: Mode, mut read: impl FnMut(usize) -> Optio
         {
             return false;
         }
+        let dialog = node.find == FindNode::Dialog;
+        if dialog {
+            if !matches!(mode, Mode::Existing)
+                || depth == 0
+                || find_dialog
+                || inside_find
+                || node.role != "AXGroup"
+                || node.subrole.as_deref() != Some(super::editor_input::FIND_DIALOG_SUBROLE)
+            {
+                return false;
+            }
+            find_dialog = true;
+        }
+        if inside_find {
+            match node.role.as_str() {
+                "AXTextArea" | "AXTextField" if node.find == FindNode::Query && !find_query => {
+                    find_query = true;
+                }
+                "AXGroup" | "AXStaticText" | "AXButton" | "AXCheckBox" | "AXSplitter"
+                | "AXScrollArea" | "AXScrollBar" | "AXValueIndicator" => {}
+                _ => return false,
+            }
+        }
         let ordinary = if depth == 0 {
             node.role == "AXWindow"
                 && node.subrole.as_deref() == Some("AXStandardWindow")
@@ -48,8 +80,9 @@ fn scan_mode(deadline: Instant, mode: Mode, mut read: impl FnMut(usize) -> Optio
         } else {
             match mode {
                 Mode::Existing => {
-                    ordinary_role(&node.role)
-                        && ordinary_subrole(&node.role, node.subrole.as_deref())
+                    dialog
+                        || ordinary_role(&node.role)
+                            && ordinary_subrole(&node.role, node.subrole.as_deref())
                 }
                 Mode::StrictNative => native_node(&node.role, node.subrole.as_deref()),
             }
@@ -64,9 +97,13 @@ fn scan_mode(deadline: Instant, mode: Mode, mut read: impl FnMut(usize) -> Optio
         if !ordinary || pending.len() + seen.len() + node.children.len() > MAX_NODES {
             return false;
         }
-        pending.extend(node.children.into_iter().map(|child| (child, depth + 1)));
+        pending.extend(
+            node.children
+                .into_iter()
+                .map(|child| (child, depth + 1, inside_find || dialog)),
+        );
     }
-    content && Instant::now() < deadline
+    content && find_dialog == find_query && Instant::now() < deadline
 }
 fn ordinary_subrole(role: &str, subrole: Option<&str>) -> bool {
     crate::screen::mac::accessibility_roles::document_group(role, subrole)
@@ -201,6 +238,7 @@ fn checked(target: &Target, deadline: Instant, mode: Mode) -> Option<bool> {
     }
     let root = select_window(&app, target, deadline)?;
     let mut nodes = vec![root];
+    let mut find_binding: Option<(usize, ax::Owned)> = None;
     let ordinary = scan_mode(deadline, mode, |id| {
         let element = nodes.get(id)?;
         if !ax::element(element.0, target.process.pid) {
@@ -225,6 +263,7 @@ fn checked(target: &Target, deadline: Instant, mode: Mode) -> Option<bool> {
                 children: vec![],
                 belongs: true,
                 modal: None,
+                find: FindNode::Other,
             });
         }
         let belongs = if id == 0 {
@@ -235,6 +274,24 @@ fn checked(target: &Target, deadline: Instant, mode: Mode) -> Option<bool> {
         if !belongs {
             return None;
         }
+        let find = if role == "AXGroup"
+            && subrole.as_deref() == Some(super::editor_input::FIND_DIALOG_SUBROLE)
+        {
+            if !matches!(mode, Mode::Existing) || find_binding.is_some() {
+                return None;
+            }
+            let query =
+                ax::focused_find_query(&app, &nodes[0], element, &target.process, deadline)?;
+            find_binding = Some((id, query));
+            FindNode::Dialog
+        } else if find_binding
+            .as_ref()
+            .is_some_and(|(_, query)| ax::equal(element, query))
+        {
+            FindNode::Query
+        } else {
+            FindNode::Other
+        };
         let modal = if id == 0 {
             Some(ax::boolean(ax::attr(element.0, "AXModal", deadline)?.0)?)
         } else {
@@ -266,10 +323,18 @@ fn checked(target: &Target, deadline: Instant, mode: Mode) -> Option<bool> {
             children: ids,
             belongs,
             modal,
+            find,
         })
     });
     if !ordinary {
         return Some(false);
+    }
+    if let Some((id, original_query)) = find_binding {
+        let fresh_query =
+            ax::focused_find_query(&app, &nodes[0], &nodes[id], &target.process, deadline)?;
+        if !ax::equal(&original_query, &fresh_query) {
+            return Some(false);
+        }
     }
     let fresh = select_window(&app, target, deadline)?;
     Some(
@@ -296,6 +361,7 @@ mod tests {
             children: children.to_vec(),
             belongs: true,
             modal: Some(false),
+            find: FindNode::Other,
         }
     }
     fn standard_window(children: &[usize]) -> Node {
@@ -364,6 +430,77 @@ mod tests {
                 _ => node("AXTextArea", &[]),
             }
         )));
+    }
+    #[test]
+    fn only_the_proven_find_dialog_is_scanned_and_its_children_must_be_safe() {
+        let deadline = || Instant::now() + Duration::from_secs(1);
+        let tree = |id, proven, secure| {
+            Some(match id {
+                0 => standard_window(&[1]),
+                1 => Node {
+                    subrole: Some("AXApplicationDialog".into()),
+                    find: if proven {
+                        FindNode::Dialog
+                    } else {
+                        FindNode::Other
+                    },
+                    ..node("AXGroup", &[2])
+                },
+                _ if secure => node("AXSecureTextField", &[]),
+                _ => Node {
+                    find: FindNode::Query,
+                    ..node("AXTextField", &[])
+                },
+            })
+        };
+        assert!(scan(deadline(), |id| tree(id, true, false)));
+        assert!(!scan(deadline(), |id| tree(id, false, false)));
+        assert!(!scan(deadline(), |id| tree(id, true, true)));
+        assert!(!scan_mode(deadline(), Mode::StrictNative, |id| tree(
+            id, true, false
+        )));
+    }
+    #[test]
+    fn find_capture_refuses_unbound_query_extra_input_and_nested_web_content() {
+        for extra in [
+            "AXWebArea",
+            "AXTextArea",
+            "AXTextField",
+            "AXSecureTextField",
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            assert!(
+                !scan(deadline, |id| Some(match id {
+                    0 => standard_window(&[1]),
+                    1 => Node {
+                        find: FindNode::Dialog,
+                        subrole: Some("AXApplicationDialog".into()),
+                        ..node("AXGroup", &[2, 3])
+                    },
+                    2 => Node {
+                        find: FindNode::Query,
+                        ..node("AXTextArea", &[])
+                    },
+                    3 => node(extra, &[4]),
+                    _ => node("AXStaticText", &[]),
+                })),
+                "{extra}"
+            );
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert!(!scan(deadline, |id| Some(match id {
+            0 => standard_window(&[1, 2]),
+            1 => Node {
+                find: FindNode::Dialog,
+                subrole: Some("AXApplicationDialog".into()),
+                ..node("AXGroup", &[3])
+            },
+            2 => Node {
+                find: FindNode::Query,
+                ..node("AXTextArea", &[])
+            },
+            _ => node("AXButton", &[]),
+        })));
     }
     #[test]
     fn strict_native_refuses_unknown_secure_missing_and_cyclic_metadata() {

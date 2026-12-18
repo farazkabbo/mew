@@ -1,5 +1,7 @@
-import { DEFAULT_SETTINGS } from "@mew/shared";
-import { type APIResponse, test as base } from "@playwright/test";
+import { CourseList, DEFAULT_SETTINGS, NotebookTreeView, TREE_LIMITS } from "@mew/shared";
+import { test as base } from "@playwright/test";
+
+import { localFixtureRequest } from "./local-api";
 
 export * from "@playwright/test";
 
@@ -10,8 +12,7 @@ export * from "@playwright/test";
  * reset `onboarded` themselves (and "Shortcuts got simpler", K2, is marked read).
  */
 export const test = base.extend<{
-  freshSettings: void;
-  freshNotebooks: void;
+  freshAccount: void;
   contentsOpen: void;
 }>({
   /**
@@ -34,52 +35,42 @@ export const test = base.extend<{
     },
     { auto: true },
   ],
-  freshSettings: [
-    async ({ request, baseURL }, use) => {
-      const origin = new URL(baseURL ?? "http://localhost:3000").origin;
-      const response = await request.patch(`${origin}/api/settings`, {
-        data: { ...DEFAULT_SETTINGS, onboarded: true, shortcuts_notice_seen: true },
-        headers: { origin },
+  freshAccount: [
+    async ({}, use) => {
+      const response = await localFixtureRequest("/v1/me/settings", "PATCH", {
+        ...DEFAULT_SETTINGS,
+        onboarded: true,
+        shortcuts_notice_seen: true,
       });
-      if (!response.ok()) throw new Error(`resetting settings failed: ${response.status()}`);
-      await use();
-    },
-    { auto: true },
-  ],
-  /**
-   * The account's notebook tree starts empty too (a fresh browser takes the account's notebooks
-   * when it has none, K1), so one test's notebooks never open in the next.
-   */
-  freshNotebooks: [
-    async ({ request, baseURL }, use) => {
-      const origin = new URL(baseURL ?? "http://localhost:3000").origin;
-      const tree = await patiently(() => request.get(`${origin}/api/notebooks/tree`));
-      if (!tree.ok()) throw new Error(`reading the notebook tree failed: ${tree.status()}`);
-      const { nodes } = (await tree.json()) as { nodes: { id: string }[] };
-      for (let at = 0; at < nodes.length; at += 500) {
-        const removed = nodes.slice(at, at + 500).map((n) => n.id);
-        const purge = await patiently(() =>
-          request.put(`${origin}/api/notebooks/tree`, {
-            data: { nodes: [], removed },
-            headers: { origin },
-          }),
-        );
-        if (!purge.ok()) throw new Error(`emptying the notebook tree failed: ${purge.status()}`);
+      if (!response.ok) throw new Error(`resetting settings failed: ${response.status}`);
+      await response.arrayBuffer();
+
+      // Review loads detail and progress for every course; past tests' courses must not
+      // remain in a fresh account or spend later tests' browser request budgets.
+      const courses = await localFixtureRequest("/v1/courses", "GET");
+      if (!courses.ok) throw new Error(`reading courses failed: ${courses.status}`);
+      for (const course of CourseList.parse(await courses.json())) {
+        const removed = await localFixtureRequest(`/v1/courses/${course.id}`, "DELETE");
+        if (!removed.ok) throw new Error(`removing a course failed: ${removed.status}`);
+        await removed.arrayBuffer();
+      }
+
+      // A fresh browser takes the account's notebooks when it has none (K1).
+      const tree = await localFixtureRequest("/v1/notebooks/tree", "GET");
+      if (!tree.ok) throw new Error(`reading the notebook tree failed: ${tree.status}`);
+      const { nodes } = NotebookTreeView.parse(await tree.json());
+      const batch = TREE_LIMITS.removedPerSync;
+      for (let at = 0; at < nodes.length; at += batch) {
+        const removed = nodes.slice(at, at + batch).map((n) => n.id);
+        const purge = await localFixtureRequest("/v1/notebooks/tree", "PUT", {
+          nodes: [],
+          removed,
+        });
+        if (!purge.ok) throw new Error(`emptying the notebook tree failed: ${purge.status}`);
+        await purge.arrayBuffer();
       }
       await use();
     },
     { auto: true },
   ],
 });
-
-/**
- * Runs a request again after the time a 429 asks for (once): the tree's rate limit is per minute,
- * and a run of tree-heavy specs back to back can reach it with this fixture's own calls.
- */
-async function patiently(send: () => Promise<APIResponse>): Promise<APIResponse> {
-  const response = await send();
-  if (response.status() !== 429) return response;
-  const seconds = Number(response.headers()["retry-after"] ?? "5");
-  await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(seconds, 1), 65) * 1000));
-  return send();
-}

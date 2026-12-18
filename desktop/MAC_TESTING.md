@@ -1,65 +1,130 @@
 # Mac manual testing guide
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](../docs/MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Current Mac handoff: [core implementation, checks and acceptance](../docs/MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
 
-## Dedicated source and configured media acceptance
+## Core app-control and source acceptance
 
-These are owner-run installed checks, not results inferred from fixtures. Use disposable local
-source/media and [the complete setup guide](../docs/MAC_DEDICATED_INTEGRATIONS.md). Record real
-producer/macOS versions and distinguish expected refusal, uncertainty and defects.
+These are **owner-run installed checks**, not results inferred from compilation or fixtures.
+Use disposable local files and record macOS, Neb and editor/browser versions. The automated
+completion table is in [the core handoff](../docs/MAC_CORE_COMPLETION.md#automated-verification).
+Apple publisher signing, provisioning and extension activation remain separate owner tasks.
+
+### Fixed native commands
+
+1. With a supported writable source focused, explicitly ask **Do** to Find, Save, create a document
+   or new source tab. Check the native dialog names the exact operation and starts on Cancel.
+   Cancel must make no change. Confirm one action and check it occurs once. Try the same request
+   in **Show** mode and an unrelated goal: neither may gain command authority from model output.
+2. Test only the documented catalogue: VS Code/VSCodium stable/Insiders Find, Save and New Text
+   File; TextEdit Find/Save/New; CotEditor and TextMate Find/Save/New/New Tab; BBEdit Save.
+   Unsupported, localized, renamed, missing, disabled or duplicate menu items must refuse.
+   Cursor may use its positive-source context menu path, but inherits no Code menu commands.
+3. Save an existing disposable local file. An unsaved buffer, remote/directory/missing document,
+   changed source, switched document/control/window, changed code grant, account or permissions
+   during confirmation must refuse. Verify configured on-save tasks are explained in the dialog.
+   Do not use projects whose configured tasks could affect real work.
+4. In supported Code Find, verify typing reaches only the original source editor's focused Find
+   query. Replace mode, command palette, terminal, chat, unrelated dialogs and webviews must refuse.
+   Opening a context menu must finish the operation; Neb must not then execute its menu items.
+5. During an operation test Escape, mouse movement, pause, account/permission removal and expiry.
+   No late repeat should occur. An uncertain native result must be reported without automatic retry.
+
+### Dedicated source editing
+
+Use [the complete setup guide](../docs/MAC_DEDICATED_INTEGRATIONS.md) and each standalone companion
+README. Distinguish expected refusals, uncertain outcomes and defects.
 
 1. **Packaged setup:** In Finder open Neb.app → Show Package Contents →
    `Contents/Resources/source-companions`. Copy/extract the desired ZIP outside the app. Verify
-   its included standalone instructions, manifest and trust/reset workflow without a checkout.
-   Media setup requires separately installed Node22+ but downloads no packages.
+   its standalone instructions, manifest and trust/reset workflow without a checkout.
 2. **Common source privacy:** Approve each signed running editor for reading in Privacy → Other
    native apps; enable account, Screen Coach, visible overlays and click/type consent. Keep exactly
-   one window including hidden/minimized windows. Ask for self-contained new content at an empty
-   caret. Confirm this flow takes no capture and uploads neither source/path nor image/material.
-   Selected text and rewrite/fix/continue requests must refuse, with no source mutation.
-3. **MarkEdit:** Use one saved local document under `/Users` or `/Volumes`, allow Automation when
-   appropriate and verify direct insertion after complete generation. Undo once. Change source,
-   selection, focus, document, app grant or process during generation and expect refusal. Reject
-   previews, nested editors, read-only/composing buffers, dialogs and multiple documents/windows.
-4. **Nova:** Install the extension and explicitly trust the exact Neb app/helper. Prepare new text,
-   invoke Apply at the intended empty caret and confirm its Cancel-first workspace panel. Verify
-   canonical focused AXDocument binding with two different local files, renamed/symlinked files,
-   extra workspaces/windows, missing/directory AXDocument and restart/stale-runtime cases. No
-   native document match means refusal, not a title fallback. Check source/selection changes,
-   Unicode/CRLF, Undo and uncertain queued edits; no retry or automatic mode is permitted.
-5. **MacVim:** Install the extracted Vim package, run `:NebTrust` and `:NebApply` in the GUI at an
-   empty normal-mode caret. Verify one Undo, Unicode/CRLF/file options, source/changedtick changes,
-   focus/window/tab switches and lifetime. Reject nonempty visual ranges for this flow, terminal,
-   prompt, quickfix, command/insert mode, macros, completion, remote/read-only/binary buffers and
-   disabled Undo. Restart/reset/rebuild must require trust again.
-6. **Source cancellation:** During preparation and Apply, test Escape, pause, sign-out/account
-   replacement, permission removal, expiry and transport loss. An already dispatched operation
-   can be uncertain and cannot be rolled back by cancellation; inspect before another request.
-7. **mpv/IINA:** Provision the exact signed executable with `setup.mjs`, set the printed private
+   one window, including hidden/minimized windows. New-writing generation at an empty caret must
+   take no capture and upload no source/path/image/material. Requests to fix or continue unseen
+   source and selected ranges in this new-writing operation must refuse.
+3. **MarkEdit:** In one saved local document under `/Users` or `/Volumes`, verify direct new-text
+   insertion after complete generation and one normal Undo. Select a range, say “Replace selection
+   with …” and verify exact tabs, newlines, emoji and leading/trailing spaces. A payload longer than
+   500 characters must not be truncated; an over-limit/unsupported payload must refuse in full.
+4. **Nova:** Install the extension, explicitly trust the exact Neb app/helper and prepare new text
+   or a literal replacement. Invoke Apply at the intended caret/range and confirm its Cancel-first
+   workspace panel. Check independent canonical AXDocument binding with different local files,
+   renamed/symlinked files, extra workspaces/windows and missing/directory/stale metadata. No native
+   document match means refusal, not title fallback. Nova remains explicit; queued uncertainty
+   must not retry. Use ordinary Undo after a confirmed edit.
+5. **MacVim:** Install the Vim package and run `:NebTrust`. Test `:NebApply` at a normal-mode caret
+   and `<Plug>(NebApply)` on characterwise/linewise Visual ranges for literal replacement. Check
+   Unicode/CRLF, exclusive Visual selections, one Undo and a large disposable local buffer. Terminal,
+   prompt, quickfix, command/insert mode, macros, completion, block selection, remote/read-only/binary
+   buffers and disabled Undo must refuse. Restart/reset/rebuild must require trust again.
+6. **Selected-source rewrite:** Select synthetic ordinary text and explicitly invoke MarkEdit's
+   “Rewrite selected text,” Nova's rewrite command or MacVim's Visual rewrite mapping. Verify **Neb's
+   own native dialog** displays the exact excerpt with Cancel first/default. Cancel or closing must
+   send no provider request and leave the document unchanged. Confirm Share and Rewrite; only the
+   approved selection and instruction may be sent, with no source path, screenshot or whole buffer.
+   Test exactly 2,000 UTF-16 units and an over-limit selection, emoji, hidden format controls and
+   synthetic protected patterns. Invalid/protected excerpts refuse rather than sharing placeholders.
+7. **Original-source retention:** Before/during the consent modal and while generation waits, change
+   text programmatically, selection, active source control, document/window or app; switch away and
+   back, use a third app, remove the grant or change account. The old request must not apply to a
+   new or restored-looking source. Only the single owned Neb-modal focus round trip is allowed.
+   Native approval cannot be supplied by a companion ACK. Test producer disconnect and expiry.
+8. **Provider acceptance boundary:** The dialog must explain that text already sent cannot be
+   recalled. Source invalidation before dispatch or first body acceptance must refuse disclosure;
+   after the SDK accepts approved bytes, later invalidation must stop subsequent work and prevent
+   replacement. An installed manual check alone cannot prove packet-level ordering; retain the
+   synthetic transport/relay regression evidence and do not claim atomic socket transmission.
+9. **MacVim automatic Apply:** It must start off. Run `:NebAutomaticOn`, confirm, and keep the original
+   eligible source focused before preparation. A prepared insertion/literal may apply once. Change
+   changedtick/caret/range/mode/tab/window/focus before preparation or delivery: the old ID must be
+   retired, not retargeted. `:NebAutomaticOff`, `:NebCancel`, reset/restart and native cancellation
+   must stop waiting work. Automatic Apply must never approve selected-source sharing.
+10. **All source cancellation:** Test Escape, pause, sign-out/account replacement, permission removal,
+    transport loss, expiry and source changes. Check complete output before application, hidden or
+    oversized model-result refusal, literal snippet-looking text and normal Undo. An operation
+    already queued/dispatched can be uncertain; cancellation cannot reverse it. Inspect before a
+    fresh request and verify no automatic retry or rollback.
+
+## Media acceptance scope
+
+For the basic release, test **Spotify, Apple Music and one supported paired browser/site** with
+disposable media. Verify playing/paused display, supported controls, ambiguity/refusal, source
+changes and permission revocation. The additional adapters below remain optional and do not add
+an installation requirement to the basic release. Media setup for optional configured providers
+requires separately installed Node.js 22+ but downloads no packages.
+
+### Optional configured providers
+
+1. **mpv/IINA:** Provision the exact signed executable with `setup.mjs`, set the printed private
    input-ipc-server path yourself, keep the socket `0600` and directory `0700`, then open Music.
    Test signed CLI mpv without an app bundle, each fixed control, relative/local/HTTPS sources,
    source/state changes, one IINA instance/window, changed/replaced sockets and unsigned/hash-
    changed/broad-permission pins. No player launch or arbitrary JSON/run/eval command is allowed.
-8. **Clementine:** Enable its own authenticated remote, provision actual port/code using a private
+2. **Clementine:** Enable its own authenticated remote, provision actual port/code using a private
    settings file and verify title/state/control. Replace the endpoint with an unrelated same-user
    listener: no authentication code may be sent. Test source/state/process changes and failed
    writes. Dispatch has no command ACK and must not claim confirmed execution or retry.
-9. **Roon:** Provision its actual local API owner process/port, run the built Neb executable with
+3. **Roon:** Provision its actual local API owner process/port, run the built Neb executable with
    `--configure-local-media roon`, enable the extension in Roon and choose one displayed zone.
    Verify that normal Music controls address only that configured zone, labeled Roon zone.
    Change zone/core/queue/metadata/capabilities, revoke the extension/token, substitute a listener
    or stop/relaunch the server; stale identities must refuse, never retarget or retry. No current-
    queue-item or foreground-source attribution is claimed. Reconfigure the chosen zone explicitly.
-10. **All media:** Test one playing source, two playing sources, multiple paused sources, slow
-    reads, account changes, pause/reset and closing/hiding Music. Verify per-panel suspension,
-    unreported skip notices for mpv/IINA/Clementine, explicit Roon flags, no raw paths/tokens/codes
-    in UI/logs, no artwork fetch from configured providers and no new capture authorization.
+4. **All media:** Test one playing source, two playing sources, multiple paused sources, slow
+   reads, account changes, pause/reset and closing/hiding Music. Verify per-panel suspension,
+   unreported skip notices for mpv/IINA/Clementine, explicit Roon flags, no raw paths/tokens/codes
+   in UI/logs, no artwork fetch from configured providers and no new capture authorization.
 
-[Final automated verification](../docs/MAC_DEDICATED_VERIFICATION.md) is separate from these checks.
+[Current automated verification](../docs/MAC_CORE_COMPLETION.md#automated-verification) is separate from these checks.
 
-## Current app-control and media acceptance
+## Additional native-app and optional media acceptance
 
 1. Approve the released Ulysses Mac app (`com.ulyssesapp.mac`) for reading, then explicitly
    enable editing. Use a disposable sheet. Test insertion, navigation, scrolling and named

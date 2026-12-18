@@ -10,6 +10,7 @@
   "min_runtime": "10.0",
   "activationEvents": [
     "onCommand:app.neb.source.apply",
+    "onCommand:app.neb.source.rewrite",
     "onCommand:app.neb.source.trust",
     "onCommand:app.neb.source.reset",
     "onCommand:app.neb.source.cancel"
@@ -20,6 +21,11 @@
       {
         "title": "Apply Neb's Prepared Edit",
         "command": "app.neb.source.apply",
+        "when": "editorHasFocus"
+      },
+      {
+        "title": "Rewrite Selected Text with Neb…",
+        "command": "app.neb.source.rewrite",
         "when": "editorHasFocus"
       }
     ],

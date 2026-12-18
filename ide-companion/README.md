@@ -5,19 +5,37 @@ MarkEdit has a fixed built-in source bridge and needs no plugin. All reuse the s
 consent and authenticated generation flow; capture and source authority remain separate.
 They do not run a second backend or need API keys of their own.
 
-## New source-only writing (MarkEdit, Nova and MacVim)
+## New writing and selected source (MarkEdit, Nova and MacVim)
 
-This separate explicit Write flow generates self-contained new content at an **empty caret**.
-It sends the user instruction only, with no screenshot, source contents, path or gathered material.
-Selected ranges, source-dependent rewrite/fix/continuation requests and non-insert results refuse.
-MarkEdit applies directly through its fixed source-CAS bridge; Nova/MacVim prepare first and require
-explicit Apply. Neither new companion has automatic mode.
+New-writing generation creates self-contained content at an **empty caret**. It sends the user's
+instruction alone, without a screenshot, source contents, path or gathered material. An instruction
+to fix or continue unseen source refuses. MarkEdit applies through its fixed source-CAS bridge;
+Nova and MacVim use the authenticated source broker.
+
+“Replace selection with …” is a separate **local literal** operation. It preserves the exact
+supported replacement text, including tabs, newlines and surrounding spaces, without asking the
+writing model or uploading the destination source. In MarkEdit select the range before asking;
+in Nova/MacVim select it before Apply. A literal replacement cannot target an empty caret.
+
+For contextual rewriting, explicitly choose the editor's rewrite command (or “Rewrite selected
+text” in MarkEdit). Neb checks a selection of at most **2,000 UTF-16 units** and displays the exact
+excerpt in its own native Cancel-first dialog. Only **Share and Rewrite** authorizes one provider
+request. The original source must remain current through the modal, request and application.
+Protected excerpts refuse, rather than being changed to redaction placeholders. A producer ACK
+cannot substitute for this human decision. Bytes accepted by the HTTP SDK cannot be recalled;
+later source changes stop subsequent work and prevent applying the result. See
+[the core handoff](../docs/MAC_CORE_COMPLETION.md#source-editing).
 
 Approve the signed running editor for reading in Neb Privacy → Other native apps, enable the
 existing account/Screen Coach/visible-overlay/click-type controls and keep one local source window
-open. This read approval and installing a plugin grant no capture or generic AX input authority.
-Nova additionally requires Cancel-first workspace confirmation and an independently matching
-native AXDocument digest before Offer/Commit, not an assertion of XPC parentage.
+open. Installing a plugin and granting reading do not grant capture or generic AX input authority.
+Nova additionally requires Cancel-first workspace Apply confirmation and independently matching
+native AXDocument evidence before Offer/Commit; this is not XPC parent attestation.
+
+Nova retains explicit Apply. MacVim has a **default-off, process-scoped automatic Apply** mode:
+`:NebAutomaticOn` enables it after confirmation; `:NebAutomaticOff` disables it. It can apply a
+prepared edit only to the source captured before preparation and never approves excerpt sharing.
+Changing source, focus, selection, account, consent or process invalidates pending work.
 
 The app ships optional packages in `Neb.app/Contents/Resources/source-companions`. Copy the ZIP
 outside the app and extract it; no repository checkout is needed. Follow the included guide or
@@ -58,15 +76,17 @@ buffer only during this command, so automatic background typing is not the Xcode
 A lost acknowledgment can mean the edit happened. Check the source before trying again;
 Neb never automatically repeats an uncertain edit. Cancellation cannot undo an operation
 already dispatched to the editor. Source generation still uses Neb's existing provider flow;
-this local IPC channel adds no provider, key or plugin telemetry. The plugin sends only opaque
-IDs, a source digest and selection offsets, not source contents or file paths, to Neb.
+this local IPC channel adds no provider, key or plugin telemetry. For prepared Apply, the plugin
+sends opaque IDs, a source digest and selection offsets, not source contents or paths. The separate
+explicit Nova/MacVim rewrite sends only its bounded selected excerpt through authenticated local IPC
+and Neb's native consent path; whole-source text and raw file paths remain in the editor.
 
 ## Setup and builds
 
 - [JetBrains installation, build and trust](jetbrains/README.md)
 - [Xcode packaging, owner signing and activation](xcode/README.md)
 - [Nova explicit source extension](nova/README.md)
-- [MacVim explicit source plugin](macvim/README.md)
+- [MacVim source plugin and optional automatic Apply](macvim/README.md)
 - [MarkEdit direct fixed bridge](markedit/README.md)
 - [Wire protocol and native authority checks](PROTOCOL.md)
 - [Manual acceptance checklist](../docs/MAC_IDE_COMPANIONS.md)

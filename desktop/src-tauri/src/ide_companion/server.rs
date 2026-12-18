@@ -166,6 +166,37 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         }
         return watch(b, &mut socket, ide_pid, &after);
     }
+    if let Incoming::Rewrite {
+        version: 1,
+        ide,
+        ide_pid,
+        session,
+        document,
+        revision,
+        start,
+        end,
+        length,
+    } = message
+    {
+        if xcode {
+            return Err(denied());
+        }
+        return super::rewrite::serve(
+            app,
+            b,
+            &mut socket,
+            &ide,
+            ide_pid,
+            Context {
+                session,
+                document,
+                revision,
+                start,
+                end,
+                length,
+            },
+        );
+    }
     let Incoming::Hello {
         version,
         ide,
@@ -202,7 +233,7 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         } else {
             !matches!(ide.as_str(), "jetbrains" | "nova" | "macvim")
         }
-        || (ide != "jetbrains" && automatic)
+        || (automatic && !supports_automatic(&ide))
     {
         return Err(wire::invalid());
     }
@@ -241,7 +272,7 @@ fn serve(app: &AppHandle, b: &Broker, mut socket: UnixStream, xcode: bool) -> io
         p
     };
     // Taking the slot consumes it even if transport or mutation later becomes uncertain.
-    if (p.source_only && c.start != c.end)
+    if !p.range.permits(&c)
         || !crate::screen::mac::source_access::document_matches(app, &p.target, &c.document)
         || !peer.matches(
             p.target.process.pid,
@@ -280,7 +311,7 @@ fn watch(b: &Broker, socket: &mut UnixStream, pid: i32, after: &str) -> io::Resu
         return Err(wire::invalid());
     }
     let peer = auth::authenticate_editor(socket, false, pid)?;
-    if peer.source_kind() != "jetbrains" {
+    if !supports_automatic(peer.source_kind()) {
         return Err(denied());
     }
     if b.watchers.fetch_add(1, Ordering::AcqRel) >= 4 {

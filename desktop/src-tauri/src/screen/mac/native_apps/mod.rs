@@ -178,7 +178,7 @@ fn matches_pin(pin: &Pin, peer: &NativePeer) -> bool {
 // https://help.ulysses.app/en_US/accessibility/using-ulysses-with-voiceover
 // Neither legacy nor Setapp identities inherit this catalogue entry. Preview and publishing
 // still need the unchanged strict native window/control proof and risky-action refusal.
-fn control_supported(bundle: &str) -> bool {
+pub(super) fn control_supported(bundle: &str) -> bool {
     matches!(
         bundle,
         "com.coteditor.CotEditor"

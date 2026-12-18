@@ -1,6 +1,7 @@
 //! Explicit user-invoked IDE edit broker. Prepared text lives only in one wiping RAM slot.
 mod deadline;
 pub mod protocol;
+mod rewrite;
 mod server;
 mod transaction;
 use crate::screen::{
@@ -26,7 +27,22 @@ struct Pending {
     mouse_stamp: u32,
     id: String,
     prepared_ms: u64,
-    source_only: bool,
+    range: EditRange,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditRange {
+    Captured,
+    Insert,
+    LiteralReplacement,
+}
+impl EditRange {
+    fn permits(self, context: &protocol::Context) -> bool {
+        match self {
+            Self::Captured => true,
+            Self::Insert => context.start == context.end,
+            Self::LiteralReplacement => context.start < context.end,
+        }
+    }
 }
 struct Broker {
     pending: Mutex<Option<Pending>>,
@@ -34,6 +50,7 @@ struct Broker {
     clients: std::sync::atomic::AtomicUsize,
     connections: std::sync::atomic::AtomicUsize,
     watchers: std::sync::atomic::AtomicUsize,
+    rewriting: AtomicBool,
     jetbrains_ready: AtomicBool,
     xcode_ready: AtomicBool,
 }
@@ -51,6 +68,7 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
         clients: std::sync::atomic::AtomicUsize::new(0),
         connections: std::sync::atomic::AtomicUsize::new(0),
         watchers: std::sync::atomic::AtomicUsize::new(0),
+        rewriting: AtomicBool::new(false),
         jetbrains_ready: AtomicBool::new(false),
         xcode_ready: AtomicBool::new(false),
     });
@@ -105,6 +123,7 @@ pub fn engaged(app: &AppHandle) -> bool {
         return false;
     };
     b.clients.load(Ordering::Acquire) > 0
+        || b.rewriting.load(Ordering::Acquire)
         || b.pending
             .lock()
             .is_ok_and(|p| p.as_ref().is_some_and(|p| Instant::now() < p.expires))
@@ -168,6 +187,46 @@ pub fn prepare(
     text: String,
     source_stamp: capture_session::ContentStamp,
 ) -> Result<(), String> {
+    let range = if crate::screen::mac::source_access::supported(&target.process.bundle_id) {
+        EditRange::Insert
+    } else {
+        EditRange::Captured
+    };
+    prepare_edit(app, target, generation, account, text, source_stamp, range)
+}
+pub fn prepare_literal(
+    app: &AppHandle,
+    target: &pipeline::Target,
+    generation: u64,
+    account: [u8; 32],
+    text: String,
+    source_stamp: capture_session::ContentStamp,
+) -> Result<(), String> {
+    if !matches!(
+        target.process.bundle_id.as_str(),
+        "com.panic.Nova" | "org.vim.MacVim"
+    ) {
+        return Err("Literal replacement requires a dedicated editor companion.".into());
+    }
+    prepare_edit(
+        app,
+        target,
+        generation,
+        account,
+        text,
+        source_stamp,
+        EditRange::LiteralReplacement,
+    )
+}
+fn prepare_edit(
+    app: &AppHandle,
+    target: &pipeline::Target,
+    generation: u64,
+    account: [u8; 32],
+    text: String,
+    source_stamp: capture_session::ContentStamp,
+    range: EditRange,
+) -> Result<(), String> {
     let text = SecretBytes::from_vec(text.into_bytes());
     cancel(app);
     let b = app
@@ -193,7 +252,7 @@ pub fn prepare(
         .map_err(|_| "Source time unavailable.")?
         .as_millis() as u64;
     let p = Pending {
-        source_only: crate::screen::mac::source_access::supported(&target.process.bundle_id),
+        range,
         target: target.clone(),
         generation,
         account,
@@ -255,6 +314,9 @@ fn automatic_request_matches(
         && captured_ms
             .is_some_and(|at| at > 0 && at < p.prepared_ms && p.prepared_ms - at <= 180_000)
 }
+fn supports_automatic(kind: &str) -> bool {
+    matches!(kind, "jetbrains" | "macvim")
+}
 fn input_unchanged(
     captured: (capture_session::ContentStamp, u32),
     current: (capture_session::ContentStamp, u32),
@@ -284,7 +346,32 @@ mod tests {
             mouse_stamp: 0,
             id: "00000000-0000-4000-8000-000000000001".into(),
             prepared_ms: 100000,
-            source_only: false,
+            range: EditRange::Captured,
+        }
+    }
+    #[test]
+    fn preparation_authorizes_only_its_intended_range_and_eligible_producer() {
+        let mut context = protocol::Context {
+            session: String::new(),
+            document: String::new(),
+            revision: String::new(),
+            start: 4,
+            end: 5,
+            length: 5,
+        };
+        assert!(EditRange::Captured.permits(&context));
+        assert!(!EditRange::Insert.permits(&context));
+        assert!(EditRange::LiteralReplacement.permits(&context));
+        context.end = 4;
+        assert!(EditRange::Insert.permits(&context));
+        assert!(!EditRange::LiteralReplacement.permits(&context));
+        for (kind, automatic) in [
+            ("macvim", true),
+            ("jetbrains", true),
+            ("nova", false),
+            ("xcode", false),
+        ] {
+            assert_eq!(supports_automatic(kind), automatic);
         }
     }
     #[test]

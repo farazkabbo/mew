@@ -28,6 +28,130 @@ endfunction
 function! s:Commit(state) abort
   return extend(copy(a:state.echo),{'type':'commit','request':a:state.request,'expiresAtUnixMs':a:state.expiry})
 endfunction
+
+let s:host = {'type':'host','version':1,'idePid':42}
+let s:nonce = '00000000-0000-4000-8000-000000000002'
+let s:request = {'type':'selectionRequest','version':1,'request':s:nonce}
+let s:preview = {'type':'arm','version':1,'request':s:nonce,'selection':'😀'}
+function! s:Arm(state, milliseconds) abort
+  call add(a:state.deadlines, a:milliseconds)
+endfunction
+function! s:Rewrite() abort
+  let state = s:Fixture()
+  let state.kind = 'rewrite'
+  let state.source.source = 'é😀 x'
+  let state.source.byteStart = 2
+  let state.source.byteEnd = 6
+  let state.source.visual = 1
+  let state.source.length = 5
+  let state.deadlines = []
+  let state.arm = function('s:Arm',[state])
+  return state
+endfunction
+
+let s:rewrite = s:Rewrite()
+call neb#transaction#Message(s:rewrite,s:host)
+call assert_equal('rewrite',s:rewrite.sent[0].type)
+call assert_false(has_key(s:rewrite.sent[0],'selection'))
+call assert_false(has_key(s:rewrite.sent[0],'source'))
+call neb#transaction#Message(s:rewrite,s:request)
+call assert_equal({'type':'selection','version':1,'request':s:nonce,'selection':'😀'},s:rewrite.sent[1])
+call neb#transaction#Message(s:rewrite,s:preview)
+let s:challenge = '00000000-0000-4000-8000-000000000003'
+let s:resume = {'type':'resume','version':1,'request':s:nonce,'challenge':s:challenge}
+call assert_equal({'type':'armed','version':1,'request':s:nonce},s:rewrite.sent[2])
+call assert_true(neb#rewrite#Focus(s:rewrite,0))
+call assert_true(neb#rewrite#Focus(s:rewrite,1))
+call neb#transaction#Message(s:rewrite,s:resume)
+call assert_equal({'type':'current','version':1,'request':s:challenge},s:rewrite.sent[3])
+call assert_equal(0,s:rewrite.edits)
+let s:sendChallenge = '00000000-0000-4000-8000-000000000004'
+let s:verify = {'type':'verify','version':1,'request':s:nonce,'challenge':s:sendChallenge}
+call neb#transaction#Message(s:rewrite,s:verify)
+call assert_equal({'type':'current','version':1,'request':s:sendChallenge},s:rewrite.sent[4])
+try
+  call neb#transaction#Message(s:rewrite,s:verify)
+  call assert_report('duplicate upload verification accepted')
+catch /^Neb source protocol refused/
+endtry
+let s:bodyVerify = {'type':'verify','version':1,'request':s:nonce,'challenge':'00000000-0000-4000-8000-000000000005'}
+call neb#transaction#Message(s:rewrite,s:bodyVerify)
+call assert_equal({'type':'current','version':1,'request':s:bodyVerify.challenge},s:rewrite.sent[5])
+call neb#transaction#Message(s:rewrite,s:Offer(s:rewrite))
+call assert_equal('applied',neb#transaction#Message(s:rewrite,s:Commit(s:rewrite)))
+call assert_equal(1,s:rewrite.edits)
+
+" A changedtick/selection invalidation with no physical input cannot ACK the HTTP send.
+let s:stale = s:Rewrite()
+call neb#transaction#Message(s:stale,s:host)
+call neb#transaction#Message(s:stale,s:request)
+call neb#transaction#Message(s:stale,s:preview)
+call neb#rewrite#Focus(s:stale,0)
+call neb#rewrite#Focus(s:stale,1)
+call neb#transaction#Message(s:stale,s:resume)
+let s:stale.live = 0
+try
+  call neb#transaction#Message(s:stale,s:verify)
+  call assert_report('changed producer accepted upload verification')
+catch /^Neb source protocol refused/
+endtry
+call assert_equal(4,len(s:stale.sent))
+
+for s:fault in ['changedPreview','foreignNonce','extraPreviewField','offerBeforeApprove','changeBeforeApprove','reusePreviewNonce']
+  let s:rewrite = s:Rewrite()
+  call neb#transaction#Message(s:rewrite,s:host)
+  call neb#transaction#Message(s:rewrite,s:request)
+  let s:incoming = copy(s:preview)
+  if s:fault ==# 'changedPreview' | let s:incoming.selection = 'outside the source' | endif
+  if s:fault ==# 'foreignNonce' | let s:incoming.request = s:Offer(s:rewrite).request | endif
+  if s:fault ==# 'extraPreviewField' | let s:incoming.path = '/tmp/source' | endif
+  try
+    call neb#transaction#Message(s:rewrite,s:incoming)
+    if s:fault ==# 'offerBeforeApprove'
+      call neb#transaction#Message(s:rewrite,s:Offer(s:rewrite))
+    elseif s:fault ==# 'changeBeforeApprove'
+      let s:rewrite.live = 0
+      call neb#transaction#Message(s:rewrite,s:resume)
+    elseif s:fault ==# 'reusePreviewNonce'
+      call neb#rewrite#Focus(s:rewrite,0)
+      call neb#rewrite#Focus(s:rewrite,1)
+      call neb#transaction#Message(s:rewrite,s:resume)
+      let s:offer = s:Offer(s:rewrite)
+      let s:offer.request = s:nonce
+      call neb#transaction#Message(s:rewrite,s:offer)
+    endif
+    call assert_report('unsafe rewrite accepted: '.s:fault)
+  catch /^Neb source protocol refused/
+  endtry
+  call assert_equal(0,s:rewrite.edits,s:fault)
+endfor
+
+let s:watch = s:Fixture()
+let s:watch.retired = {}
+let s:watch.after = ''
+call neb#automatic#Message(s:watch,s:host)
+call assert_equal({'type':'watch','version':1,'idePid':42,'after':''},s:watch.sent[0])
+let s:notice = {'type':'availability','version':1,'available':1,'edit':s:nonce}
+let s:watch.live = 0
+call assert_equal('',neb#automatic#Message(s:watch,s:notice))
+call assert_true(has_key(s:watch.retired,s:nonce),'retire an ID even after the source changed')
+let s:watch.live = 1
+let s:watch.stage = 'availability'
+try
+  call neb#automatic#Message(s:watch,s:notice)
+  call assert_report('a pending ID was accepted twice')
+catch /^Neb source protocol refused/
+endtry
+
+let s:auto = s:Fixture()
+let s:auto.automatic = {'prepared':s:nonce,'capturedAtUnixMs':1234567890000}
+call neb#transaction#Message(s:auto,s:host)
+call assert_equal(v:true,s:auto.sent[0].automatic)
+call assert_equal(s:nonce,s:auto.sent[0].prepared)
+call assert_equal(1234567890000,s:auto.sent[0].capturedAtUnixMs)
+call assert_false(has_key(s:auto.sent[0],'source'))
+call assert_false(has_key(s:auto.sent[0],'selection'))
+
 let s:state=s:Fixture()
 call neb#transaction#Message(s:state,{'type':'host','version':1,'idePid':42})
 call assert_equal('macvim',s:state.sent[0].ide)

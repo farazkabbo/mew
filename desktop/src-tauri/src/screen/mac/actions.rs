@@ -112,6 +112,8 @@ pub(crate) enum Error {
     Deadline,
     Busy,
     Unsupported,
+    /// The OS accepted a dispatch attempt but its result could not be established.
+    Uncertain,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1,8 +1,13 @@
 # Windows and Mac desktop feature ledger
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
-Final completion record: [feasible gaps, privacy boundaries and acceptance](MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
+Background feasibility record: [OS and privacy boundaries](MAC_FINAL_FEASIBILITY.md). The core handoff above records the latest app-control and source-editing changes.
 
 Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
 
@@ -51,9 +56,18 @@ The Windows modules remain Windows-gated because they contain Win32/WinRT implem
 
 Source-only Write now has a reachable no-image path for MarkEdit, Nova and MacVim. It generates
 self-contained new content at an empty caret, without source/image/material upload. MarkEdit
-uses fixed synchronous source-state CAS; Nova/MacVim use explicit Apply and no automatic mode.
+uses fixed synchronous source-state CAS; Nova uses explicit Apply; MacVim adds default-off,
+process-scoped automatic Apply. A separate literal flow replaces a selected range locally without
+uploading the source. Contextual rewrite shares only the exact selection (at most 2,000 UTF-16 units)
+after Neb's native Cancel-first preview, retaining the original source through generation and apply.
 Nova combines workspace confirmation with canonical native AXDocument binding, not XPC parent
 attestation. Existing native read approvals and per-operation account/consent/window checks remain.
+
+Fixed standard app commands now have a separate positive catalogue and native confirmation. They
+require the student's explicit Do request, retained original writable source/window and a unique
+enabled producer menu path. Save requires an existing canonical local document. Supported Code
+Find continuation proves the exact query-only Find widget; Replace, palettes and terminal/chat
+surfaces refuse. See [the current core contract](MAC_CORE_COMPLETION.md#app-control).
 
 Four explicit owner-configured providers supplement the eight built-in players: mpv/IINA private
 JSON IPC, Clementine authenticated local protobuf and a paired Roon zone session. Exact native

@@ -17,12 +17,21 @@ function nebMarkEditSource(request) {
   ) {
     return JSON.stringify({ file: sha256(request.value) });
   }
+  const mutation = request?.operation === "apply" || request?.operation === "replace";
   if (
     !request ||
     !hex(request.token, 32) ||
     !hex(request.file, 64) ||
-    !["snapshot", "current", "apply"].includes(request.operation) ||
-    keys !== (request.operation === "apply" ? "file,operation,text,token" : "file,operation,token")
+    ![
+      "snapshot",
+      "snapshotSelection",
+      "armSelection",
+      "resumeSelection",
+      "current",
+      "apply",
+      "replace",
+    ].includes(request.operation) ||
+    keys !== (mutation ? "file,operation,text,token" : "file,operation,token")
   )
     return refused();
 
@@ -31,8 +40,10 @@ function nebMarkEditSource(request) {
     globalThis[key] = undefined;
     if (prior) {
       clearTimeout(prior.timer);
-      prior.view.contentDOM.removeEventListener("blur", prior.invalidate);
-      globalThis.removeEventListener("blur", prior.invalidate);
+      prior.view.contentDOM.removeEventListener("blur", prior.blur);
+      globalThis.removeEventListener("blur", prior.windowBlur);
+      globalThis.removeEventListener("focus", prior.windowFocus);
+      globalThis.removeEventListener("focusin", prior.focusIn, true);
     }
   }
   function boundary(doc, offset) {
@@ -106,20 +117,59 @@ function nebMarkEditSource(request) {
       clear();
       return refused();
     }
-    if (request.operation === "snapshot") {
+    if (request.operation === "snapshot" || request.operation === "snapshotSelection") {
       clear();
+      const withSelection = request.operation === "snapshotSelection";
+      if (withSelection && (current.to === current.from || current.to - current.from > 2000))
+        return refused();
       const slot = {
         ...current,
         token: request.token,
         file: request.file,
         expires: Date.now() + 120000,
+        consent: withSelection ? "waiting" : null,
       };
-      slot.invalidate = () => {
+      const invalidate = () => {
         if (globalThis[key] === slot) clear();
       };
-      slot.timer = setTimeout(slot.invalidate, 120000);
-      current.view.contentDOM.addEventListener("blur", slot.invalidate, { once: true });
-      globalThis.addEventListener("blur", slot.invalidate, { once: true });
+      // WebKit may retain the DOM focus node when the owning app deactivates. Only one
+      // window deactivation/return is permitted, with the same original DOM control.
+      slot.node = document.activeElement;
+      slot.phase = "original";
+      slot.blur = (event) => {
+        if (
+          slot.consent !== "armed" ||
+          slot.phase === "returned" ||
+          slot.elementBlurred ||
+          event?.relatedTarget != null ||
+          document.hasFocus()
+        )
+          return invalidate();
+        slot.elementBlurred = true;
+      };
+      slot.windowBlur = () => {
+        if (slot.consent !== "armed" || slot.phase !== "original" || document.hasFocus())
+          return invalidate();
+        slot.phase = "away";
+      };
+      slot.windowFocus = () => {
+        if (
+          slot.consent !== "armed" ||
+          slot.phase !== "away" ||
+          !document.hasFocus() ||
+          document.activeElement !== slot.node
+        )
+          return invalidate();
+        slot.phase = "returned";
+      };
+      slot.focusIn = (event) => {
+        if (event.target !== slot.node) invalidate();
+      };
+      slot.timer = setTimeout(invalidate, 120000);
+      current.view.contentDOM.addEventListener("blur", slot.blur);
+      globalThis.addEventListener("blur", slot.windowBlur);
+      globalThis.addEventListener("focus", slot.windowFocus);
+      globalThis.addEventListener("focusin", slot.focusIn, true);
       globalThis[key] = slot;
       // The whole source stays in its owning webview; only its digest leaves this process.
       const revision = sha256(current.state.doc.toString());
@@ -134,6 +184,7 @@ function nebMarkEditSource(request) {
         start: slot.from,
         end: slot.to,
         length: slot.state.doc.length,
+        ...(withSelection && { selected: slot.state.doc.sliceString(slot.from, slot.to) }),
       });
     }
     const slot = globalThis[key];
@@ -141,10 +192,31 @@ function nebMarkEditSource(request) {
       clear();
       return refused();
     }
+    if (request.operation === "armSelection" && slot.consent === "waiting") {
+      slot.consent = "armed";
+      slot.modalExpires = Date.now() + 40000;
+      return JSON.stringify({ status: "armed" });
+    }
+    if (
+      request.operation === "resumeSelection" &&
+      slot.consent === "armed" &&
+      slot.phase === "returned" &&
+      document.activeElement === slot.node &&
+      Date.now() < slot.modalExpires
+    ) {
+      slot.consent = "approved";
+      return JSON.stringify({ status: "current" });
+    }
+    if (slot.consent !== null && slot.consent !== "approved") {
+      clear();
+      return refused();
+    }
     if (request.operation === "current") return JSON.stringify({ status: "current" });
     // Consume before attempting a mutation: uncertainty can never authorize a retry.
     clear();
     if (
+      !mutation ||
+      (slot.from === slot.to) !== (request.operation === "apply") ||
       typeof request.text !== "string" ||
       [...request.text].length < 1 ||
       [...request.text].length > 12000 ||

@@ -39,7 +39,9 @@ const packages = [
       "README.md",
       "plugin/neb.vim",
       "autoload/neb.vim",
-      ...["source", "transaction", "wire"].map((name) => `autoload/neb/${name}.vim`),
+      ...["automatic", "rewrite", "source", "transaction", "wire"].map(
+        (name) => `autoload/neb/${name}.vim`,
+      ),
     ],
   },
   {
@@ -75,7 +77,11 @@ Use a current signed MacVim GUI with the required job/blob/timer APIs. Run :NebT
 the Neb app/helper hashes before choosing Trust. Approve the signed running MacVim app in Neb,
 enable its existing Screen Coach click/type permission, and keep one local source window.
 After Neb prepares new text, invoke :NebApply at an empty caret. Trust is kept only for this
-MacVim process. Do not run these commands in terminal Vim. This plugin grants no capture access.
+MacVim process. Optional :NebAutomaticOn enables automatic Apply only for this process;
+:NebAutomaticOff stops it. Source changes and expired preparation cancel the edit. An explicit
+Visual-mode <Plug>(NebRewrite) previews only the bounded selected excerpt in Neb's own native dialog;
+Cancel is the default and no producer acknowledgement can approve sharing by itself.
+Do not run these commands in terminal Vim. This plugin grants no capture access.
 
 ## mpv, IINA, Roon or Clementine: neb-media-setup.zip
 
@@ -93,7 +99,9 @@ Neb executable's --configure-local-media roon command; Clementine uses its own r
 Remove only that producer's JSON pin to revoke access; updates require explicit repinning.
 
 MarkEdit uses Neb's built-in fixed source bridge and needs no separate plugin package.
-All source-only writing inserts new content at an empty caret; existing source is not uploaded.
+Source-only writing inserts new content at an empty caret. Literal replacement stays local.
+An explicitly requested selected-source rewrite needs a separate exact-text native consent
+before that bounded excerpt is sent; the included guides explain the source and cancellation checks.
 Review normal Undo, permissions and cancellation in your installed producer before relying on it.
 The ZIPs and this guide are covered by manifest.json SHA-256 hashes. These resources alone do
 not establish Apple signing/notarization or installed app interoperability.

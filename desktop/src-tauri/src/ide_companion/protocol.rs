@@ -11,6 +11,18 @@ pub enum Incoming {
         ide_pid: i32,
         after: String,
     },
+    #[serde(rename = "rewrite", rename_all = "camelCase")]
+    Rewrite {
+        version: u32,
+        ide: String,
+        ide_pid: i32,
+        session: String,
+        document: String,
+        revision: String,
+        start: u32,
+        end: u32,
+        length: u32,
+    },
     #[serde(rename = "hello", rename_all = "camelCase")]
     Hello {
         version: u32,
@@ -140,6 +152,16 @@ mod tests {
         )
         .is_err());
         assert!(serde_json::from_str::<Incoming>(r#"{"type":"hello","version":1,"ide":"jetbrains","idePid":42,"session":"x","document":"x","revision":"x","start":0,"end":0,"length":0,"automatic":true}"#).is_ok());
+    }
+    #[test]
+    fn rewrite_handshake_metadata_never_carries_the_excerpt() {
+        let request = r#"{"type":"rewrite","version":1,"ide":"nova","idePid":42,"session":"x","document":"x","revision":"x","start":1,"end":2,"length":10}"#;
+        assert!(matches!(
+            serde_json::from_str::<Incoming>(request),
+            Ok(Incoming::Rewrite { .. })
+        ));
+        let with_text = request.replace("\"length\":10", "\"length\":10,\"selection\":\"private\"");
+        assert!(serde_json::from_str::<Incoming>(&with_text).is_err());
     }
     #[test]
     fn strict_context_and_text_bounds() {

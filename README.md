@@ -1,11 +1,5 @@
 # mew
 
-Current dedicated integrations (2026-12-12): [owner setup and exact contracts](docs/MAC_DEDICATED_INTEGRATIONS.md). Eight built-in media adapters now have four configured local providers alongside them: mpv, IINA, Clementine and Roon zone sessions. MarkEdit, Nova and MacVim add source-only new writing at an empty caret, without image/source upload or new capture authority. [Final verification](docs/MAC_DEDICATED_VERIFICATION.md) separates automated checks from installed acceptance.
-
-Final completion record: [feasible gaps, privacy boundaries and acceptance](docs/MAC_FINAL_FEASIBILITY.md). This supersedes older milestone counts and source-attribution limitations.
-
-Current source update: [verified crop attribution](docs/MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
-
 An ambient AI tutor that lives inside your notebook. It stays quiet until it's actually needed,
 then answers by voice and in animated ink on the page.
 
@@ -17,9 +11,14 @@ Product brief: [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md) · Build status and de
 The Mac implementation lives in the same project as Windows. Start with [Mac setup and
 architecture](docs/MAC_APP.md), [current parity and limits](docs/MAC_PARITY.md), and the
 [manual test guide](desktop/MAC_TESTING.md). The optional [IDE companions](ide-companion/README.md)
-include opt-in automatic JetBrains source editing, Xcode's explicit source command and
-Nova/MacVim explicit Apply. MarkEdit uses a fixed direct bridge; the three new producers use
-[empty-caret source-only Write](docs/MAC_DEDICATED_INTEGRATIONS.md#source-only-write).
+include opt-in automatic JetBrains source editing, Xcode's source command, Nova explicit Apply
+and default-off MacVim automatic Apply. MarkEdit uses a fixed direct bridge. MarkEdit, Nova and
+MacVim support new writing, exact local literal replacement and a separate approved-selection
+rewrite. [The core handoff](docs/MAC_CORE_COMPLETION.md) explains these operations, fixed native
+commands, privacy checks and the remaining OS boundaries.
+The basic media release scope is Spotify, Apple Music and supported browser media; other existing
+adapters remain optional. [Companion setup](docs/MAC_DEDICATED_INTEGRATIONS.md) covers their exact
+contracts. Mixed or unproved captured sources retain generic attribution.
 Local builds/tests are separate from owner Apple signing, extension activation and distribution.
 
 Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).

@@ -29,7 +29,7 @@ const inputs = [
   "ide-companion/macvim/README.md",
   "ide-companion/macvim/plugin/neb.vim",
   "ide-companion/macvim/autoload/neb.vim",
-  ...["source", "transaction", "wire"].map(
+  ...["automatic", "rewrite", "source", "transaction", "wire"].map(
     (name) => `ide-companion/macvim/autoload/neb/${name}.vim`,
   ),
   "media-companion/README.md",
@@ -114,6 +114,8 @@ test("release packages contain the current installable companions and standalone
   assert.deepEqual([...vim.keys()].sort(), [
     "neb-source/README.md",
     "neb-source/autoload/neb.vim",
+    "neb-source/autoload/neb/automatic.vim",
+    "neb-source/autoload/neb/rewrite.vim",
     "neb-source/autoload/neb/source.vim",
     "neb-source/autoload/neb/transaction.vim",
     "neb-source/autoload/neb/wire.vim",

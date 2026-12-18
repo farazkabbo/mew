@@ -3,8 +3,11 @@ import "server-only";
 import {
   inLanguage,
   type NebLanguage,
+  redact,
+  redactedTotal,
   renderWriteInput,
   SCREEN_LIMITS,
+  SCREEN_SOURCE_REWRITE_PROMPT,
   SCREEN_WRITE_LIMITS,
   SCREEN_WRITE_PROMPT,
   type ScreenWriteEvent,
@@ -12,6 +15,7 @@ import {
   ScreenWriteModelResponse,
   type ScreenWriteRequest,
   unsafeReasons,
+  visibleSourceText,
 } from "@mew/shared";
 
 import { screenModel } from "./env";
@@ -23,6 +27,7 @@ import { clipSpeech, unavailableMessage } from "./tutor";
 const SCREEN_WRITE_TIMEOUT_MS = 60_000;
 /** How much already-sent text is checked again with each new piece (a phrase can straddle two). */
 const SAFETY_OVERLAP_CHARS = 200;
+const MAX_SOURCE_RESULT_CHARS = 100_000;
 
 export const SCREEN_WRITE_MESSAGES = {
   unsafe: "I can't type that one. Try asking another way.",
@@ -128,12 +133,24 @@ export async function* writeForScreen(
   }
 
   try {
+    const selected = request.context === "selected_source";
+    const rendered = renderWriteInput(request);
+    if (selected) {
+      const checked = redact(rendered);
+      if (redactedTotal(checked.counts) > 0 || checked.text !== rendered) {
+        yield { type: "error", message: "Protected details prevent sharing this exact selection." };
+        return;
+      }
+    }
     const chunks = deps.stream({
       model: screenModel(),
       purpose: "screen-write",
-      system: inLanguage(SCREEN_WRITE_PROMPT.system, language),
+      system: inLanguage(
+        selected ? SCREEN_SOURCE_REWRITE_PROMPT.system : SCREEN_WRITE_PROMPT.system,
+        language,
+      ),
       input: [
-        { type: "text" as const, text: renderWriteInput(request) },
+        { type: "text" as const, text: rendered },
         ...(request.image
           ? [
               {
@@ -153,20 +170,65 @@ export async function* writeForScreen(
     });
     for await (const chunk of chunks) {
       raw += chunk;
+      if (selected) {
+        if (raw.length > MAX_SOURCE_RESULT_CHARS) {
+          yield { type: "error", message: SCREEN_WRITE_MESSAGES.nothing };
+          return;
+        }
+        continue;
+      }
       yield* step(false);
       if (stopped) return;
+    }
+    if (selected) {
+      yield* selectedSourceEvents(raw, deps.newTurnId);
+      return;
     }
     yield* step(true);
     if (stopped) return;
     yield started ? { type: "done" } : { type: "error", message: SCREEN_WRITE_MESSAGES.nothing };
   } catch (error) {
     if (signal?.aborted) return;
+    if (request.context === "selected_source") {
+      console.warn("[screen-write] selected-source request failed");
+      yield { type: "error", message: SCREEN_WRITE_MESSAGES.nothing };
+      return;
+    }
     console.warn("[screen-write] failed:", error instanceof Error ? error.message : error);
     yield {
       type: "error",
       message: clipSpeech(unavailableMessage(error), SCREEN_LIMITS.speechChars),
     };
   }
+}
+
+function* selectedSourceEvents(raw: string, newTurnId: () => string): Generator<ScreenWriteEvent> {
+  const parsed = ScreenWriteModelResponse.safeParse(JSON.parse(raw));
+  if (!parsed.success || parsed.data.kind !== "replace" || !visibleSourceText(parsed.data.text)) {
+    yield { type: "error", message: SCREEN_WRITE_MESSAGES.nothing };
+    return;
+  }
+  const { speech, text } = parsed.data;
+  if (unsafeReasons(speech).length > 0 || unsafeReasons(text).length > 0) {
+    yield { type: "error", message: SCREEN_WRITE_MESSAGES.unsafe };
+    return;
+  }
+  yield {
+    type: "start",
+    speech: clipSpeech(speech, SCREEN_LIMITS.speechChars),
+    kind: "replace",
+    turnId: newTurnId(),
+  };
+  let piece = "";
+  for (const character of text) {
+    if (piece.length + character.length > SCREEN_WRITE_LIMITS.pieceChars) {
+      yield { type: "text", text: piece };
+      piece = "";
+    }
+    piece += character;
+  }
+  if (piece) yield { type: "text", text: piece };
+  yield { type: "done" };
 }
 
 /**

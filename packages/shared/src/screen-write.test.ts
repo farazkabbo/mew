@@ -20,6 +20,9 @@ describe("source-only writing authority", () => {
     expect(ScreenWriteRequest.safeParse({ ...source, material: "existing source" }).success).toBe(
       false,
     );
+    expect(ScreenWriteRequest.safeParse({ ...source, selection: "existing source" }).success).toBe(
+      false,
+    );
     expect(ScreenWriteRequest.safeParse({ ...source, context: undefined, image }).success).toBe(
       true,
     );
@@ -32,5 +35,32 @@ describe("source-only writing authority", () => {
     );
     expect(input).not.toHaveProperty("material");
     expect(input).not.toHaveProperty("image");
+  });
+});
+
+describe("explicit selected-source rewriting", () => {
+  const selected = { ...source, context: "selected_source", selection: "One selected sentence." };
+
+  it("accepts only the bounded excerpt from a supported editor without pixel or file metadata", () => {
+    const body = ScreenWriteRequest.parse(selected);
+    const model: unknown = JSON.parse(renderWriteInput(body));
+    expect(model).toHaveProperty("selection", selected.selection);
+    expect(model).not.toHaveProperty("screenshot");
+    for (const attachment of [
+      { image: { jpeg: "/9j/AA==", width: 800, height: 600 } },
+      { material: "another document" },
+      { path: "/Users/student/private.md" },
+      { revision: "opaque" },
+      { scope: "monitor" },
+      { app: "winword.exe" },
+      { app: null },
+      { selection: undefined },
+      { selection: " \t" },
+      { selection: "a".repeat(2001) },
+      { selection: "abc\u0000def" },
+      { selection: "abc\u202edef" },
+    ]) {
+      expect(ScreenWriteRequest.safeParse({ ...selected, ...attachment }).success).toBe(false);
+    }
   });
 });

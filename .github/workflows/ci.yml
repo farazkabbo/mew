@@ -132,6 +132,7 @@ jobs:
           bash ide-companion/xcode/test.sh
           sh ide-companion/macvim/test.sh
           sh desktop/src-tauri/native/macos/tests/verify_media_peer.sh
+          sh desktop/src-tauri/native/macos/tests/verify_source_consent.sh
 
   secrets:
     runs-on: ubuntu-latest

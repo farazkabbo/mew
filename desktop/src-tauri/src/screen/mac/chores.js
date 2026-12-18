@@ -84,7 +84,9 @@ function run(argv) {
   if (op === "hand_confirm") {
     if (
       argv.length !== 7 ||
-      !["Next", "Press Enter"].includes(argv[3]) ||
+      !["Next", "Press Enter", "Find", "Save", "New Document", "New Tab", "Open Menu"].includes(
+        argv[3],
+      ) ||
       !/^[1-9][0-9]*$/.test(argv[4]) ||
       Number(argv[4]) > 2147483647 ||
       typeof argv[5] !== "string" ||

@@ -2,7 +2,7 @@ const core = require("./core");
 
 // The public TextEditor object excludes terminal/task/debug consoles. Never use AX or keys.
 class Source {
-  constructor(nova, api, editor, live) {
+  constructor(nova, api, editor, live, onInvalidated = () => {}) {
     this.nova = nova;
     this.api = api;
     this.editor = editor;
@@ -23,12 +23,16 @@ class Source {
         this.stamp++;
         this.invalid = true;
         if (this.queued) this.hazard = true;
+        else onInvalidated();
       };
       this.listeners.push(
         editor.onDidChange(() => {
           this.stamp++;
           if (this.queued) this.changes++;
-          else this.invalid = true;
+          else {
+            this.invalid = true;
+            onInvalidated();
+          }
         }),
       );
       this.listeners.push(
