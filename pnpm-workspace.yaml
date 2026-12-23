@@ -16,6 +16,9 @@ allowBuilds:
   sharp: false
   unrs-resolver: false
   esbuild: true
+  # Native UI tests connect to the embedded loopback driver; never download browser drivers.
+  edgedriver: false
+  geckodriver: false
   # Reviewed and not needed: a no-op preinstall, and a version-scheme warning.
   "@google/genai": false
   protobufjs: false
