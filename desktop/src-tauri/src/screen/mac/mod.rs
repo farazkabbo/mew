@@ -42,6 +42,7 @@ pub mod overlay;
 mod panel;
 pub mod pipeline;
 pub mod pointer;
+pub(crate) mod preview_request;
 pub mod privacy;
 pub mod runtime;
 pub mod service_call;

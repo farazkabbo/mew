@@ -112,6 +112,17 @@ impl Runtime {
     }
 }
 
+#[cfg(all(feature = "native-e2e", debug_assertions))]
+pub(crate) fn setup_native_e2e(app: &AppHandle, path: PathBuf) -> Result<(), String> {
+    // Deliberately no AppHandle in Runtime and no installed service setup. The actual
+    // settings handlers still exercise persistence, normalization and cancellation.
+    if app.manage(Arc::new(Runtime::new(path))) {
+        Ok(())
+    } else {
+        Err("Native test runtime is already initialized.".into())
+    }
+}
+
 /// No screen permissions or microphone prompts occur during installation.
 pub fn setup(app: &AppHandle) -> Result<(), String> {
     let dir = app
@@ -164,6 +175,12 @@ pub fn of(app: &AppHandle) -> Result<tauri::State<'_, Arc<Runtime>>, String> {
 }
 /// Apply preferences to installed services; no unavailable capture service is activated.
 pub fn apply(app: &AppHandle) -> Result<(), String> {
+    #[cfg(all(feature = "native-e2e", debug_assertions))]
+    if of(app)?.app.is_none() {
+        // The isolated GUI harness owns no live services. Its real settings handler has
+        // already normalized and persisted the update and invalidated the generation.
+        return Ok(());
+    }
     // Any preference generation change invalidates the panel's old identity lease.
     // Reopening is a fresh explicit intent; never leave an open but permanently stale panel.
     media::close(app)?;

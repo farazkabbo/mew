@@ -28,6 +28,13 @@ mod log_file;
 mod mac_log;
 #[cfg(target_os = "macos")]
 mod mac_shortcut;
+#[cfg(all(
+    feature = "native-e2e",
+    any(not(debug_assertions), not(target_os = "macos"))
+))]
+compile_error!("native-e2e is restricted to isolated debug builds on macOS");
+#[cfg(all(feature = "native-e2e", debug_assertions, target_os = "macos"))]
+mod native_e2e;
 mod origin;
 mod reminders;
 pub mod screen;
@@ -65,6 +72,26 @@ const SUMMON_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('mew:summon'))
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(feature = "native-e2e", debug_assertions, target_os = "macos"))]
+    native_e2e::run();
+    #[cfg(not(feature = "native-e2e"))]
+    run_desktop();
+}
+
+fn desktop_context() -> tauri::Context<tauri::Wry> {
+    // macOS embeds one Info.plist symbol per binary; only the selected profile is generated.
+    #[cfg(feature = "native-e2e")]
+    {
+        tauri::generate_context!("tauri.native-e2e.conf.json")
+    }
+    #[cfg(not(feature = "native-e2e"))]
+    {
+        tauri::generate_context!()
+    }
+}
+
+#[cfg_attr(feature = "native-e2e", allow(dead_code))]
+fn run_desktop() {
     let app_url = origin::app_url(std::env::var("MEW_APP_URL").ok());
     let builder = tauri::Builder::default();
     // First, as its docs require: a second launch (a neb:// link opening, say) hands over to the
@@ -130,7 +157,7 @@ pub fn run() {
             let _ = window.set_focus();
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(desktop_context())
         .expect("error while running Mew");
     app.run(|app, event| {
         #[cfg(target_os = "macos")]

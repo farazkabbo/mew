@@ -80,27 +80,34 @@ Nova and Xcode retain explicit Apply under their supported public APIs.
 
 ## Automated verification
 
-The completion record below is updated with observed final-tree results before delivery.
-Synthetic tests and compilation do not establish installed-app interoperability.
+The [automated verification report](MAC_AUTOMATED_VERIFICATION.md) is the current evidence
+ledger and contains repeatable commands, complete result counts, audit findings and explicit
+runtime boundaries. It supersedes the earlier 849-native/2,120-JavaScript/133-browser snapshot;
+those older counts must not be presented as final results after the new fixes.
 
-| Gate                                                                      | Result                                                                                                                                                                    |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native unit/relay regressions, strict Clippy and formatting               | 849 app tests and 25 helper tests passed; 2 existing opt-in tests ignored; strict Clippy and Rustfmt passed                                                               |
-| Workspace tests, lint and typechecks                                      | 2,120 JavaScript/TypeScript tests passed; lint and typechecks passed                                                                                                      |
-| Backend tests and mypy                                                    | 415 tests passed; 132 source files checked                                                                                                                                |
-| Complete browser E2E                                                      | 133 passed; 2 existing Windows-only screenshot skips; all 135 tests across 30 files accounted for, including the drawing benchmark                                        |
-| Native consent/peer/capture/IDE fixtures                                  | Passed: consent phase/focus, signed browser/Safari/IDE fixtures, capture/OCR, media peer, Xcode, JetBrains and headless Vim; ARM execution and relevant Intel compilation |
-| Frontend and Mac app builds, package integrity and local ad-hoc signature | Passed optimized frontend build, Mac debug app bundle, deep/strict local ad-hoc verification; 4 resource SHA-256 hashes, 3 ZIP CRCs and 18 exact source entries verified  |
-| Independent code/security review and finding closure                      | Findings corrected and independently re-reviewed; no remaining actionable finding in the scoped app-command, source transport/relay and E2E review                        |
+The final native default suite passed **855 app and 25 helper tests**; both synthetic opt-in
+transport/cursor cases passed separately. The optional native automation feature also passed
+its suite and strict all-target Clippy. The actual isolated WKWebView suite passed **9 Node
+tests**, including Settings persistence across process restart and real native image delivery.
+The JavaScript/TypeScript workspace passed **2,122 tests**, lint and typechecks; the backend
+passed **415 tests**,
+with backend lint, formatting and 132-file mypy verification. Full WebKit functional coverage
+passed **129 cases**, with the two approved Chromium-only visual checks reported as skips.
+The full Chromium functional run passed **137 cases**, including all 22 original Mac pixel
+comparisons with no skips. The report contains the drawing benchmarks, release-exclusion
+guards, normal optimized Mac bundle and current-source package-integrity evidence. The
+local hardened ad-hoc signature is separate from Apple publisher signing/notarization.
 
-The two ignored native tests require separate opt-in environments; they were not silently
-counted as passes. Browser screenshot checks restricted to Windows are reported as skips on
-this Mac. No installed producer was launched or controlled for these automated checks.
+This pass corrected Mac preview CSP, shortcut-button focus, locale-sensitive hydration,
+new-notebook note-indexing timing and WebKit offline PDF storage. Original privacy gates and
+pixel baselines are retained. The [Mac manual guide](../desktop/MAC_TESTING.md) still owns
+installed producer behavior, real account/provider flows, physical input and TCC acceptance.
 
-The production dependency gate (`pnpm audit --prod --audit-level high`) passed with no high
-or critical advisory. Two moderate transitive `semver` advisories remain
-([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6), versions 6.3.1 and
-7.8.5). This gate does not mean the dependency tree has no advisories.
+Production JavaScript and frozen Python audits returned zero known vulnerabilities. Development
+WebdriverIO dependencies still have six high and twelve moderate advisory records; the
+cross-platform Cargo lock retains a Linux-only GTK issue and five maintenance notices. Exact
+scope and compatible fixes are disclosed in the verification report, rather than treating a
+passing high-severity production gate as a claim that every dependency is advisory-free.
 
 ## Review closure
 

@@ -46,3 +46,75 @@ pub fn add(app: &AppHandle, key: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("neb-counts-read-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("counts.json")
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn persisted_counts_are_restored_but_unknown_fields_are_not_retained() {
+        let fixture = Fixture::new();
+        let path = fixture.file();
+        fs::write(
+            &path,
+            br#"{"do_it_done":7,"catch_shown":3,"synthetic-document.txt":99}"#,
+        )
+        .unwrap();
+
+        let counts = read(&path);
+        assert_eq!(counts.get("do_it_done"), 7);
+        assert_eq!(counts.get("catch_shown"), 3);
+        assert_eq!(counts.0.len(), 2);
+        assert!(!counts.0.contains_key("synthetic-document.txt"));
+    }
+
+    #[test]
+    fn missing_corrupt_or_unreadable_count_files_default_safely() {
+        let fixture = Fixture::new();
+        let path = fixture.file();
+        assert_eq!(read(&path), Counts::default());
+
+        fs::write(&path, br#"{"do_it_done":7"#).unwrap();
+        assert_eq!(read(&path), Counts::default());
+        fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
+        assert_eq!(read(&path), Counts::default());
+        // Opening the owned directory cannot provide a valid counts document either.
+        assert_eq!(read(&fixture.0), Counts::default());
+    }
+
+    #[test]
+    fn valid_prefix_in_an_oversized_file_is_not_accepted_as_a_truncated_document() {
+        let fixture = Fixture::new();
+        let path = fixture.file();
+        let mut bytes = br#"{"do_it_done":7}"#.to_vec();
+        bytes.resize(16_384, b' ');
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(read(&path).get("do_it_done"), 7);
+
+        bytes.push(b' ');
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(read(&path), Counts::default());
+        bytes.resize(100_000, b' ');
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(read(&path), Counts::default());
+    }
+}

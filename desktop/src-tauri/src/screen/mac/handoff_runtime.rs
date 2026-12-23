@@ -965,7 +965,9 @@ pub fn serve(
             .body(Vec::new())
             .unwrap_or_default()
     };
-    if ctx.webview_label() != WINDOW || request.method() != "GET" {
+    if ctx.webview_label() != WINDOW
+        || !super::preview_request::allowed(request.method(), request.uri(), SCHEME)
+    {
         return miss();
     }
     let Some(w) = ctx.app_handle().get_webview_window(WINDOW) else {

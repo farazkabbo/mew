@@ -7,13 +7,23 @@ edition = "2021"
 rust-version = "1.90"
 publish = false
 
+[features]
+default = []
+# Explicit test build only. lib.rs refuses this feature in release or non-Mac builds.
+native-e2e = ["dep:tauri-plugin-wdio-webdriver"]
+
+[[bin]]
+name = "neb-native-e2e"
+path = "src/bin/neb-native-e2e.rs"
+required-features = ["native-e2e"]
+
 [lib]
 name = "mew_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 # Pinned to releases at least 14 days old when added (the same rule as the JS workspace).
 [build-dependencies]
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 tauri-build = { version = "=2.7.1", features = [] }
 
 [dependencies]
@@ -22,7 +32,7 @@ tauri-plugin-notification = "=2.5.1"
 serde = { version = "1.0.228", features = ["derive"] }
 # Already in the tree through Tauri; used directly by Screen Coach (its local settings file, and
 # spotting sensitive text to redact).
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 regex = "1.13.1"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
@@ -31,9 +41,10 @@ tauri-plugin-global-shortcut = "=2.4.0"
 tauri-plugin-deep-link = "=2.6.2"
 tauri-plugin-single-instance = { version = "=2.5.4", features = ["deep-link"] }
 # In-app updates: finds, verifies (minisign) and installs a signed new version.
-tauri-plugin-updater = "=2.14.0"
+tauri-plugin-updater = "=2.14.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 getrandom = "=0.3.4"
 # The same WebKit bindings already used by Wry. Configure the view before loading the app.
 objc2 = "=0.6.5"

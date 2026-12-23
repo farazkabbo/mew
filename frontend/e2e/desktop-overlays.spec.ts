@@ -24,7 +24,20 @@ test.beforeAll(() => {
 type Call = { cmd: string; args: unknown };
 
 /** Serves the shell's files and stubs `window.__TAURI__.core.invoke` (answers from `replies`). */
-async function openShellPage(page: Page, file: string, replies: Record<string, unknown> = {}) {
+async function openShellPage(
+  page: Page,
+  file: string,
+  replies: Record<string, unknown> = {},
+  platform: "macos" | "windows" = process.platform === "darwin" ? "macos" : "windows",
+) {
+  const base = JSON.parse(await readFile(path.join(SHELL, "../src-tauri/tauri.conf.json"), "utf8"));
+  const mac =
+    platform === "macos"
+      ? JSON.parse(await readFile(path.join(SHELL, "../src-tauri/tauri.macos.conf.json"), "utf8"))
+      : null;
+  // Tauri supplies this response header in addition to the page's own CSP meta element.
+  // A permissive meta element cannot relax a restrictive native header.
+  const csp = mac?.app?.security?.csp ?? base.app.security.csp;
   const violations: string[] = [];
   page.on("console", (message) => {
     if (/Content.Security.Policy|Refused to/i.test(message.text())) violations.push(message.text());
@@ -42,7 +55,11 @@ async function openShellPage(page: Page, file: string, replies: Record<string, u
           : name.endsWith(".svg")
             ? "image/svg+xml"
             : "text/javascript";
-    return route.fulfill({ contentType: type, body });
+    return route.fulfill({
+      contentType: type,
+      body,
+      headers: name.endsWith(".html") ? { "Content-Security-Policy": csp } : {},
+    });
   });
   await page.addInitScript((answers) => {
     const calls: { cmd: string; args: unknown }[] = [];
@@ -68,6 +85,55 @@ async function openShellPage(page: Page, file: string, replies: Record<string, u
         detail,
       ] as const),
   };
+}
+
+for (const [file, scheme] of [
+  ["clip-preview.html", "mewclip"],
+  ["handoff.html", "mewhandoff"],
+] as const) {
+  test(`Mac ${scheme} images pass both native and page CSP only for the native scheme`, async ({
+    page,
+  }) => {
+    await openShellPage(page, file, {}, "macos");
+    const violations = await page.evaluate(async (scheme) => {
+      const blocked: string[] = [];
+      const observe = (event: SecurityPolicyViolationEvent) => {
+        if (event.effectiveDirective === "img-src") blocked.push(event.blockedURI);
+      };
+      window.addEventListener("securitypolicyviolation", observe);
+      const image = document.createElement("img");
+      image.src = `${scheme}://localhost/synthetic/frame.jpg`;
+      document.body.append(image);
+      // Chrome does not implement Neb's native URL handler. Its unsupported-scheme error is
+      // expected here; a CSP refusal would happen first and is the regression being tested.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      window.removeEventListener("securitypolicyviolation", observe);
+      return blocked;
+    }, scheme);
+    expect(violations).toEqual([]);
+
+    // Non-HTTP custom protocols need scheme sources in CSP. The Rust handler independently
+    // rejects non-local hosts, invalid methods/queries and any image outside its live nonce.
+    for (const url of [
+      "untrusted-image://localhost/frame.jpg",
+      "https://untrusted.invalid/frame.jpg",
+    ]) {
+      const denied = await page.evaluate(async (url) => {
+        const blocked: string[] = [];
+        const observe = (event: SecurityPolicyViolationEvent) => {
+          if (event.effectiveDirective === "img-src") blocked.push(event.blockedURI);
+        };
+        window.addEventListener("securitypolicyviolation", observe);
+        const image = document.createElement("img");
+        image.src = url;
+        document.body.append(image);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        window.removeEventListener("securitypolicyviolation", observe);
+        return blocked;
+      }, url);
+      expect(denied.length).toBeGreaterThan(0);
+    }
+  });
 }
 
 /** Lines of "text" down a page column, as the desktop app sends OCR rectangles. */

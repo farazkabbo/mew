@@ -6,6 +6,8 @@ optional adapters remain available. Source editing includes new writing, local l
 and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
 Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
 Automated checks, installed-app acceptance and Apple publisher signing are separate.
+The [automated verification report](MAC_AUTOMATED_VERIFICATION.md) records current results,
+repeatable commands and the isolated native-window test boundary.
 
 Background feasibility record: [OS and privacy boundaries](MAC_FINAL_FEASIBILITY.md). The core handoff above records the latest app-control and source-editing changes.
 

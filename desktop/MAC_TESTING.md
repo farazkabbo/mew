@@ -6,8 +6,10 @@ optional adapters remain available. Source editing includes new writing, local l
 and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
 Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for installation.
 Automated checks, installed-app acceptance and Apple publisher signing are separate.
+Read the [automated evidence ledger](../docs/MAC_AUTOMATED_VERIFICATION.md) before recording
+these manual results; the [native automation guide](e2e/README.md) covers its isolated profile.
 
-This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Automated tests use synthetic images, fake native input and mocked providers; they do not prove that macOS delivered a click or that an actual browser exposes the expected accessibility controls.
+This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Platform fixtures use synthetic images, fake external input and mocked providers. The isolated native UI suite drives actual Settings windows and Rust IPC, but it does not operate third-party applications. These checks do not prove that macOS delivered an external click or that an installed browser exposes the expected accessibility controls.
 
 ## Core app-control and source acceptance
 

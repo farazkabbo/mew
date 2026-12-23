@@ -8,6 +8,10 @@ import { resolve } from "node:path";
 const require = createRequire(import.meta.url);
 const cli = require.resolve("@playwright/test/cli");
 const args = process.argv.slice(2);
+const browser = process.env.E2E_BROWSER ?? "chromium";
+if (!["chromium", "firefox", "webkit"].includes(browser)) {
+  throw new Error("E2E_BROWSER must be chromium, firefox or webkit");
+}
 let exitCode = 0;
 
 function interrupted(result) {
@@ -21,8 +25,16 @@ function interrupted(result) {
 }
 
 let files = [null];
-if (!args.length) {
-  const listing = spawnSync(process.execPath, [cli, "test", "--list", "--reporter=json"], {
+// A project-only selection still needs fresh services per file. Positional file filters and
+// other CLI operations retain normal Playwright behavior.
+const isolateFiles =
+  !args.length || args.every((arg) => /^--project=(functional|drawing-performance)$/.test(arg));
+const projectScope =
+  isolateFiles && args.length
+    ? [...new Set(args.map((arg) => arg.slice("--project=".length)))].sort().join("-")
+    : "all";
+if (isolateFiles) {
+  const listing = spawnSync(process.execPath, [cli, "test", ...args, "--list", "--reporter=json"], {
     stdio: ["inherit", "pipe", "inherit"],
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
@@ -49,12 +61,24 @@ for (const [index, file] of files.entries()) {
   const filter = file ? "^" + file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$" : null;
   const result = spawnSync(
     process.execPath,
-    [cli, "test", ...args, ...(file ? [filter, `--output=test-results/file-${index + 1}`] : [])],
+    [
+      cli,
+      "test",
+      ...args,
+      ...(file
+        ? [filter, `--output=test-results/${browser}/${projectScope}/file-${index + 1}`]
+        : []),
+    ],
     {
       stdio: "inherit",
       env: {
         ...process.env,
-        ...(file ? { PLAYWRIGHT_HTML_OUTPUT_DIR: `playwright-report/file-${index + 1}` } : {}),
+        ...(file
+          ? {
+              PLAYWRIGHT_HTML_OUTPUT_DIR: `playwright-report/${browser}/${projectScope}/file-${index + 1}`,
+              PLAYWRIGHT_JUNIT_OUTPUT_FILE: `test-results/${browser}/${projectScope}/file-${index + 1}/junit.xml`,
+            }
+          : {}),
       },
     },
   );

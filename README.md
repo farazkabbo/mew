@@ -19,6 +19,9 @@ commands, privacy checks and the remaining OS boundaries.
 The basic media release scope is Spotify, Apple Music and supported browser media; other existing
 adapters remain optional. [Companion setup](docs/MAC_DEDICATED_INTEGRATIONS.md) covers their exact
 contracts. Mixed or unproved captured sources retain generic attribution.
+The [automated verification report](docs/MAC_AUTOMATED_VERIFICATION.md) maps features to
+unit, API/database, Chromium/WebKit and isolated native-window tests, with exact evidence and
+limits. The [native automation guide](desktop/e2e/README.md) explains the private debug profile.
 Local builds/tests are separate from owner Apple signing, extension activation and distribution.
 
 Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).

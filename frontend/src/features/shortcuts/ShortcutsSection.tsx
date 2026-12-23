@@ -119,13 +119,16 @@ export function ShortcutsSection() {
                       data-testid={`record-${action}`}
                       aria-label={`Change the shortcut for ${SHORTCUT_LABELS[action]}`}
                       aria-pressed={isRecording}
-                      onClick={() =>
+                      onClick={(event) => {
+                        // Safari doesn't focus a button on mouse click. The recorder listens
+                        // on this button, so explicitly give it the requested keyboard input.
+                        event.currentTarget.focus();
                         setRecording(
                           isRecording
                             ? null
                             : { action, pending: null, problem: null, suggestion: null },
-                        )
-                      }
+                        );
+                      }}
                       onKeyDown={(event) => isRecording && onRecordKey(action, event)}
                       onKeyUp={() =>
                         isRecording &&

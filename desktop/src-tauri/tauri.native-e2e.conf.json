@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Neb Native Tests",
+  "version": "0.1.7",
+  "identifier": "app.mew.desktop.e2e",
+  "build": { "frontendDist": "../shell" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": { "capabilities": [] }
+  },
+  "bundle": { "active": false }
+}

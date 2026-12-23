@@ -2,7 +2,8 @@
 
 Windows and Mac share this Tauri project and the hosted notebook UI. Start with the
 [Mac setup and architecture](../docs/MAC_APP.md),
-[current implementation and automated checks](../docs/MAC_CORE_COMPLETION.md), and
+[current implementation](../docs/MAC_CORE_COMPLETION.md),
+[automated verification and repeatable commands](../docs/MAC_AUTOMATED_VERIFICATION.md), and
 [manual testing guide](MAC_TESTING.md).
 
 The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
@@ -10,6 +11,9 @@ optional adapters remain available. Source editing includes new writing, local l
 and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
 Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for installation.
 Automated checks, installed-app acceptance and Apple publisher signing are separate.
+The [native automation guide](e2e/README.md) documents
+`pnpm --filter @mew/desktop test:native-ui`, which builds and runs the isolated debug-only Mac
+window/IPC suite; it uses disposable synthetic data and does not start the normal account/capture services.
 
 VS Code Insiders and VSCodium stable/Insiders share the source-editor proof. Browser capture supports uniquely bound profiles when several profiles are connected.
 

@@ -406,8 +406,7 @@ pub fn serve(
             .unwrap_or_default()
     };
     if ctx.webview_label() != Surface::Clip.label()
-        || request.method() != "GET"
-        || request.uri().query().is_some()
+        || !super::preview_request::allowed(request.method(), request.uri(), SCHEME)
     {
         return miss();
     }

@@ -1,4 +1,17 @@
 fn main() {
+    #[cfg(feature = "native-e2e")]
+    {
+        // Tauri's code generator selects a config directory, not an alternate filename.
+        // Force the reviewed test overlay at compilation so both Info.plist and Context
+        // use the isolated identity. A runtime identifier change would be too late.
+        println!("cargo:rerun-if-changed=tauri.native-e2e.conf.json");
+        let profile: serde_json::Value =
+            serde_json::from_str(include_str!("tauri.native-e2e.conf.json"))
+                .expect("native test configuration");
+        let profile = serde_json::to_string(&profile).expect("native test configuration JSON");
+        std::env::set_var("TAURI_CONFIG", &profile);
+        println!("cargo:rustc-env=TAURI_CONFIG={profile}");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_mac_capture();
     }
@@ -71,6 +84,8 @@ fn main() {
         "desktop_update_status",
         "desktop_update_check",
         "desktop_update_install",
+        #[cfg(feature = "native-e2e")]
+        "native_e2e_control",
     ]);
     // Our own manifest replaces Tauri's default: the same Common Controls dependency, plus
     // Per-Monitor DPI Awareness V2 (Screen Coach maps screenshot pixels to screen pixels).

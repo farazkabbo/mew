@@ -4,6 +4,16 @@ import { localApiPort, localApiSecret, localApiURL } from "./e2e/local-api";
 
 const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 const ci = Boolean(process.env.CI);
+const browserName = process.env.E2E_BROWSER ?? "chromium";
+if (!["chromium", "firefox", "webkit"].includes(browserName)) {
+  throw new Error("E2E_BROWSER must be chromium, firefox or webkit");
+}
+const device =
+  browserName === "webkit"
+    ? devices["Desktop Safari"]
+    : browserName === "firefox"
+      ? devices["Desktop Firefox"]
+      : devices["Desktop Edge"];
 /** The test server listens on the base URL's port (set E2E_BASE_URL to avoid a dev server on :3000). */
 const port = new URL(baseURL).port || "3000";
 /**
@@ -12,6 +22,13 @@ const port = new URL(baseURL).port || "3000";
  */
 export default defineConfig({
   testDir: "e2e",
+  outputDir: `test-results/${browserName}/port-${port}`,
+  // These six tests use Chromium's synthetic microphone; other engines would use real audio.
+  // The complete Chromium run retains them. Supplemental engine runs never request a live mic.
+  testIgnore: browserName === "chromium" ? [] : ["**/voice.spec.ts"],
+  // Keep the checked-in, OS-specific visual baselines independent of project labels.
+  snapshotPathTemplate: "{testDir}/{testFilePath}-snapshots/{arg}-{platform}{ext}",
+  updateSnapshots: "none",
   fullyParallel: false,
   // One at a time: the tests depend on real timing (pen pauses, recognition, checks) against a
   // single dev server, and parallel workers starve it into flaky timeouts.
@@ -22,7 +39,19 @@ export default defineConfig({
   timeout: ci ? 90_000 : 30_000,
   expect: { timeout: ci ? 15_000 : 5_000 },
   // On CI, "github" also turns each failure into an annotation on the run (readable without the logs).
-  reporter: ci ? [["list"], ["github"], ["html", { open: "never" }]] : [["list"]],
+  reporter: [
+    ["list"],
+    ...(ci ? ([["github"]] as const) : []),
+    ["html", { open: "never" }],
+    [
+      "junit",
+      {
+        outputFile:
+          process.env.PLAYWRIGHT_JUNIT_OUTPUT_FILE ??
+          `test-results/${browserName}/port-${port}/junit.xml`,
+      },
+    ],
+  ],
   // Performance gets a fresh worker/browser after functional tests. Tracing records every
   // automation action and DOM snapshot, so keep it out of the measured rendering workload.
   // The benchmark's refresh-relative p95/drop budgets remain unchanged.
@@ -38,8 +67,8 @@ export default defineConfig({
     },
   ],
   use: {
-    ...devices["Desktop Edge"],
-    channel: process.env.E2E_CHANNEL ?? "msedge",
+    ...device,
+    channel: browserName === "chromium" ? (process.env.E2E_CHANNEL ?? "msedge") : undefined,
     baseURL,
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
@@ -83,7 +112,7 @@ export default defineConfig({
         APP_ORIGIN: new URL(baseURL).origin,
         API_BASE_URL: localApiURL,
         INTERNAL_API_SECRET: localApiSecret,
-        NEXT_DIST_DIR: ".next-e2e",
+        NEXT_DIST_DIR: `.next-e2e/${browserName}-${port}`,
       },
       // Waiting on the notebook route (not just "/") makes the first test start on a compiled page.
       url: `${baseURL}/notebook`,
