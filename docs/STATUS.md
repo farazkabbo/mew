@@ -1,20 +1,37 @@
 # neb build status (master plan, 2026-12-05)
 
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
+
+Background feasibility record: [OS and privacy boundaries](MAC_FINAL_FEASIBILITY.md). The core handoff above records the latest app-control and source-editing changes.
+
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
+Current Mac adapter closeout: [supported paths, verification and boundaries](MAC_ADAPTER_CLOSEOUT.md).
+
+The December 11 continuation also adds Monaco editor variants, opt-in Bean controls and multi-profile browser selection; see [current compatibility](MAC_NATIVE_APPS.md).
+
+Branch continuation, 2026-12-11: `feature/macbook` adds [broader native app support](MAC_NATIVE_APPS.md). The main-branch baseline below is historical and does not include this branch. Owner manual acceptance and Apple signing remain separate.
+
 Checked against the code on `main` at `07bcb37`. Legend: **done** / **partial** / **missing**.
 The plan's baseline (section 1) matches the code, with the notes below.
 
 ## Baseline check (section 1)
 
-| Claim                                                           | Status                | Evidence                                                                                  |
-| --------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
-| Neb's hand (clicks and types when asked)                        | done                  | `desktop/src-tauri/src/screen/screen_hand.rs`, `win/mouse.rs`, `win/typing.rs`            |
-| SHOW ME / DO IT / CATCH ME                                      | done                  | `screen/cursor/*`, `cursor_run.rs`, `cursor_do.rs`, `docs/CURSOR_MODES.md`                |
-| Privacy frame, private windows, blocked apps, pause             | done                  | `screen/privacy/*`, `win/indicator.rs`                                                    |
-| 8 free questions, atomic in Postgres                            | done                  | `migrations/20261112000000_question_quota.sql` (`reserve_question`: one guarded `UPDATE`) |
-| Redis limits, daily cap, kill switch                            | done                  | `frontend/src/server/question-gate.ts`, `rate-limit.ts`, `limits.ts`                      |
-| Desktop sign-in (PKCE, polling, one-time codes, "Continue as…") | done                  | `backend/src/mew_api/devices/tokens.py`, `features/desktop/AuthorizeDesktop.tsx`          |
-| Handoff                                                         | partial (flagged off) | `docs/HANDOFF_FEATURE.md` "Not built yet"                                                 |
-| Mac app                                                         | not on main           | branch `feature/macbook`                                                                  |
+| Claim                                                           | Status                                    | Evidence                                                                                                                             |
+| --------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Neb's hand (clicks and types when asked)                        | done                                      | `desktop/src-tauri/src/screen/screen_hand.rs`, `win/mouse.rs`, `win/typing.rs`                                                       |
+| SHOW ME / DO IT / CATCH ME                                      | done                                      | `screen/cursor/*`, `cursor_run.rs`, `cursor_do.rs`, `docs/CURSOR_MODES.md`                                                           |
+| Privacy frame, private windows, blocked apps, pause             | done                                      | `screen/privacy/*`, `win/indicator.rs`                                                                                               |
+| 8 free questions, atomic in Postgres                            | done                                      | `migrations/20261112000000_question_quota.sql` (`reserve_question`: one guarded `UPDATE`)                                            |
+| Redis limits, daily cap, kill switch                            | done                                      | `frontend/src/server/question-gate.ts`, `rate-limit.ts`, `limits.ts`                                                                 |
+| Desktop sign-in (PKCE, polling, one-time codes, "Continue as…") | done                                      | `backend/src/mew_api/devices/tokens.py`, `features/desktop/AuthorizeDesktop.tsx`                                                     |
+| Handoff                                                         | partial (flagged off)                     | `docs/HANDOFF_FEATURE.md` "Not built yet"                                                                                            |
+| Mac app                                                         | implemented on branch, acceptance pending | `feature/macbook`; native tools, browser companions, automatic JetBrains and explicit Xcode editing; [current ledger](MAC_PARITY.md) |
 
 ## Workstreams
 

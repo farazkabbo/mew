@@ -28,7 +28,7 @@ export const POST = handle(async (request: Request) => {
     screenMonthly: RATE_RULES.screenMonthly,
   });
   const body = await readJson(request, ScreenWriteRequest, MAX_BODY_BYTES);
-  assertJpeg(body.image.jpeg);
+  if (body.image) assertJpeg(body.image.jpeg);
   geminiEnv(); // fail fast with 503 (before streaming) when the model isn't configured
 
   const encoder = new TextEncoder();

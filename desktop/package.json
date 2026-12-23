@@ -3,7 +3,7 @@
   "version": "0.1.7",
   "private": true,
   "type": "module",
-  "description": "Neb for Windows: a Tauri v2 shell around the web app, with a summon gesture (hold Ctrl+Alt), review reminders and Screen Coach.",
+  "description": "Neb for Windows and macOS: a Tauri v2 shell around the shared web app, with native shortcuts, review reminders and Screen Coach.",
   "scripts": {
     "app": "tauri dev",
     "bundle": "tauri build",
@@ -11,9 +11,11 @@
     "update-manifest": "node scripts/update-manifest.mjs",
     "icons": "tauri icon icon.svg",
     "build:shell": "node scripts/build-shell.mjs",
+    "build:source-companions": "node scripts/build-source-companions.mjs",
+    "test:native-ui": "node e2e/run-native.mjs",
     "lint": "eslint --max-warnings 0 overlay-src",
     "typecheck": "tsc --noEmit -p overlay-src",
-    "test": "vitest run --root overlay-src"
+    "test": "vitest run --root overlay-src && node --test scripts/update-manifest.test.mjs scripts/build-xcode-companion.test.mjs scripts/build-source-companions.test.mjs scripts/mac-settings.test.mjs scripts/mac-native-apps.test.mjs scripts/mac-settings-navigation.test.mjs scripts/browser-companion.test.mjs src-tauri/src/screen/mac/media.test.cjs src-tauri/src/screen/mac/chores.test.cjs src-tauri/src/screen/mac/browser_mode.test.cjs && node --test ../media-companion/setup.test.mjs ../ide-companion/markedit/test.mjs ../ide-companion/nova/tests/*.test.cjs"
   },
   "dependencies": {
     "@mew/ink": "workspace:*",
@@ -22,6 +24,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.1",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "webdriverio": "9.31.9"
   }
 }

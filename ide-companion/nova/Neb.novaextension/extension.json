@@ -1,0 +1,38 @@
+{
+  "identifier": "app.neb.source",
+  "name": "Neb Source Companion",
+  "organization": "Neb",
+  "version": "0.1.0",
+  "description": "Apply one prepared Neb edit to the focused local source selection.",
+  "categories": ["commands"],
+  "bugs": "https://github.com/farazkabbo/mew/issues",
+  "main": "Scripts/main.js",
+  "min_runtime": "10.0",
+  "activationEvents": [
+    "onCommand:app.neb.source.apply",
+    "onCommand:app.neb.source.rewrite",
+    "onCommand:app.neb.source.trust",
+    "onCommand:app.neb.source.reset",
+    "onCommand:app.neb.source.cancel"
+  ],
+  "entitlements": { "process": true, "filesystem": "readonly" },
+  "commands": {
+    "editor": [
+      {
+        "title": "Apply Neb's Prepared Edit",
+        "command": "app.neb.source.apply",
+        "when": "editorHasFocus"
+      },
+      {
+        "title": "Rewrite Selected Text with Neb…",
+        "command": "app.neb.source.rewrite",
+        "when": "editorHasFocus"
+      }
+    ],
+    "extensions": [
+      { "title": "Trust Neb Companion Build…", "command": "app.neb.source.trust" },
+      { "title": "Reset Neb Companion Trust", "command": "app.neb.source.reset" },
+      { "title": "Cancel Neb Source Edit", "command": "app.neb.source.cancel" }
+    ]
+  }
+}

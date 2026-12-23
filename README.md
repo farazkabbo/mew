@@ -6,6 +6,29 @@ then answers by voice and in animated ink on the page.
 Product brief: [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md) · Build status and decisions:
 [docs/HANDOFF.md](docs/HANDOFF.md)
 
+## Mac desktop
+
+The Mac implementation lives in the same project as Windows. Start with [Mac setup and
+architecture](docs/MAC_APP.md), [current parity and limits](docs/MAC_PARITY.md), and the
+[manual test guide](desktop/MAC_TESTING.md). The optional [IDE companions](ide-companion/README.md)
+include opt-in automatic JetBrains source editing, Xcode's source command, Nova explicit Apply
+and default-off MacVim automatic Apply. MarkEdit uses a fixed direct bridge. MarkEdit, Nova and
+MacVim support new writing, exact local literal replacement and a separate approved-selection
+rewrite. [The core handoff](docs/MAC_CORE_COMPLETION.md) explains these operations, fixed native
+commands, privacy checks and the remaining OS boundaries.
+The basic media release scope is Spotify, Apple Music and supported browser media; other existing
+adapters remain optional. [Companion setup](docs/MAC_DEDICATED_INTEGRATIONS.md) covers their exact
+contracts. Mixed or unproved captured sources retain generic attribution.
+The [automated verification report](docs/MAC_AUTOMATED_VERIFICATION.md) maps features to
+unit, API/database, Chromium/WebKit and isolated native-window tests, with exact evidence and
+limits. The [native automation guide](desktop/e2e/README.md) explains the private debug profile.
+Local builds/tests are separate from owner Apple signing, extension activation and distribution.
+
+Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
+VS Code Insiders and VSCodium stable/Insiders reuse the guarded source-editor adapter; paired browsers support multiple profiles in one process.
+
+See [the adapter closeout](docs/MAC_ADAPTER_CLOSEOUT.md) for Scrivener controls, LibreWolf/Zen/Waterfox companions, Cog playback and the exact remaining boundaries.
+
 ## Repository layout
 
 ```
@@ -17,7 +40,10 @@ backend/supabase/    Postgres migrations (RLS, pgvector) and their tests (PGlite
 packages/shared/     Shared zod schemas, prompts and types (mirrored by Pydantic models in backend/)
 packages/ink/        Framework-free ink logic: geometry, line segmentation, undo/redo, and the
                      tutor's handwriting (glyphs, LaTeX, placement, plots and diagrams)
-desktop/             Mew for Windows: a Tauri v2 shell (hold Ctrl+Alt, tray, review reminders)
+desktop/             Neb for Windows and macOS: one Tauri v2 shell, native tools and shared notebook
+browser-extension/   Browser companions for supported profiles; Safari has native extension packaging
+ide-companion/       JetBrains/Xcode companions plus Nova/MacVim and fixed MarkEdit source bridges
+media-companion/     Explicit owner provisioning for mpv/IINA/Clementine/Roon local media
 ml/                  Mew v2: dataset → fine-tuning → the in-browser gate model
 scripts/             Dev tooling (`pnpm health`, glyph table builder)
 ```

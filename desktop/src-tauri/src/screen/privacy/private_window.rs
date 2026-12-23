@@ -13,6 +13,12 @@ const BROWSERS: &[&str] = &[
     "arc.exe",
 ];
 
+/// Test-only inventory for reconciling Windows browser families with native Mac adapters.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn browser_inventory() -> &'static [&'static str] {
+    BROWSERS
+}
+
 /// Words browsers put in a private window's title (Edge: "[InPrivate]", Chrome: "(Incognito)",
 /// Firefox: "Private Browsing", Brave/Opera/Vivaldi: "(Private)").
 const MARKERS: &[&str] = &[

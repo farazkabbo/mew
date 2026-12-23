@@ -1,5 +1,20 @@
 # Handoff: state of the build
 
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
+
+Background feasibility record: [OS and privacy boundaries](MAC_FINAL_FEASIBILITY.md). The core handoff above records the latest app-control and source-editing changes.
+
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
+Current adapter closeout: [Scrivener, LibreWolf/Zen/Waterfox, Cog and verification boundaries](MAC_ADAPTER_CLOSEOUT.md). Owner testing and publisher signing remain separate.
+
+2026-12-11, `feature/macbook`: [additional native app approvals and guarded controls](MAC_NATIVE_APPS.md) extend the existing Mac adapters. Unknown eligible signed apps are read-only; nine document producers can opt in to editing. The owner has explicitly authorized this continuation, tests, reviews, commit and push; the older default working agreement below does not supersede that authorization.
+
 Context for a new working session. Read this, then [BUILD_BRIEF.md](BUILD_BRIEF.md) (the
 product brief), then the root [README.md](../README.md) and [backend/README.md](../backend/README.md).
 Last updated 2026-11-16, after desktop 0.1.7 (0.1.6 with presses going through the island and no
@@ -28,6 +43,13 @@ and Neb's hand: its own cursor clicks for the student when asked). Desktop relea
 **2026-11-21, branch `feat/cursor-modes`:** the cursor modes (DO IT, SHOW ME, CATCH ME; M1–M6)
 are built. Spec, decisions, measured numbers and the manual checklist are in
 [CURSOR_MODES.md](CURSOR_MODES.md). New device routes: `/api/screen/plan`, `/api/screen/recipe`.
+
+**2026-12-10, `feature/macbook` (not merged to main):** the Mac implementation and browser/IDE
+companions are in the same desktop project. JetBrains supports opt-in automatic source editing;
+Xcode retains its public source command. Finder includes verified ordinary-folder opening.
+Start with [MAC_APP.md](MAC_APP.md), [MAC_PARITY.md](MAC_PARITY.md) and
+[the control closeout](MAC_AUTOMATIC_CONTROL.md). Manual testing, Apple signing, provisioning
+and extension activation remain owner steps; source/build verification is recorded separately.
 
 ## 1. Working agreement (from the project owner)
 
@@ -1193,7 +1215,7 @@ $_.CommandLine -match 'next|uvicorn|spawn_main' }`, then confirm ports 3000, 310
   decides); a useful model needs a few hundred labelled decisions per label. Warm inference
   with DistilBERT int8 took 93 ms in the browser here, over the brief's 30 ms for v2: try a
   smaller base (e.g. a 4-layer MiniLM/TinyBERT with a tokenizer.json) once data exists.
-- **Desktop:** Windows only (no macOS build, signing or auto-update). The hotkey and
+- **Historical desktop limitation (superseded by the Mac branch):** Windows only at this earlier milestone (no macOS build, signing or auto-update then). The hotkey and
   notifications were not exercised automatically (the owner was using the machine); the
   window, sidebar and intro were checked visually. Telemetry is per instance and in memory.
 - Quiz grading is the model's judgment against the lesson's answer. Maths answers aren't yet

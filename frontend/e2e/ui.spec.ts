@@ -31,23 +31,31 @@ const SECTIONS = [
 for (const colorScheme of ["light", "dark"] as const) {
   test(`every U1 component renders in the ${colorScheme === "light" ? "light" : "night"} theme`, async ({
     page,
+    browserName,
   }) => {
-    // Pixel baselines exist for Windows only (*-win32.png); fonts render differently elsewhere,
-    // so on CI's Linux runner the comparison has nothing to compare with.
-    test.skip(process.platform !== "win32", "pixel baselines are recorded on Windows");
+    // Chromium baselines are checked in for both Mac and Windows; Linux and other browser
+    // engines have different rendering and no approved pixel baselines.
+    test.skip(
+      !["win32", "darwin"].includes(process.platform) || browserName !== "chromium",
+      "pixel baselines cover Chromium on Mac and Windows",
+    );
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto("/dev/ui");
     await expect(page.getByTestId("ui-preview")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    // Dates follow the OS's locale ("2026-11-13", "Thu 5" in Canada; "11/13/2026", "5 Thu" in
-    // the US): mask them, so the pixels don't depend on where the machine is set.
+    // Windows baselines mask OS-localized dates. Existing Mac baselines include the fixed
+    // fixture dates, so compare them unchanged instead of painting new masks over the image.
     const dates = page.locator(
       'input[type="date"], [data-testid="plan-day"] > span:first-child, [data-testid="plan-exam"] > span:first-child',
     );
     for (const section of SECTIONS) {
       await expect(page.getByTestId(`ui-${section}`)).toHaveScreenshot(
         `${section}-${colorScheme === "light" ? "light" : "night"}.png`,
-        { animations: "disabled", maxDiffPixels: 30, mask: [dates] },
+        {
+          animations: "disabled",
+          maxDiffPixels: 30,
+          mask: process.platform === "darwin" ? [] : [dates],
+        },
       );
     }
   });
@@ -116,7 +124,12 @@ test("the notebook home's divider tabs move with the arrows, Home and End (U28)"
 
 test("the plan editor works from the keyboard and keeps the focus on a moved row (U28)", async ({
   page,
+  browserName,
 }) => {
+  // Safari's default Tab setting visits text fields. Option+Tab includes buttons; both
+  // paths exercise real sequential keyboard navigation with the same focus assertions.
+  const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+  const backTab = browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab";
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto("/dev/ui");
   const editor = page.getByTestId("ui-plan-editor");
@@ -124,14 +137,14 @@ test("the plan editor works from the keyboard and keeps the focus on a moved row
   await expect(rows.first().getByRole("textbox")).toHaveValue("Arrays and Two Pointers");
   // From the first title, Tab reaches its first enabled action: Move down (Move up is disabled).
   await rows.first().getByRole("textbox").focus();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tab);
   const down = rows.first().getByRole("button", { name: "Move down" });
   await expect(down).toBeFocused();
   await page.keyboard.press("Enter");
   // The row moved down a place, and the keyboard went with it.
   await expect(rows.nth(1).getByRole("textbox")).toHaveValue("Arrays and Two Pointers");
   await expect(rows.nth(1).getByRole("button", { name: "Move down" })).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press(backTab);
   await expect(rows.nth(1).getByRole("button", { name: "Move up" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(rows.first().getByRole("textbox")).toHaveValue("Arrays and Two Pointers");
@@ -180,13 +193,13 @@ test("the page background is the desk, and night follows the OS", async ({ page 
   expect(await background()).toBe("rgb(27, 31, 35)"); // --desk, night
 });
 
-test("focus is a 2 px ink ring, never violet", async ({ page }) => {
+test("focus is a 2 px ink ring, never violet", async ({ page, browserName }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/dev/ui");
   const first = page.getByTestId("ui-buttons").getByRole("button").first();
   await first.focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   await expect(first).toBeFocused();
   const outline = await first.evaluate((el) => {
     const style = getComputedStyle(el);
@@ -218,9 +231,12 @@ test("Appearance and Text size are kept on this device and applied before the fi
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
     "rgb(27, 31, 35)",
   );
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(
-    "19.2px",
-  );
+  // Engines serialize the same CSS calculation with slightly different float precision.
+  expect(
+    await page.evaluate(() =>
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    ),
+  ).toBeCloseTo(19.2, 5);
 
   // Back to the device's own setting.
   await page.goto("/settings?section=appearance");

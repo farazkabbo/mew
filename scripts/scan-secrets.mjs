@@ -28,6 +28,9 @@ export const PATTERNS = [
 
 /** Shipped to the learner: the desktop app and the browser's JavaScript. */
 const SHIPPED = [
+  "browser-extension",
+  "ide-companion",
+  "media-companion",
   "desktop/src-tauri/src",
   "desktop/overlay-src",
   "desktop/shell",
@@ -36,7 +39,7 @@ const SHIPPED = [
 ];
 /** Fixtures that are fake on purpose (a redaction test needs a key-shaped string). */
 const FAKE = /AIzaSyD-1234567890abcdefghijklmnopqrstu/g;
-const TEXT = /\.(rs|ts|tsx|js|mjs|cjs|html|css|json|map|toml)$/;
+const TEXT = /\.(rs|ts|tsx|js|mjs|cjs|vim|html|css|json|map|toml)$/;
 const SKIP =
   /(^|[\\/])(node_modules|target|models|\.git)([\\/]|$)|\.test\.(ts|tsx)$|[\\/]tests?[\\/]/;
 

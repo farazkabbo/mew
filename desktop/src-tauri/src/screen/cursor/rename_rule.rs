@@ -486,23 +486,39 @@ pub fn affix_request(said: &str) -> Option<Said> {
 /// its extension) is that, else the only one whose name holds it. None when there's none, or
 /// more than one could be meant.
 pub fn named_item<'a>(items: &'a [PathBuf], which: &str) -> Option<&'a PathBuf> {
-    let which = which.to_lowercase();
+    let which = which.trim().to_lowercase();
+    if which.is_empty() {
+        return None;
+    }
     let stem = |p: &PathBuf| {
-        let name = p.file_name()?.to_string_lossy().to_lowercase();
-        Some(match p.extension() {
-            Some(e) => name[..name.len() - e.len() - 1].to_owned(),
-            None => name,
-        })
+        if p.is_dir() {
+            p.file_name()
+        } else {
+            p.file_stem()
+        }
+        .map(|name| name.to_string_lossy().to_lowercase())
     };
-    let full = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-    if let Some(exact) = items.iter().find(|p| {
-        stem(p).as_deref() == Some(which.as_str()) || full(p).as_deref() == Some(which.as_str())
-    }) {
-        return Some(exact);
+    let full = |p: &PathBuf| {
+        p.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    };
+    // A full filename takes precedence over a stem. Multiple exact stems (notes.txt and
+    // notes.pdf) are ambiguous too; iteration order must never choose the item to mutate.
+    let mut exact = items
+        .iter()
+        .filter(|p| full(p).as_deref() == Some(which.as_str()));
+    if let Some(first) = exact.next() {
+        return exact.next().is_none().then_some(first);
+    }
+    let mut exact_stems = items
+        .iter()
+        .filter(|p| stem(p).as_deref() == Some(which.as_str()));
+    if let Some(first) = exact_stems.next() {
+        return exact_stems.next().is_none().then_some(first);
     }
     let mut holding = items
         .iter()
-        .filter(|p| stem(p).is_some_and(|s| s.contains(&which)));
+        .filter(|p| stem(p).is_some_and(|name| name.contains(&which)));
     let first = holding.next()?;
     holding.next().is_none().then_some(first)
 }
@@ -660,6 +676,12 @@ pub fn plan(
 mod tests {
     use super::*;
 
+    // These are native paths on both Mac and Windows; a Windows path literal is a single
+    // filename on Unix and would test the wrong basename/extension behavior.
+    fn item(name: &str) -> PathBuf {
+        PathBuf::from("synthetic").join(name)
+    }
+
     fn named(name: &str) -> RenameRule {
         RenameRule {
             name: Some(name.into()),
@@ -677,6 +699,17 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn named_items_require_unique_stems_and_prefer_an_exact_full_filename() {
+        let paths = [item("notes.pdf"), item("notes.txt")];
+        assert_eq!(named_item(&paths, "notes"), None);
+        assert_eq!(named_item(&paths, "notes.txt"), Some(&paths[1]));
+        assert_eq!(named_item(&paths, ""), None);
+        let with_exact = [paths[0].clone(), item("notes")];
+        assert_eq!(named_item(&with_exact, "notes"), Some(&with_exact[1]));
+        let unicode = [item("Lesson.İ")];
+        assert_eq!(named_item(&unicode, "lesson"), Some(&unicode[0]));
+    }
     #[test]
     fn plain_words_name_the_file() {
         let said = |s: &str| from_words(s).map(|s| (s.rule, s.which));
@@ -789,10 +822,7 @@ mod tests {
             assert_eq!(affix_request(words), None, "{words}");
         }
         // The names stay: only the prefix is added.
-        let files = [
-            PathBuf::from(r"C:\d\beach.jpg"),
-            PathBuf::from(r"C:\d\city.jpg"),
-        ];
+        let files = [item("beach.jpg"), item("city.jpg")];
         let said = from_words("rename these to start with 2026").unwrap();
         assert_eq!(
             names(&plan(&files, &said.rule, |_| false).unwrap()),
@@ -880,18 +910,15 @@ mod tests {
     #[test]
     fn a_named_file_is_found_only_when_its_clear() {
         let items = [
-            PathBuf::from(r"C:\d\notes.txt"),
-            PathBuf::from(r"C:\d\notes old.txt"),
-            PathBuf::from(r"C:\d\Budget 2026.xlsx"),
+            item("notes.txt"),
+            item("notes old.txt"),
+            item("Budget 2026.xlsx"),
         ];
         assert_eq!(named_item(&items, "notes"), Some(&items[0]));
         assert_eq!(named_item(&items, "budget"), Some(&items[2]));
         assert_eq!(named_item(&items, "Notes old.txt"), Some(&items[1]));
         assert_eq!(named_item(&items, "essay"), None);
-        let two = [
-            PathBuf::from(r"C:\d\a notes.txt"),
-            PathBuf::from(r"C:\d\b notes.txt"),
-        ];
+        let two = [item("a notes.txt"), item("b notes.txt")];
         assert_eq!(named_item(&two, "notes"), None);
     }
 
@@ -911,20 +938,16 @@ mod tests {
 
     #[test]
     fn one_file_keeps_its_extension_and_several_are_numbered() {
-        let one = [PathBuf::from("C:\\d\\IMG_1.JPG")];
+        let one = [item("IMG_1.JPG")];
         let plan1 = plan(&one, &named("Beach"), |_| false).unwrap();
         assert_eq!(names(&plan1), vec!["Beach.JPG"]);
         // Saying the extension doesn't double it.
-        let pdf = [PathBuf::from("C:\\d\\scan.pdf")];
+        let pdf = [item("scan.pdf")];
         assert_eq!(
             names(&plan(&pdf, &named("Lease.pdf"), |_| false).unwrap()),
             vec!["Lease.pdf"]
         );
-        let many = [
-            PathBuf::from("C:\\d\\b.jpg"),
-            PathBuf::from("C:\\d\\a.jpg"),
-            PathBuf::from("C:\\d\\c.png"),
-        ];
+        let many = [item("b.jpg"), item("a.jpg"), item("c.png")];
         assert_eq!(
             names(&plan(&many, &named("Trip"), |_| false).unwrap()),
             vec!["Trip 1.jpg", "Trip 2.jpg", "Trip 3.png"]
@@ -933,10 +956,7 @@ mod tests {
 
     #[test]
     fn prefixes_replacements_and_case() {
-        let files = [
-            PathBuf::from("C:\\d\\essay DRAFT.docx"),
-            PathBuf::from("C:\\d\\notes draft.txt"),
-        ];
+        let files = [item("essay DRAFT.docx"), item("notes draft.txt")];
         let rule = RenameRule {
             name: None,
             prefix: Some("2026 ".into()),
@@ -953,15 +973,15 @@ mod tests {
 
     #[test]
     fn never_lands_on_another_name_and_refuses_illegal_ones() {
-        let files = [PathBuf::from("C:\\d\\a.txt")];
+        let files = [item("a.txt")];
         let taken = |p: &Path| p.ends_with("Notes.txt");
         assert_eq!(
             names(&plan(&files, &named("Notes"), taken).unwrap()),
             vec!["Notes (2).txt"]
         );
         // A case-only change of the same file is allowed (Windows sees one name).
-        let same = [PathBuf::from("C:\\d\\notes.txt")];
-        let exists = |p: &Path| same_name(p, Path::new("C:\\d\\notes.txt"));
+        let same = [item("notes.txt")];
+        let exists = |p: &Path| same_name(p, &item("notes.txt"));
         assert_eq!(
             names(&plan(&same, &named("Notes"), exists).unwrap()),
             vec!["Notes.txt"]

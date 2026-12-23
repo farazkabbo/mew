@@ -27,17 +27,43 @@ describe("PDF pages kept on the device (K4, decision 9)", () => {
   it("keeps pages as they're viewed, and serves them offline", async () => {
     const online = { value: true };
     const fetchImpl = server(online);
-    const cache = new PdfPageCache(new NotebookDb(`pdfcache_${++n}`), fetchImpl);
+    const db = new NotebookDb(`pdfcache_${++n}`);
+    const cache = new PdfPageCache(db, fetchImpl);
     const first = await cache.get(PDF, 0);
     expect(first?.text).toContain(`/api/pdfs/${PDF}/pages/0/text`);
     expect(first?.words).toEqual([{ text: "text", box: [0.1, 0.1, 0.2, 0.12] }]);
+    const stored = await db.pdfPages.get(`${PDF}:0`);
+    expect(stored?.image).toBeInstanceOf(ArrayBuffer);
+    expect(stored?.image).toEqual(new Uint8Array(100).buffer);
     online.value = false;
     const offline = await cache.get(PDF, 0);
     expect(offline?.image.size).toBe(100);
+    expect(offline?.image.type).toBe("image/png");
+    expect(await offline?.image.arrayBuffer()).toEqual(new Uint8Array(100).buffer);
     expect(offline?.words).toHaveLength(1); // the word boxes are kept with the page
     // Never viewed and offline: null (the page says it needs a connection).
     expect(await cache.get(PDF, 1)).toBeNull();
     expect(fetchImpl).toHaveBeenCalledTimes(4); // image + text for page 0, then page 1 (failed)
+  });
+
+  it("reads pages cached as Blobs by older versions without fetching again", async () => {
+    const db = new NotebookDb(`pdfcache_${++n}`);
+    const image = new Blob([new Uint8Array([0, 127, 255])], { type: "image/png" });
+    await db.pdfPages.put({
+      key: `${PDF}:0`,
+      pdfId: PDF,
+      pageIndex: 0,
+      image,
+      text: "An older page",
+      bytes: image.size,
+      usedAt: 0,
+    });
+    const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
+    const page = await new PdfPageCache(db, fetchImpl).get(PDF, 0);
+    expect(page?.text).toBe("An older page");
+    expect(page?.words).toEqual([]);
+    expect(await page?.image.arrayBuffer()).toEqual(await image.arrayBuffer());
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("drops the least recently used past its size", async () => {

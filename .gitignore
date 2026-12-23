@@ -75,3 +75,7 @@ ml/output/
 frontend/evals/.cache/
 
 .vercel
+
+# Locally compiled IDE companion packages
+ide-companion/jetbrains/build/
+ide-companion/xcode/build/

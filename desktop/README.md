@@ -1,4 +1,34 @@
-# Mew for Windows (desktop app)
+# Mew desktop app
+
+Windows and Mac share this Tauri project and the hosted notebook UI. Start with the
+[Mac setup and architecture](../docs/MAC_APP.md),
+[current implementation](../docs/MAC_CORE_COMPLETION.md),
+[automated verification and repeatable commands](../docs/MAC_AUTOMATED_VERIFICATION.md), and
+[manual testing guide](MAC_TESTING.md).
+
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
+The [native automation guide](e2e/README.md) documents
+`pnpm --filter @mew/desktop test:native-ui`, which builds and runs the isolated debug-only Mac
+window/IPC suite; it uses disposable synthetic data and does not start the normal account/capture services.
+
+VS Code Insiders and VSCodium stable/Insiders share the source-editor proof. Browser capture supports uniquely bound profiles when several profiles are connected.
+
+Additional signed native apps use explicit local approvals. Reading is the default; guarded editing is available for CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses. See [native app setup and limits](../docs/MAC_NATIVE_APPS.md).
+
+The Mac build shares this Tauri project with Windows. [Mac setup](../docs/MAC_APP.md),
+[parity](../docs/MAC_PARITY.md), [automatic editing/app control](../docs/MAC_AUTOMATIC_CONTROL.md)
+and [IDE companion setup](../ide-companion/README.md) describe its current behavior. JetBrains
+can apply Neb edits automatically after explicit opt-in; Xcode uses a source command. Finder
+supports verified ordinary-folder opening and Back in addition to selection/navigation.
+
+The [parity ledger](../docs/MAC_PARITY.md) maps Windows behaviors to Mac implementations.
+Unknown/private source evidence still refuses; supported third-party contracts are finite.
+
+## Windows implementation
 
 A [Tauri v2](https://v2.tauri.app) shell around the Mew web app. The window shows the web app
 (the same pages, in Edge WebView2), and adds what a web page can't do:
@@ -24,6 +54,17 @@ A [Tauri v2](https://v2.tauri.app) shell around the Mew web app. The window show
 
 The web app still runs on its servers (keys stay there): the desktop app needs the Next.js and
 API servers, either your `npm run dev` or a deployment.
+
+## Dedicated Mac integrations
+
+[The current guide](../docs/MAC_DEDICATED_INTEGRATIONS.md) covers explicit native read approvals,
+new writing, exact local literal replacement and an explicitly approved selection rewrite in
+MarkEdit/Nova/MacVim. Only new-writing generation requires an empty caret and uploads the instruction
+alone. The separate rewrite shares at most 2,000 UTF-16 units after Neb's native consent; no source
+path, image or whole buffer is uploaded. MacVim supports optional process-scoped automatic Apply.
+These source contracts grant no generic app control or capture. Fixed native commands require a
+separate original-source proof, explicit local Do request and native confirmation; see
+[the core handoff](../docs/MAC_CORE_COMPLETION.md). The Windows details below remain platform-specific.
 
 ## Build and run
 
