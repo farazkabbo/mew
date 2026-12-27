@@ -1,6 +1,6 @@
 # Known issues and verification limits
 
-## Current branch (reviewed 2026-12-26)
+## Current branch (reviewed 2026-12-27)
 
 See [current status](STATUS.md) and [the complete direction review](PRODUCT_DIRECTION_REVIEW.md).
 The main remaining product gaps are shared roadmap work, not unimplemented Mac ports:
@@ -28,8 +28,10 @@ The Mac Hub shortcut-copy defect is fixed: it uses **Control + Shift + Space**, 
 keeps **Ctrl+Alt**. Supported Mac app/browser/media capabilities and OS/privacy boundaries are
 in [MAC_PARITY.md](MAC_PARITY.md); do not infer universal app control from feature-family coverage.
 The [installed-app session](MAC_INSTALLED_TEST_SESSION.md) verified real login, local persistence,
-PDF/course ingestion, lesson/practice and quiz flows. OS capture/input, physical shortcuts,
-companion activation, media playback and publisher signing remain separate acceptance cases.
+PDF/course ingestion, lesson/practice and quiz flows. The follow-up verified uncached PDF reads,
+one injected session-refusal recovery, and actual VLC discovery/pause/play/previous/next controls.
+OS capture/input, a spoken microphone question, physical shortcuts, live companion activation,
+other installed players and publisher signing remain separate acceptance cases.
 The [automated ledger](MAC_AUTOMATED_VERIFICATION.md) records its own coverage and limits.
 
 Additional observed storage limits:
@@ -37,9 +39,14 @@ Additional observed storage limits:
 - Notebook/chapter metadata syncs, while page records and ink remain local to each browser/webview
   profile. Full cross-device ink/page restoration is not implemented; the tree API is not a backup.
 - Initial authenticated PDF downloads returned upstream 400 after a successful upload. Seeding
-  the existing owner-scoped cache fixes immediate page/course reads, verified live and by tests.
-  The original storage response's cause and uncached reads after backend restart/cache eviction
-  remain unverified. Do not describe this as proof of general cloud-storage reliability.
+  the existing owner-scoped cache fixes immediate page/course reads. Cold reads with that cache
+  disabled now passed live. Storage authentication/service failures are classified separately
+  from missing files, and PDF reads can renew the original verified session once after 401.
+  An injected InvalidJWT refusal recovered live; the historical 400's exact cause remains unknown.
+- The live native Settings view reported the separate Screen Coach account disconnected while
+  the webview's Clerk session was signed in. Verify/reconnect native Screen Coach before its
+  remaining cloud-action tests; the normal PDF/account paths already passed. One initial VLC
+  discovery timed out and recovered after reopening Music while the player was running.
 
 ## Historical Windows snapshot (2026-12-05)
 

@@ -2,16 +2,18 @@
 "pdfs" bucket, both with the student's Clerk token: RLS and folder policies apply) or, in local
 mode, this process's memory, isolated per user like RLS."""
 
+import logging
 import threading
 from collections import OrderedDict
 from typing import Any, Protocol
 from urllib.parse import quote
 from uuid import UUID
 
-from ..supabase_rest import SupabaseRest
+from ..supabase_rest import StoreError, SupabaseRest
 from .models import PdfInfo, PdfOutlineItem
 
 BUCKET = "pdfs"
+logger = logging.getLogger(__name__)
 
 
 def storage_path(user: str, pdf_id: UUID) -> str:
@@ -155,7 +157,30 @@ class SupabasePdfStore(SupabaseRest):
             f"/storage/v1/object/authenticated/{BUCKET}/{quote(row['storage_path'])}",
             ok=(400, 404),
         )
-        return response.content if response.is_success else None
+        if response.is_success:
+            return response.content
+        if response.status_code == 404:
+            return None
+        # Storage also uses HTTP 400 for legacy errors. Authentication and service
+        # failures must not masquerade as a deleted PDF; never log its response body.
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        code = (payload.get("code") or payload.get("error")) if isinstance(payload, dict) else None
+        if isinstance(code, str):
+            if code in {"NoSuchKey", "not_found"}:
+                return None
+            if code in {
+                "InvalidJWT",
+                "Invalid JWT",
+                "AccessDenied",
+                "unauthorized",
+                "Unauthorized",
+            }:
+                raise PermissionError("PDF storage session refused")
+        logger.warning("PDF storage download failed (HTTP %d)", response.status_code)
+        raise StoreError("PDF storage unavailable")
 
     def set_course(self, user: str, pdf_id: UUID, course_id: UUID) -> None:
         self._patch(

@@ -83,4 +83,25 @@ describe("ScreenCoachVoice", () => {
     expect(deps.listener.cancel).toHaveBeenCalledOnce();
     expect(deps.ask).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "does not submit a late transcript after cancel (replacement: %s)",
+    async (replace) => {
+      let finish!: (text: string) => void;
+      const { voice, deps } = coach();
+      deps.listener.finish.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      voice.onListen();
+      const released = voice.onRelease();
+      voice.onCancel();
+      if (replace) voice.onListen();
+      finish("old question");
+      await released;
+      expect(deps.ask).not.toHaveBeenCalled();
+    },
+  );
 });

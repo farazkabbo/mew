@@ -1,4 +1,58 @@
-# Installed Mac app test session — 2026-12-26
+# Installed Mac app test sessions
+
+## Follow-up — 2026-12-27
+
+Resumed from `9510e7d` using the same normal ARM64 Mac bundle and real signed-in account.
+The hosted frontend and local API included this follow-up's fixes; the native executable did
+not change. Earlier passes below were retained rather than counted as new live observations.
+
+| Area                 | Observed result                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold PDF downloads   | With both PDF caches disabled in a disposable local diagnostic factory, the synthetic PDF rendered in the Mac app and eight real Supabase Storage reads returned 200. Owner/session checks and RLS remained active.                                                                                                                                                         |
+| PDF session recovery | A second run injected exactly one Storage 400 `InvalidJWT` response. The updated API classified it as 401, the frontend renewed the original verified Clerk session once, and eight subsequent real uncached Storage reads returned 200. The Mac app visibly displayed the PDF text. This is an injected-failure integration test, not proof of the historical 400's cause. |
+| VLC media controls   | Opened a two-track playlist of original nonmusical test tones. Neb displayed the actual VLC track; Pause, Play, Next and Previous changed VLC's real playback state/track, independently checked in VLC. One initial discovery timed out; reopening Music while VLC was playing recovered. Playback was stopped afterward.                                                  |
+| Screen selection     | Opened only the disposable TextEdit document and activated the actual selection overlay. The computer-control tool could not reliably deliver the physical drag through that overlay. No successful screen image/redaction or Neb-generated typing is claimed. The owner chose to continue independent checks.                                                              |
+| Microphone           | Automated cancellation/restart and browser audio-engine checks passed. A real spoken question and microphone quality remain unverified. An earlier token request returning 200 does not establish microphone recording or transcription.                                                                                                                                    |
+| Companions           | Browser/native peer fixtures, JetBrains's real SDK package build and Xcode's SDK/type checks passed. Installing, pairing and operating the extensions in live browser/IDE profiles was not completed.                                                                                                                                                                       |
+
+The test notebook now has **two chapters and 15 local pages**, including the additional synthetic
+PDF imports. Existing notebooks/documents were not changed. The one-shot diagnostic factory is
+an ignored local test artifact; the normal API was restored after the PDF check. It adds no
+shipping endpoint, auth bypass, service-key fallback or RLS change.
+
+### Fixes and review
+
+Storage 400 authentication/service failures no longer appear to the user as a missing PDF.
+Read-only PDF metadata/image/text requests can renew their original verified session and retry
+once after 401. Uploads, writes and other GETs (including lesson generation) are never replayed.
+Missing objects remain missing; unsuccessful renewal remains unauthorized; upstream error text
+and tokens do not enter the new logs or client errors.
+
+Screen Coach voice cancellation now invalidates pending token/microphone/socket completions,
+stops late microphone handles and prevents old transcripts from being submitted in a new turn.
+A new gesture can replace an old one still starting or waiting for its committed transcript.
+Regression tests failed before each fix and passed afterward. Focused code/security review
+traced caller identity, retry boundaries, late completions and cleanup; no further actionable
+finding remained in that scope. See the [automated ledger](MAC_AUTOMATED_VERIFICATION.md) for
+the commands and exact test boundaries.
+
+### Cleanup and remaining acceptance
+
+Restored visible overlays, Screen Coach and click/type to **off**, restored **Freehand**, and
+restarted Neb to clear the temporary selection session. The cleanup used the documented local
+preference file after the UI tool timed out; only those three consent values changed. Focused
+window scope, call/microphone pause, blocked apps and optional redaction preferences were
+preserved. No new macOS permission grant, native app approval or browser/IDE pairing was made.
+System volume/mute were unchanged. The normal app and localhost web/API services remain running.
+
+Physical selection/capture/redaction, actual Neb typing, a spoken microphone question, live
+companion activation and other installed producers remain open acceptance cases. The current
+native Settings view also reported Screen Coach's separate native account as disconnected;
+verify/reconnect that scoped account before resuming cloud Screen Coach actions. Browser/Clerk
+sign-in and the live PDF/account checks above succeeded. Do not infer native Screen Coach
+connectivity from that browser session alone.
+
+## Initial session — 2026-12-26
 
 This records observed interactions with the normal **Neb 0.1.7 release bundle on ARM64 macOS
 26.6.2**, using a real signed-in account and the configured services. It is separate from the

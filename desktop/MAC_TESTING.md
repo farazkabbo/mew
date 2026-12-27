@@ -8,9 +8,12 @@ Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for insta
 Automated checks, installed-app acceptance and Apple publisher signing are separate.
 Read the [automated evidence ledger](../docs/MAC_AUTOMATED_VERIFICATION.md) before recording
 these manual results; the [native automation guide](e2e/README.md) covers its isolated profile.
-The [2026-12-26 installed-app session](../docs/MAC_INSTALLED_TEST_SESSION.md) records the agent's
-real sign-in, notebook, PDF/course/lesson/quiz and Settings observations. Its scoped passes do
-not mark every case in this checklist complete.
+The [installed-app sessions](../docs/MAC_INSTALLED_TEST_SESSION.md) record the agent's real
+sign-in, notebook, PDF/course/lesson/quiz, Settings, uncached PDF recovery and VLC controls.
+The 2026-12-27 continuation leaves external selection/capture/redaction, actual Neb typing,
+spoken microphone input and live companion activation pending. Reconnect the separate native
+Screen Coach account if Settings reports it disconnected. Its scoped passes do not mark every
+case in this checklist complete.
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Platform fixtures use synthetic images, fake external input and mocked providers. The isolated native UI suite drives actual Settings windows and Rust IPC, but it does not operate third-party applications. These checks do not prove that macOS delivered an external click or that an installed browser exposes the expected accessibility controls.
 

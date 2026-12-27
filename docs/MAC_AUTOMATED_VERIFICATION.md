@@ -1,5 +1,49 @@
 # Mac automated verification
 
+## PDF, voice and companion follow-up (2026-12-27)
+
+The follow-up started at `9510e7d`. Production changes are limited to PDF Storage error
+classification, one bounded same-session retry for read-only PDF routes, and cancellation/
+restart handling for Screen Coach voice. No dependency, native source, IPC grant, RLS rule or
+privacy policy changed. The [installed-app follow-up](MAC_INSTALLED_TEST_SESSION.md#follow-up--2026-12-27)
+records actual uncached PDF recovery and VLC controls separately from the synthetic checks.
+
+| Check                      | Observed result                                                                                                                                                 | Local evidence                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Full code gate             | Formatting, lint and types passed; **2,146 JS/TS/Node and 441 Python tests passed** on the final tree                                                           | `/tmp/neb-resumed-final-check.log`                                             |
+| PDF backend cases          | 22 new Storage cases plus the existing 12 PDF route cases passed; owner filters, auth versus missing/service errors and safe logs checked                       | `backend/tests/test_pdf_store.py`, `backend/tests/test_pdfs.py`                |
+| PDF frontend cases         | 15 new recovery cases passed; original verified session pinned, one retry, no writes/other GET replays, failure remains unauthorized                            | `frontend/src/server/user-api.test.ts`                                         |
+| Voice cancellation/restart | Seven microphone lifecycle cases and nine Screen Coach voice cases passed; stale tokens, late handles, old PCM/errors and replaced turns covered                | `/tmp/neb-microphone-restart-after.log`                                        |
+| Chromium E2E               | 10 passed: PDF import/render/offline/course, protected-file refusal, synthetic mic/STT flow and silent worklet encoding/stop                                    | `/tmp/neb-resumed-chromium-e2e.log`                                            |
+| WebKit E2E                 | Four passed: PDF cases and the real WebKit AudioWorklet using a synthetic oscillator, without physical microphone access                                        | `/tmp/neb-resumed-webkit-e2e.log`                                              |
+| Normal Rust tests          | 855 app + 25 helper passed; two default opt-in cases remain ignored                                                                                             | `/tmp/neb-resumed-rust-tests.log`                                              |
+| Isolated native UI         | Nine Node tests passed using real WKWebView/Rust IPC with synthetic isolated state                                                                              | `/tmp/neb-followup-native-ui.log`                                              |
+| Capture/peer fixtures      | Synthetic native image/JPEG/Vision OCR and native peer-authentication checks passed, including relevant Intel cross-compilation; no screen/browser was captured | `/tmp/neb-followup-capture-native.log`, `/tmp/neb-followup-browser-native.log` |
+| Browser companion          | 83 passed, also included in the full workspace gate                                                                                                             | `/tmp/neb-followup-browser-companion.log`                                      |
+| JetBrains                  | 64 pure assertions and actual installed public SDK ZIP build passed; the build repeats those assertions                                                         | `/tmp/neb-followup-jetbrains-{unit,sdk}.log`                                   |
+| Xcode                      | 36 synthetic protocol/source/cancellation/socket assertions and actual SDK typecheck passed                                                                     | `/tmp/neb-followup-xcode.log`                                                  |
+| Frontend production build  | Optimized build, TypeScript, static generation and routes passed, with provider keys blank and separate generated output                                        | `/tmp/neb-resumed-production-build.log`                                        |
+
+Focused browser commands (run from `frontend/`, each with
+`PATH=/Users/niloysaha/.local/bin:$PATH`, `UV_CACHE_DIR=/tmp/mew-uv-cache` and
+`npm_config_verify_deps_before_run=false`):
+
+```sh
+E2E_BASE_URL=http://localhost:3241 E2E_API_PORT=8141 E2E_BROWSER=chromium E2E_CHANNEL= node scripts/run-e2e.mjs pcm-worklet.spec.ts voice.spec.ts pdfs.spec.ts pdf-import.spec.ts --project=functional
+E2E_BASE_URL=http://localhost:3242 E2E_API_PORT=8142 E2E_BROWSER=webkit node scripts/run-e2e.mjs pcm-worklet.spec.ts pdfs.spec.ts pdf-import.spec.ts --project=functional
+```
+
+The new worklet spec sends an original synthetic oscillator through the shipped recorder and
+its module import under the real app CSP. It checks three 3,200-byte PCM chunks, nonzero signal,
+bounded level and a closed/stopped audio graph. A zero-gain sink prevents audible playback.
+It does not request a microphone or test real speech accuracy. Browser services use synthetic
+accounts and blank provider keys; they do not touch the owner's normal account or rate budget.
+
+This is a focused browser follow-up, not a rerun of the earlier complete multi-engine CI matrix.
+Native UI/bridge/companion fixture passes do not establish installed extension activation,
+external input delivery or signing. Tool launch/file-chooser/drag timeouts are recorded as
+inconclusive live interactions, not successful tests or evidence of an app failure.
+
 ## Live-session regression fixes (2026-12-26)
 
 After testing the normal signed-in Mac app, reran the code gate with the PDF cache fix and

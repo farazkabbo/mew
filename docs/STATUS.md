@@ -23,10 +23,12 @@ Flags default off and do not complete unfinished workflows. Current Mac keys are
 
 Use [known issues](KNOWN_ISSUES.md), [automated evidence](MAC_AUTOMATED_VERIFICATION.md) and
 [the manual checklist](../desktop/MAC_TESTING.md#1-open-the-correct-app) for verification.
-The [installed-app session](MAC_INSTALLED_TEST_SESSION.md) now records real-account notebook,
-PDF/course/lesson/quiz and Settings passes, a PDF immediate-read fix and remaining acceptance
-limits. Page records/ink are local to each browser/webview; tree sync does not restore them
-across devices.
+The [installed-app sessions](MAC_INSTALLED_TEST_SESSION.md) record real-account notebook,
+PDF/course/lesson/quiz and Settings passes. The 2026-12-27 follow-up verified uncached PDF
+downloads, same-session recovery from an injected refusal, and real VLC controls; PDF error
+classification and microphone cancellation/restart fixes have regression coverage. External
+capture/typing, spoken mic input and live companion activation remain pending. Page records/ink
+are local to each browser/webview; tree sync does not restore them across devices.
 Historical tables below are dated development records, not a second current-status checklist.
 
 Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
