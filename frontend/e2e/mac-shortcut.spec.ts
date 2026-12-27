@@ -21,8 +21,14 @@ for (const registered of [true, false, null]) {
     if (registered) {
       await expect(page.getByText("Control + Shift + N", { exact: true })).toBeVisible();
       await expect(page.getByText(/Open Neb from any app/)).toBeVisible();
-    } else {
+    } else if (registered === false) {
       await expect(page.getByText(/shortcut is unavailable/)).toBeVisible();
+    } else {
+      await expect(
+        page.getByText(/This window cannot check whether the Mac shortcut/),
+      ).toBeVisible();
+      await expect(page.getByText("Control + Shift + N", { exact: true })).toBeVisible();
+      await expect(page.getByText(/shortcut is unavailable/)).toHaveCount(0);
     }
     await expect(page.getByText("Ctrl+Alt", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Screen Coach on Mac" })).toBeVisible();

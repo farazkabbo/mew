@@ -1,4 +1,33 @@
-# neb build status (master plan, 2026-12-05)
+# Neb: current build status
+
+## Current branch review (2026-12-26)
+
+Reviewed `feature/macbook` from `dae730d`, including upstream baseline `52c6e66`.
+The [full product direction review](PRODUCT_DIRECTION_REVIEW.md) covers the supplied Notion
+export, its three pillars, multiplayer milestones, offline promises and pricing sketch.
+
+| Area                                       | Current code status                                                                                                                                                  |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Study app and Mac desktop feature families | Implemented in the shared web/Tauri project; installed-app acceptance and Apple release signing remain separate                                                      |
+| New shell/Hub                              | Shared state machine and web prototype exist; desktop still runs the existing island; Hub task/run views are unfinished                                              |
+| Routines and replay                        | Engines exist; recording/persistence/playback UI and runtime integration remain unwired                                                                              |
+| Handoff                                    | Mac send/pickup and web inbox exist; dedicated native inbox, teams, email and voice-speed completion remain open                                                     |
+| PR reminders                               | GitHub routes/timing exist; desktop polling/bubble and external GitHub App setup remain                                                                              |
+| Hybrid/offline                             | Outbound redaction and Windows/Mac local OCR exist; text-first selection is unwired; local voice, local semantic index and general local model/router remain planned |
+| Multiplayer                                | Team spaces, work cards, duplicate checks, automatic routing and shared live sessions are not implemented                                                            |
+| Pricing                                    | Defaults to eight lifetime questions; a daily window is configurable; payment/Team subscriptions are not implemented; live migration state is unverified             |
+
+Flags default off and do not complete unfinished workflows. Current Mac keys are
+**Control + Shift + N** (notebook), **Control + Shift + I** (island), and hold
+**Control + Shift + Space** (voice). The Hub now shows platform-appropriate voice help.
+
+Use [known issues](KNOWN_ISSUES.md), [automated evidence](MAC_AUTOMATED_VERIFICATION.md) and
+[the manual checklist](../desktop/MAC_TESTING.md#1-open-the-correct-app) for verification.
+The [installed-app session](MAC_INSTALLED_TEST_SESSION.md) now records real-account notebook,
+PDF/course/lesson/quiz and Settings passes, a PDF immediate-read fix and remaining acceptance
+limits. Page records/ink are local to each browser/webview; tree sync does not restore them
+across devices.
+Historical tables below are dated development records, not a second current-status checklist.
 
 Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
 The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
@@ -17,10 +46,14 @@ The December 11 continuation also adds Monaco editor variants, opt-in Bean contr
 
 Branch continuation, 2026-12-11: `feature/macbook` adds [broader native app support](MAC_NATIVE_APPS.md). The main-branch baseline below is historical and does not include this branch. Owner manual acceptance and Apple signing remain separate.
 
-Checked against the code on `main` at `07bcb37`. Legend: **done** / **partial** / **missing**.
+## Historical Windows build record (2026-12-05)
+
+The following record was checked against `main` at `07bcb37`; the later run records what
+changed on December 5. Its deployment notes and missing specs describe that historical run.
+Legend: **done** / **partial** / **missing**.
 The plan's baseline (section 1) matches the code, with the notes below.
 
-## Baseline check (section 1)
+### Baseline check (section 1)
 
 | Claim                                                           | Status                                    | Evidence                                                                                                                             |
 | --------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -33,7 +66,7 @@ The plan's baseline (section 1) matches the code, with the notes below.
 | Handoff                                                         | partial (flagged off)                     | `docs/HANDOFF_FEATURE.md` "Not built yet"                                                                                            |
 | Mac app                                                         | implemented on branch, acceptance pending | `feature/macbook`; native tools, browser companions, automatic JetBrains and explicit Xcode editing; [current ledger](MAC_PARITY.md) |
 
-## Workstreams
+### Workstreams before the December 5 run
 
 | WS                                           | Status before this run | Evidence / gap                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -47,18 +80,18 @@ The plan's baseline (section 1) matches the code, with the notes below.
 | WS-9 website                                 | missing here           | the site is the separate `neb_web` repo (and memory says leave its launch branch alone).                                                                                                                                                                                                                                                                       |
 | WS-6, 7, 10, 11                              | not in this run        |                                                                                                                                                                                                                                                                                                                                                                |
 
-## Specs that were not attached
+### Specs that were not attached
 
 `LOCAL_AI_HYBRID.md`, `NEB_SITE_CHORD_STYLE.md`, `neb-rate-limit-prompt.md` and
 `neb-claude-code-prompt.md` aren't in the repo or the upload. WS-5 and WS-9 follow the master
 plan's own text instead.
 
-## Batch order
+### Historical batch order
 
 A: WS-1 + WS-0 → B: WS-3 + WS-2 → C: WS-4 + WS-5 L1–L2 → D: WS-8 (+ WS-9 blocked, see above).
 No commits (owner commits at the end). All new features behind flags, off by default.
 
-## After this run (2026-12-05, uncommitted)
+### After the December 5 run (recorded before its commit)
 
 | WS                         | Now         | What was built                                                                                                                                                                                                                                                  |
 | -------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

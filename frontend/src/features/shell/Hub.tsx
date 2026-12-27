@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { ScreenCoachShortcutHelp } from "../shortcuts/SummonShortcutHelp";
+
 /**
  * The Hub (NEB_AGENT_UI.md §9, U6): the only full window. Left: the sections; right: the
  * section. The study product isn't changed, only moved under "Notes & learning". What isn't
@@ -70,8 +72,8 @@ export function Hub({
               Tasks
             </h1>
             <p className="mt-2 text-sm opacity-80">
-              What you ask neb to do on your computer runs there, through the island. Hold Ctrl +
-              Alt and say it, or click the island.
+              What you ask neb to do on your computer runs there, through the island.{" "}
+              <ScreenCoachShortcutHelp />
             </p>
             <BeingBuilt>
               Routines (&ldquo;do weekly report&rdquo;) and step-by-step Co-pilot runs will be

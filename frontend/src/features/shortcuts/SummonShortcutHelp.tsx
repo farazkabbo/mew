@@ -15,6 +15,17 @@ export function useMacKeyboard(): boolean {
   return useSyncExternalStore(noSubscription, isMacKeyboard, () => false);
 }
 
+/** Screen Coach uses native shortcuts; the Mac notebook's Control+Option gesture is disabled. */
+export function ScreenCoachShortcutHelp() {
+  const mac = useMacKeyboard();
+  return (
+    <>
+      Hold <kbd>{mac ? "Control + Shift + Space" : "Ctrl+Alt"}</kbd>, speak, then release to ask.
+      You can also click the island microphone.
+    </>
+  );
+}
+
 /** Registration is native and may fail if another app owns the shortcut. */
 export function SummonShortcutHelp() {
   const mac = useMacKeyboard();
@@ -37,7 +48,15 @@ export function SummonShortcutHelp() {
     );
   if (!isDesktop()) return <>Tap the neb dot in your notebook to ask Neb.</>;
   if (status === undefined) return <>Checking the Mac shortcut…</>;
-  if (status !== true)
+  if (status === null)
+    return (
+      <>
+        This window cannot check whether the Mac shortcut is available. Use{" "}
+        <kbd aria-label="Control Shift N">{MAC_SUMMON_LABEL}</kbd> to summon Neb, or Ask Neb in the
+        menu bar.
+      </>
+    );
+  if (status === false)
     return (
       <>
         The Mac shortcut is unavailable. Use Ask Neb in the menu bar, or tap the neb dot in your

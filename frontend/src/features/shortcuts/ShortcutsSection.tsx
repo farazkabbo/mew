@@ -90,7 +90,7 @@ export function ShortcutsSection() {
     <Section title="Shortcuts">
       <div id="shortcuts" className="space-y-6">
         <p className="text-sm text-muted">
-          Every Neb shortcut is two keys at most. Single keys only work in the notebook when
+          Notebook shortcuts are two keys at most. Single keys only work in the notebook when
           you&apos;re not typing in a box.
         </p>
 

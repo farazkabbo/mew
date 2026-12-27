@@ -1,5 +1,55 @@
 # Mac automated verification
 
+## Live-session regression fixes (2026-12-26)
+
+After testing the normal signed-in Mac app, reran the code gate with the PDF cache fix and
+the embedded-settings shortcut-status correction. No dependency, native IPC capability,
+privacy policy or release-profile change was needed.
+
+| Check                         | Observed result                                                                                                                                                                    | Local evidence                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `pnpm check`                  | Formatting, lint and types passed; **2,122 JavaScript/TypeScript/Node + 419 Python tests passed**                                                                                  | `/tmp/neb-live-fixes-check.log`                      |
+| PDF regression cases          | Image, text and course reads succeed when the backing store cannot immediately return the uploaded bytes; another owner cannot read the cached file                                | `backend/tests/test_pdfs.py`                         |
+| Shortcut/hydration Playwright | **7 Chromium + 7 WebKit passed**, including unknown versus unavailable shortcut status                                                                                             | `/tmp/neb-live-{chromium,webkit}-regression.log`     |
+| PDF/course Playwright         | **2 Chromium + 2 WebKit passed**, including password-protected PDF refusal                                                                                                         | `/tmp/neb-live-{chromium,webkit}-pdf-regression.log` |
+| Focused code/security review  | Verified successful-storage-before-cache ordering, bounded owner-keyed storage, existing auth/refusal paths and no native capability expansion; no further actionable change found | Source and regression cases above                    |
+
+Browser services used isolated ports, synthetic accounts and blank provider keys. Sandbox
+process-start failures were rerun with local-process permission and are not counted as app test
+failures or passes. No native source changed after the earlier **855 app + 25 helper** native
+pass below. This is a focused rerun, not a new full browser/native CI matrix or production build.
+Actual account/provider observations and the remaining cold-storage/input/release limits are
+in [the installed-app session](MAC_INSTALLED_TEST_SESSION.md).
+
+## Shortcut and direction-document refresh (2026-12-26)
+
+Checked the working tree starting at `dae730d`: the Hub voice-copy fix and current-scope
+documentation. The normal Mac app, Clerk configuration and manual-test servers stayed separate
+from the synthetic browser services. No feature flags or privacy permissions were enabled in
+the normal app for these checks.
+
+| Check                                                   | Observed result                                                                                      |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `pnpm check`                                            | Formatting, lint, type checks, 2,122 JavaScript/TypeScript/Node tests and 415 Python tests passed    |
+| `cargo test --locked`                                   | 855 app tests and 25 helper tests passed; two app tests remain ignored by the default suite          |
+| Existing `mac-shortcut.spec.ts` and `hydration.spec.ts` | Seven passed in Chromium and seven in WebKit, using distinct local ports and synthetic accounts      |
+| Temporary Hub browser smoke                             | Two passed per engine: Mac/Windows voice text, no hydration/page errors and working Notes navigation |
+| Documentation links and diff whitespace                 | Local link targets exist; `git diff --check` passed                                                  |
+
+The ignored Rust cases are `threshold_sweep` and the native-auth loopback transport test.
+The temporary Hub smoke used the actual flagged `/hub` route with `NEW_SHELL` enabled only in
+its separate test server. It does not add four new committed CI cases. The existing regression
+specs remain reproducible through `pnpm --filter @mew/frontend e2e mac-shortcut.spec.ts
+hydration.spec.ts --project=functional`, with `E2E_BASE_URL`, `E2E_API_PORT` and `E2E_BROWSER`
+set to isolated ports and the desired engine (`E2E_CHANNEL=` selects bundled Chromium locally).
+
+This scoped refresh did not repeat the whole prior browser/native-UI matrix, a production build,
+paid evals, installed-app interactions or Apple release signing. The earlier full-pass record
+below retains its own scope and date. See [the full direction audit](PRODUCT_DIRECTION_REVIEW.md)
+for roadmap gaps; passing these checks is not proof that those future features exist.
+
+## Earlier full verification pass
+
 This is the evidence ledger for the full verification pass that started at `48d3f36` on
 `feature/macbook`. It maps the app's features to actual automated checks and explains what
 those checks establish. The pass includes fixes and a new isolated native UI test profile;

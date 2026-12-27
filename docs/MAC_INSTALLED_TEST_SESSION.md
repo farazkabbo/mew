@@ -1,0 +1,112 @@
+# Installed Mac app test session — 2026-12-26
+
+This records observed interactions with the normal **Neb 0.1.7 release bundle on ARM64 macOS
+26.6.2**, using a real signed-in account and the configured services. It is separate from the
+isolated native automation profile and from Apple publisher signing/notarization.
+
+Source started at `dae730d` on `feature/macbook`. The frontend and API included the local fixes
+described below; the native executable was unchanged. Neb used `http://localhost:3000`, with
+FastAPI on `127.0.0.1:8000`. The app and these two servers were left running for the owner.
+No claim is made about an installed production download or a deployed backend update.
+
+## Observed results
+
+| Area                 | Result and evidence                                                                                                                                                                                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account              | The owner completed browser sign-in. The normal Mac app reached the desk. `/status` passed Clerk sign-in, FastAPI token verification and an owner-scoped Supabase/RLS profile query.                                                                                                  |
+| Notebook structure   | Created the disposable **Mac acceptance 2026-12-26** notebook, Notes/Review chapters and another Notes page. Desk and chapter/page navigation reflected the changes.                                                                                                                  |
+| Basic ink/history    | Simple canvas input created replay history. Undo reset it; Redo restored it. Returning to the page retained the history; replay entered its running state. This was mouse input, not handwriting or pressure validation.                                                              |
+| Search               | The jump palette found the test notebook, chapters and pages. Enter opened the highlighted page.                                                                                                                                                                                      |
+| Restart persistence  | Quit the normal app and relaunched it. Authentication, notebook structure and the original local ink/replay history remained.                                                                                                                                                         |
+| Notebook tutor       | Asking on sparse test ink produced “What question are you working on?”; the tutor and recognition requests returned 200. This checks live delivery, not general model accuracy.                                                                                                       |
+| PDF import           | The first three-page synthetic PDF exposed the storage-read problem below. After the fix, another import returned success; all three image and text requests returned 200, and the PDF text was visibly rendered under the notebook canvas.                                           |
+| Course ingestion     | The successful PDF became course material. Study showed three proposed concepts, their descriptions, prerequisites and page references. Accepting the plan opened the study list.                                                                                                     |
+| Lessons and practice | Opened Forces and Net Force. The generated explanation, source references, worked example and three practice questions appeared. Entered “Net force”, revealed the model answer, selected “I had it” and observed “Recorded: correct on your own.” A second question's hint appeared. |
+| Quiz                 | Quiz me generated a question about Newton's first law. Hint and Show answer displayed the expected hint and model answer. End quiz was invoked; return navigation to the desk succeeded. A complete scored quiz was not attempted.                                                    |
+| Spaced review        | Review showed the test course, the checked Forces concept scheduled to return in three days and a new unpractised Newton's Laws concept. This verifies the saved practice result reached the review UI, not the long-term scheduling quality.                                         |
+| Unified Settings     | Opened account settings inside native Settings. Light appearance saved; restored the original **Same as this device** appearance. The account Shortcuts page displayed the corrected Mac instructions and the capability-limited status message.                                      |
+| Island/media UI      | The actual island toolbar and Music panel were observed. With no active media, Previous/Play/Next were disabled and the empty-state message appeared. No external player playback or seek was tested.                                                                                 |
+
+The disposable notebook was left in the account with **two chapters and nine local pages**:
+three ordinary chapter pages and two imports of the three-page test PDF. Generated course and
+practice progress were also left for inspection. The TextEdit fixture and PDF are under the
+ignored `desktop/src-tauri/target/manual-acceptance/` directory. No existing user notebook or
+document was deleted or edited.
+
+## Defects fixed during this session
+
+### Immediate PDF page/course reads
+
+A successful upload was followed by failed page reads and “couldn't become course material”.
+The live logs showed successful storage upload/metadata operations, but initial authenticated
+storage downloads returned 400 and the API consequently returned 404. The upstream reason for
+those storage responses was not established.
+
+After a successful upload, the API now seeds its existing **bounded, owner-keyed PDF cache**
+with the bytes it already validated and stored. Immediate image, text and course requests no
+longer require a second download. Regression cases cover all three routes when the store cannot
+immediately return bytes, plus cache isolation between owners. Existing parsing limits, session
+verification, storage/RLS credentials and cache limits are unchanged.
+
+The live retest verified rendering and subsequent course/lesson generation. This does not prove
+that an uncached cloud download after cache eviction or a backend restart will always succeed;
+the original upstream 400 remains a separate diagnostic limit. A direct browser navigation to
+the authenticated image API was refused by the existing cross-site request guard; that is not
+a cold-storage test, and the guard was not bypassed.
+
+### Misleading Mac shortcut warning
+
+The embedded account-settings webview intentionally lacks the main window's native shortcut
+status capability. Its unknown result previously looked like a failed shortcut registration.
+The help now distinguishes **unknown**, **unavailable** and **registered**. The actual embedded
+Settings view displayed the new message. No IPC capability or permission was added.
+
+The Hub also uses platform-appropriate voice instructions, and the settings description now
+scopes the two-key rule to notebook shortcuts rather than all native shortcuts.
+
+## Privacy and cleanup
+
+The owner explicitly approved temporary visible overlays, Screen Coach and, separately, guarded
+click/type in the disposable TextEdit file. All three settings were restored to **off** and
+saved. The original capture scope, call pause, blocked apps and optional email/phone redaction
+choices were preserved; there were zero additional native-app approvals. CATCH ME and Watch
+were not enabled. No macOS permission grant was changed, and system volume/mute were unchanged.
+
+No Neb-generated click or text insertion was completed in TextEdit. Simulated global keys were
+inconclusive; intermittent computer-control screenshot failures also interrupted some native
+observations. These are not recorded as successful capture/input tests. The temporary overlay
+session was cleared by quitting/relaunching the app.
+
+## Storage boundary discovered during testing
+
+A separate browser profile saw the notebook/chapter names but did not have this Mac webview's
+pages or ink. That matches the current local-first design: **notebook/chapter tree metadata
+syncs; page records and ink stay in the current browser/webview's IndexedDB**. Same-origin tabs
+can share local state; a separate browser profile or device cannot restore those pages from the
+tree alone. Uploaded PDF originals and course data are separately stored in Supabase.
+
+Sources: [repository](../frontend/src/features/notebook/repository.ts),
+[page opening](../frontend/src/features/notebook/NotebookApp.tsx), and
+[PDF storage migration](../backend/supabase/migrations/20261102000000_notebook_pdfs.sql).
+This is a shared web/Windows/Mac product boundary, not a Mac port regression.
+
+## Automated checks and remaining acceptance
+
+The complete code gate passed: **2,122 JavaScript/TypeScript/Node tests and 419 Python tests**,
+with formatting, lint and type checks. The earlier native run passed **855 app + 25 helper
+tests**; no native source changed afterward. Focused Playwright reruns passed **nine Chromium
+and nine WebKit cases** across shortcuts, hydration and PDF/course workflows. See
+[the automated ledger](MAC_AUTOMATED_VERIFICATION.md) for commands, earlier native UI coverage
+and exact limits. Focused code/security review found no additional actionable defect in these
+fixes; the unresolved cloud-read diagnostic above is retained explicitly.
+
+Not established by this session: physical global-key delivery, microphone/audio quality, genuine
+handwriting/pressure, screen capture/redaction on external windows, Neb's actual external clicks
+or typing, native SHOW/DO/CATCH scenarios, browser/IDE companion activation, media playback,
+multiple displays, capture visibility in recording software, update delivery, Intel installed-app
+behavior or Apple signing/notarization. Those remain named acceptance cases in
+[the checklist](../desktop/MAC_TESTING.md); they must not be inferred from the passes above.
+
+The full Notion direction is still broader than the implemented product. Team spaces, work
+cards, shared live sessions and complete offline/model routing remain roadmap work; see
+[the direction review](PRODUCT_DIRECTION_REVIEW.md).

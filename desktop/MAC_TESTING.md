@@ -8,8 +8,31 @@ Use [setup and exact contracts](../docs/MAC_DEDICATED_INTEGRATIONS.md) for insta
 Automated checks, installed-app acceptance and Apple publisher signing are separate.
 Read the [automated evidence ledger](../docs/MAC_AUTOMATED_VERIFICATION.md) before recording
 these manual results; the [native automation guide](e2e/README.md) covers its isolated profile.
+The [2026-12-26 installed-app session](../docs/MAC_INSTALLED_TEST_SESSION.md) records the agent's
+real sign-in, notebook, PDF/course/lesson/quiz and Settings observations. Its scoped passes do
+not mark every case in this checklist complete.
 
 This guide is for the Mac build on `feature/macbook`, synced with `origin/main` through `52c6e66`. It separates implemented code from behavior that needs your Mac, account, permissions and real applications. Platform fixtures use synthetic images, fake external input and mocked providers. The isolated native UI suite drives actual Settings windows and Rust IPC, but it does not operate third-party applications. These checks do not prove that macOS delivered an external click or that an installed browser exposes the expected accessibility controls.
+
+## Start here: one checkpoint at a time
+
+Begin at [1. Open the correct app](#1-open-the-correct-app), not with the optional adapter cases
+that appear next in this document. First confirm sign-in and a stable notebook/desk; then restart
+persistence; then physical shortcuts; then enable Screen Coach and test each permission/feature.
+Only move on after recording the actual result. “Expected” text is not a recorded pass.
+Notebook/chapter names sync, but page records and ink are local to each browser/webview profile.
+Test restart persistence in the same app; do not expect a separate browser to restore its ink.
+Local privacy checkboxes require **Save preferences** before closing Settings.
+
+For a local session, use the same web origin everywhere: `http://localhost:3000`. If starting
+Next directly, use `next dev --hostname localhost --port 3000 --turbopack`, with
+`APP_ORIGIN=http://localhost:3000`. The API can listen separately on `127.0.0.1:8000`.
+Mixing a web-server hostname of `127.0.0.1` with Clerk's `localhost` origin caused sign-in
+requests to loop through a self-proxy even while `/api/health` passed. Check `/sign-in` too.
+Keep the app and both servers running during this owner-led test session.
+
+This checklist covers the existing Mac implementation. The [full direction review](../docs/PRODUCT_DIRECTION_REVIEW.md)
+lists future team/offline/billing features that cannot be accepted by manually testing this build.
 
 ## Core app-control and source acceptance
 
@@ -235,7 +258,10 @@ are owner-run installed-app checks, not claims established by synthetic fixtures
 
 ## 1. Open the correct app
 
-1. Quit an older Neb instance. Open `desktop/src-tauri/target/debug/bundle/macos/Neb.app` from this repository.
+1. Quit an older Neb instance. For a packaged release build, open
+   `desktop/src-tauri/target/release/bundle/macos/Neb.app`. If intentionally using a freshly
+   built normal debug bundle, use `target/debug/bundle/macos/Neb.app` instead. Keep one instance
+   running; do not use the isolated `neb-native-e2e` app or its synthetic profile for acceptance.
 2. Keep the notebook/API preview running if this is a local development build. Its configured web origin and your existing environment files determine which server/account it uses.
 3. Sign in through the browser, return to Neb and confirm that the notebook loads. Quit/reopen once to check the remembered account.
 4. Use the menu-bar icon → **Settings… → Start**. Read the privacy notice, enable **Allow visible Mac overlays** and **Enable Screen Coach**, then save.

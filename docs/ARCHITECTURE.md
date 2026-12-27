@@ -25,6 +25,12 @@ The product is called **neb**. Its old name, **Mew**, is still all through the c
 package names (`@mew/…`) and the Python package `mew_api`. "Mew" is also the name of the gate
 model that decides when the tutor speaks.
 
+Notebook/chapter metadata travels through the tree-sync API. Page records and ink remain in
+the current browser/webview's per-account IndexedDB; they are not restored to another device
+by the tree API. Uploaded PDF originals, course material and learner progress have separate
+cloud stores. The [installed-app test record](MAC_INSTALLED_TEST_SESSION.md) distinguishes
+observed local persistence from verified account/RLS connectivity.
+
 ## Dedicated Mac producers
 
 `source_access.rs` binds explicit signed read grants to one frontmost source window independently
@@ -80,12 +86,18 @@ The exact supported integrations and preserved boundaries are in
 
 ## What neb is
 
+The current product and the future direction have different scopes. The shared study app and
+native desktop tools are implemented; team spaces/work cards, shared live sessions and a complete
+offline model/router system are not. Cached notebook data and native OCR do not make cloud tutor
+answers or speech work offline. See [the implementation audit](PRODUCT_DIRECTION_REVIEW.md)
+for the full three-pillar roadmap and the distinction between code, tests and installed acceptance.
+
 An AI tutor for students, in two parts:
 
 - **The notebook** (web app): the student writes by hand and talks. The tutor stays quiet until
   it's needed, then answers out loud and writes on the page in animated ink. It checks work,
   builds a course from the student's PDF, and tracks progress with spaced review.
-- **Screen Coach** (desktop app, Windows and macOS): the student holds two keys, circles anything on
+- **Screen Coach** (desktop app, Windows and macOS): the student uses the platform's voice shortcut, circles an eligible source on
   screen and asks. neb explains it, step by step, drawing on top of the screen. What's useful
   gets saved into the notebook.
 
@@ -126,7 +138,7 @@ An AI tutor for students, in two parts:
 - **Clerk** is identity. A user's id is the token's `sub` claim (`user_…`), and every table
   keys rows on it.
 - **The desktop app** signs in through the browser (PKCE and a `neb://` link), then holds an
-  opaque device token (`mewdt_…`). The token is stored in Windows Credential Manager and checked
+  opaque device token (`mewdt_…`). The token is stored in Windows Credential Manager or the Mac login Keychain and checked
   on every request. See [DESKTOP_API.md](DESKTOP_API.md).
 
 ## Folders
@@ -138,7 +150,7 @@ An AI tutor for students, in two parts:
 | [`backend/supabase/`](../backend/supabase)   | The database: Postgres migrations (in order, never edited once applied) and Vitest suites that attack the RLS policies.                                                       |
 | [`packages/shared/`](../packages/shared)     | `@mew/shared`: zod schemas, prompts and pure logic shared by the web app, the server and tests. Shared shapes go here, so the client and server agree.                        |
 | [`packages/ink/`](../packages/ink)           | `@mew/ink`: framework-free ink, covering line segmentation, undo, and the tutor's handwriting animation.                                                                      |
-| [`desktop/`](../desktop)                     | The Windows app: Tauri 2 (Rust) plus small web pages for its overlays. Screen Coach lives here. See [desktop/README.md](../desktop/README.md).                                |
+| [`desktop/`](../desktop)                     | One Windows/Mac Tauri 2 project: Rust, Mac Swift helpers and small overlay pages. Screen Coach lives here. See [desktop/README.md](../desktop/README.md).                     |
 | [`ml/`](../ml)                               | Training "Mew v2", a small gate model run in the browser, from labelled decisions. Optional, and has heavy dependencies.                                                      |
 | [`loadtest/`](../loadtest)                   | k6 load test for the question limits.                                                                                                                                         |
 | [`scripts/`](../scripts)                     | Repo tools: secret scan, design tokens and glyphs, staging helpers, the notify-email export.                                                                                  |
@@ -177,14 +189,15 @@ Tests sit next to the code (`*.test.ts`, Vitest). Browser tests are in `frontend
 
 ### Inside `desktop/`
 
-| Path                            | What's there                                                                                                                                  |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src-tauri/src/lib.rs`          | App start: the main window (it shows the web app), the tray, hotkeys, deep links and the updater.                                             |
-| `src-tauri/src/screen/`         | Screen Coach. Pure logic (geometry, protocol, marks, ink planning) builds on every OS; the parts that touch the screen are `#[cfg(windows)]`. |
-| `src-tauri/src/screen/win/`     | All Win32/WinRT calls: capture, OCR, input, credentials, HTTP, crypto, UI Automation. Each `unsafe` call is wrapped in a small function.      |
-| `src-tauri/src/screen/privacy/` | What's never captured or sent: password fields, private windows, blocklisted apps, redaction.                                                 |
-| `overlay-src/`                  | TypeScript for the overlay windows (ink, draw, pointer, notes panel), bundled into `shell/gen/`.                                              |
-| `shell/`                        | The overlays' HTML and CSS, plus the generated JS.                                                                                            |
+| Path                            | What's there                                                                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `src-tauri/src/lib.rs`          | App start: the main window (it shows the web app), the tray, hotkeys, deep links and the updater.                                        |
+| `src-tauri/src/screen/`         | Screen Coach. Shared logic (geometry, protocol, marks, ink planning) with OS-specific Windows and macOS adapters.                        |
+| `src-tauri/src/screen/win/`     | All Win32/WinRT calls: capture, OCR, input, credentials, HTTP, crypto, UI Automation. Each `unsafe` call is wrapped in a small function. |
+| `src-tauri/src/screen/mac/`     | Mac capture, privacy proofs, native windows, settings, app input, source/IDE companions, media and account integration.                  |
+| `src-tauri/src/screen/privacy/` | What's never captured or sent: password fields, private windows, blocklisted apps, redaction.                                            |
+| `overlay-src/`                  | TypeScript for the overlay windows (ink, draw, pointer, notes panel), bundled into `shell/gen/`.                                         |
+| `shell/`                        | The overlays' HTML and CSS, plus the generated JS.                                                                                       |
 
 ## Where it runs
 

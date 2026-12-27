@@ -1,4 +1,51 @@
-# Known issues (agent build, 2026-12-05)
+# Known issues and verification limits
+
+## Current branch (reviewed 2026-12-26)
+
+See [current status](STATUS.md) and [the complete direction review](PRODUCT_DIRECTION_REVIEW.md).
+The main remaining product gaps are shared roadmap work, not unimplemented Mac ports:
+
+- Team spaces, redacted work cards, duplicate coordination, automatic Handoff routing and
+  shared live sessions are absent. Existing Handoff recipient access is narrower than team RLS.
+- The new island's state machine/web prototype exists, but desktop overlays still use the
+  existing island. Routine/replay engines have no complete recording/persistence/playback UI.
+- Text-first selection is unwired. whisper.cpp, local semantic indexing, a general local model,
+  tiered escalation and the proposed complete offline/egress workflow are not implemented.
+- The shared frontend generation/TTS redactor is not a universal provider gateway: backend
+  `GeminiEmbedder` calls its SDK directly. The full-document claim of one choke point for every
+  Gemini text needs further implementation/verification; existing data contracts are unchanged.
+- PR reminders lack desktop polling/bubble integration. Handoff lacks a dedicated native inbox,
+  teams, email notifications and proper voice-speed changes; its web inbox works inside the app.
+- Billing has quotas/plans, not checkout or Team subscriptions. Verify the actual hosted schema
+  before enabling it; a committed migration or a historical deployment note is not deployment proof.
+- The default quota is eight lifetime questions; daily is an explicit `QUOTA_WINDOW=daily`
+  setting. “Eight daily questions” and “unlimited offline steps” are not the default product offer.
+- The direction document's “never share screens” wording must be scoped to proposed work cards.
+  Current Handoff can include explicitly reviewed/redacted screenshot moments. Privacy behavior
+  has not been changed to reconcile a marketing sentence.
+
+The Mac Hub shortcut-copy defect is fixed: it uses **Control + Shift + Space**, while Windows
+keeps **Ctrl+Alt**. Supported Mac app/browser/media capabilities and OS/privacy boundaries are
+in [MAC_PARITY.md](MAC_PARITY.md); do not infer universal app control from feature-family coverage.
+The [installed-app session](MAC_INSTALLED_TEST_SESSION.md) verified real login, local persistence,
+PDF/course ingestion, lesson/practice and quiz flows. OS capture/input, physical shortcuts,
+companion activation, media playback and publisher signing remain separate acceptance cases.
+The [automated ledger](MAC_AUTOMATED_VERIFICATION.md) records its own coverage and limits.
+
+Additional observed storage limits:
+
+- Notebook/chapter metadata syncs, while page records and ink remain local to each browser/webview
+  profile. Full cross-device ink/page restoration is not implemented; the tree API is not a backup.
+- Initial authenticated PDF downloads returned upstream 400 after a successful upload. Seeding
+  the existing owner-scoped cache fixes immediate page/course reads, verified live and by tests.
+  The original storage response's cause and uncached reads after backend restart/cache eviction
+  remain unverified. Do not describe this as proof of general cloud-storage reliability.
+
+## Historical Windows snapshot (2026-12-05)
+
+The following entries preserve the original build record. They are not current deployment
+assertions, and Windows-only details such as the denylist note must not be generalized to Mac's
+positive producer/role checks. Use the current summary above for planning.
 
 Nothing here is a failing test: every suite passed at the end of the run. These are gaps,
 things left unwired, and decisions for the owner.

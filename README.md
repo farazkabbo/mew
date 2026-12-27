@@ -6,6 +6,12 @@ then answers by voice and in animated ink on the page.
 Product brief: [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md) · Build status and decisions:
 [docs/HANDOFF.md](docs/HANDOFF.md)
 
+The [product direction review](docs/PRODUCT_DIRECTION_REVIEW.md) compares the complete Notion
+description with the current branch. Team spaces, work cards, shared live sessions and the full
+offline/model-routing product are roadmap work. The new shell, Handoff, routines, PR reminders,
+hybrid and billing have different completion levels; their server flags default off. Mac port
+coverage does not mean that the whole future product is shipped.
+
 ## Mac desktop
 
 The Mac implementation lives in the same project as Windows. Start with [Mac setup and
@@ -22,6 +28,8 @@ contracts. Mixed or unproved captured sources retain generic attribution.
 The [automated verification report](docs/MAC_AUTOMATED_VERIFICATION.md) maps features to
 unit, API/database, Chromium/WebKit and isolated native-window tests, with exact evidence and
 limits. The [native automation guide](desktop/e2e/README.md) explains the private debug profile.
+The [installed-app session](docs/MAC_INSTALLED_TEST_SESSION.md) records real sign-in,
+notebook persistence, PDF/course/lesson/quiz checks and the remaining physical acceptance cases.
 Local builds/tests are separate from owner Apple signing, extension activation and distribution.
 
 Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
@@ -61,9 +69,10 @@ browser ──(Clerk session cookie)──► Next.js server ──(X-Internal-S
   token's `sub` claim (`user_…`, a text column).
 - **FastAPI is never called from the browser.** Only the Next.js server calls it, with a shared
   secret plus the user's Clerk token, which FastAPI verifies against Clerk's JWKS.
-- **Supabase is reached with the user's own token**, so row-level security applies to every query.
-  The secret key (which bypasses RLS) is reserved for narrowly scoped server jobs: today only
-  course ingestion on the API service, for a course it has just created for the verified user.
+- **User-scoped Supabase queries use the user's token**, so row-level security applies. The
+  secret key bypasses RLS and stays on the server for narrowly scoped operations, including
+  ingestion and service-only quota functions. Each server route must still authorize the
+  caller and scope the operation; the presence of RLS alone does not protect a service-key call.
 
 ## Prerequisites
 
@@ -136,6 +145,9 @@ auth chain (Clerk → FastAPI, Clerk → Supabase RLS) and says what to fix when
 
 Open [/notebook](http://localhost:3000/notebook). Strokes are vectors stored locally in IndexedDB
 (one database per user) and validated whenever they're read back.
+Notebook/chapter tree metadata syncs to Supabase. Page records and ink remain in this browser
+or desktop webview's local database; another profile/device does not restore them from the tree.
+Uploaded PDF originals and course data are stored separately in Supabase.
 
 | Action                     | How                                                                                     |
 | -------------------------- | --------------------------------------------------------------------------------------- |

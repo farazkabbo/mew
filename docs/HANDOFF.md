@@ -1,5 +1,13 @@
 # Handoff: state of the build
 
+Current product scope (reviewed 2026-12-26): [the full Notion direction audit](PRODUCT_DIRECTION_REVIEW.md)
+separates existing study/desktop code from multiplayer, full offline AI, routing and billing plans.
+Use [STATUS.md](STATUS.md) for current status; the dated build history below remains historical.
+During owner-led manual testing, keep the requested local app and servers running until the
+owner finishes or asks to stop; that explicit request overrides the old stop-on-handoff default.
+The [2026-12-26 installed-app session](MAC_INSTALLED_TEST_SESSION.md) records real-account
+study tests, PDF/shortcut fixes, local page-storage limits and restored temporary permissions.
+
 Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
 The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
 optional adapters remain available. Source editing includes new writing, local literal replacement

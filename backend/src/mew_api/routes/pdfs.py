@@ -181,6 +181,9 @@ async def import_pdf(
             caller.user_id, pdf_id, _file_name(file_name), inspected["page_count"], outline, data
         ),
     )
+    # Immediate page/course reads use the verified upload, not a second storage download.
+    # This is the same bounded, owner-scoped cache used by subsequent PDF reads.
+    _cache.file(caller.user_id, pdf_id, lambda: data)
     logger.info(
         "Imported a PDF (%s, %d pages, %d KB)", pdf_id, inspected["page_count"], len(data) // 1024
     )
