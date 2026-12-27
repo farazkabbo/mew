@@ -19,6 +19,57 @@ This guide is for the Mac build on `feature/macbook`, synced with `origin/main` 
 
 ## Start here: one checkpoint at a time
 
+### Current checkpoint — 2026-12-27
+
+Use this section as the short remaining-work list. The detailed cases later in this guide are
+the acceptance inventory, not a record that every case passed. Actual observations are in the
+[installed-app sessions](../docs/MAC_INSTALLED_TEST_SESSION.md); test counts, commands and
+limits are in the [automated ledger](../docs/MAC_AUTOMATED_VERIFICATION.md).
+
+Confirmed in the normal signed-in Mac app:
+
+- [x] Browser sign-in, desk and notebook/chapter/page navigation.
+- [x] Basic mouse ink, Undo/Redo, replay, search and local restart persistence.
+- [x] Synthetic PDF import/rendering, cold Storage reads and same-session recovery from an
+      injected authentication refusal.
+- [x] PDF course ingestion, lesson/practice, hints, quiz generation and saved review progress.
+- [x] Account Settings, appearance save/restore and Mac shortcut guidance.
+- [x] VLC discovery, Pause/Play, Previous/Next, independently confirmed in VLC with test tones.
+- [x] Local automated code gate, focused Chromium/WebKit tests, isolated native UI/IPC and
+      companion source/build checks. Current remote CI has its own status on [PR #40](https://github.com/farazkabbo/mew/pull/40/checks).
+
+Still pending in the real installed app:
+
+| Area                            | What remains                                                                                                                                                                                                 | Where                                                                                                                                                               |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Screen Coach connection         | Settings reported its separate native account disconnected despite working web sign-in. Verify/reconnect it before cloud screen actions.                                                                     | [Startup](#1-open-the-correct-app)                                                                                                                                  |
+| Physical shortcuts              | Actual keyboard delivery for show/tools/hold-to-talk, release and cancellation while another app is in front. Simulated key presses were inconclusive.                                                       | [Shortcuts](#2-shortcuts-and-native-tools)                                                                                                                          |
+| External capture and privacy    | Capture only the disposable TextEdit window, confirm the image/redaction and source identity, then check blocked/protected/private and call/mic refusals. Merely opening Select did not complete this.       | [Screen questions](#3-screen-questions-and-privacy)                                                                                                                 |
+| Real speech                     | Microphone permission, a spoken question, committed transcript, answer/TTS and stopping/restarting. Synthetic audio-engine checks already passed.                                                            | [Screen questions](#3-screen-questions-and-privacy)                                                                                                                 |
+| Circle and screen study         | A real selection → answer → save/readback; live Notes Check, guided steps, screen quiz, replay and Watch/pause. Notebook course/quiz passes above do not establish these external-screen flows.              | [Circle](#4-circle--ask-saving-and-notebook-readback), [screen study](#5-notes-guided-learning-quizzes-and-watch)                                                   |
+| App control and editing         | Actual Neb clicks/typing, SHOW ME, DO IT, CATCH ME, native confirmation, Escape/mouse stop and source-change refusal in disposable documents/files. Include dedicated IDE Apply/Undo after activation.       | [Hand and cursor modes](#6-hand-show-me-do-it-and-catch-me), [source editing](#dedicated-source-editing)                                                            |
+| Browser and IDE companions      | Live installation/pairing, normal/private/refused states, navigation/profile changes, source attribution and actual JetBrains/Xcode editing. Browser/native peer and SDK fixtures are source/build evidence. | [Companion checks](#companion-browser-and-additional-media-checks), [JetBrains](#automatic-jetbrains-and-finder-acceptance), [Safari](#safari-installed-acceptance) |
+| Remaining basic media           | Spotify, Apple Music and supported browser media; pins/artwork, source ambiguity, revoked access and attribution. VLC's live pass covers its tested controls only.                                           | [Media scope](#media-acceptance-scope), [Music](#7-music-pins-and-artwork)                                                                                          |
+| Live Handoff                    | Timeline/redaction/preview, approved sharing and pickup in a controlled test account. Use an explicitly approved test recipient.                                                                             | [Handoff](#8-handoff)                                                                                                                                               |
+| Hardware and release acceptance | Real pen/pressure, mixed-scale/multiple displays, observation in recording/sharing software, an Intel installed run, customer download/install/update and Apple provisioning/signing.                        | [Finish](#9-finish-your-acceptance-pass), [multiple windows](#multi-window-and-background-music-acceptance)                                                         |
+
+**What needs your hands:** the control tool could not reliably drag Neb's full-screen overlay,
+so draw one loop around “Two plus two equals four.” in the disposable TextEdit file. Say a short
+test question into the real microphone, physically press the shortcuts, and move the mouse/press
+Escape during a guarded test. Enter OS/account passwords or verification codes yourself. Real
+pen/multiple-display/recording observations need the relevant hardware or viewing setup.
+
+**What the agent can continue:** prepare disposable fixtures, drive reachable UI controls,
+inspect the resulting cards/transcripts/images and saved state, test supported app/media
+controls, run refusals and automated checks, diagnose failures and record evidence. Browser/IDE
+cases can be assisted once the test extensions and permissions are available. A whole feature
+does not have to be tested unaided just because one physical input is needed.
+
+At this checkpoint the owner chose to continue independent checks. Screen Coach, visible
+overlays and click/type were restored off; Freehand and the original privacy choices were
+restored. Enable only the settings needed for the next agreed disposable test, then restore
+them afterward. Apple signing/extension provisioning are separate owner release work.
+
 Begin at [1. Open the correct app](#1-open-the-correct-app), not with the optional adapter cases
 that appear next in this document. First confirm sign-in and a stable notebook/desk; then restart
 persistence; then physical shortcuts; then enable Screen Coach and test each permission/feature.

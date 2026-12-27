@@ -1,5 +1,23 @@
 # Mac automated verification
 
+## CI compiler compatibility follow-up (2026-12-27)
+
+On `f9b928d`, hosted TypeScript/build, Python, E2E and secret checks passed. Windows failed
+strict Clippy because its Rust 1.101 toolchain rejected `bool::then` around two floating-point
+divisions in `cursor/predict.rs`. The correction uses an explicit `if` and keeps the existing
+small-vector guard before either division. No lint suppression, CI weakening or privacy change
+was introduced.
+
+After that correction, local `cargo test --locked` again passed **855 app + 25 helper tests**
+(two opt-in cases remain ignored), `cargo clippy --locked --all-targets -- -D warnings` passed,
+and Rustfmt passed. Evidence: `/tmp/neb-ci-clippy-followup-{tests,clippy,fmt}.log`.
+Those local checks are separate from the hosted Windows/Mac result for the corrected commit;
+use [the current PR checks](https://github.com/farazkabbo/mew/pull/40/checks) for that status.
+
+The [current manual checkpoint](../desktop/MAC_TESTING.md#current-checkpoint--2026-12-27)
+now groups confirmed live passes, each remaining feature family, the required physical inputs
+and the work an agent can assist with. The detailed acceptance cases remain below that summary.
+
 ## PDF, voice and companion follow-up (2026-12-27)
 
 The follow-up started at `9510e7d`. Production changes are limited to PDF Storage error
