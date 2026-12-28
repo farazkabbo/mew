@@ -28,6 +28,9 @@ contracts. Mixed or unproved captured sources retain generic attribution.
 The [automated verification report](docs/MAC_AUTOMATED_VERIFICATION.md) maps features to
 unit, API/database, Chromium/WebKit and isolated native-window tests, with exact evidence and
 limits. The [native automation guide](desktop/e2e/README.md) explains the private debug profile.
+Mac Settings now aligns checkbox labels and stacks text fields beneath their labels; the island
+tour and keyboard-selection help use the Mac controls. The verification report records the
+layout and shortcut regressions. Privacy defaults and permission checks are unchanged.
 The [installed-app sessions](docs/MAC_INSTALLED_TEST_SESSION.md) record real sign-in,
 notebook persistence, PDF/course/lesson/quiz checks, uncached PDF session recovery and actual
 VLC controls, device listing and native account reconnection with local pages retained.

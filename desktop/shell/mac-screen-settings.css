@@ -29,8 +29,27 @@ section {
   padding-top: 12px;
 }
 label {
-  display: block;
+  display: grid;
+  gap: 8px;
   margin: 14px 0;
+  line-height: 1.5;
+}
+label:has(> input[type="checkbox"]) {
+  grid-template-columns: 1em minmax(0, 1fr);
+  align-items: start;
+}
+label > input[type="checkbox"] {
+  font: inherit;
+  width: 1em;
+  height: 1em;
+  margin: 0.25em 0 0;
+}
+label > select,
+label > textarea,
+label > input[type="text"] {
+  font: inherit;
+  width: 100%;
+  min-width: 0;
 }
 fieldset {
   border: 0;

@@ -58,6 +58,8 @@ export type TourStep = {
 };
 
 const USES_A_QUESTION = "A real question uses one of your free ones. To keep it, skip this step.";
+const ISLAND_DESCRIPTION =
+  "the black bar at the top of your screen is the island, over any app. Draw round something with Select and press the mic to ask. Pick how much I give away: Quiet, Hint, Coach, or Answer for the full working with why. Press the eye and I watch while you work, and speak up when something slips.";
 
 /**
  * Five steps (the meeting of 2026-11-14): a notebook, then the three things that matter most:
@@ -77,7 +79,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     id: "island",
     title: "Meet the island",
-    body: "Tap Ctrl + Alt twice, quickly: the black bar at the top of your screen is the island, over any app. Draw round something with Select and press the mic to ask. Pick how much I give away: Quiet, Hint, Coach, or Answer for the full working with why. Press the eye and I watch while you work, and speak up when something slips.",
+    body: `Tap Ctrl + Alt twice, quickly: ${ISLAND_DESCRIPTION}`,
     done: { by: "next", after: "coach-on" },
     note: "The island needs Screen Coach on. Nothing there? Click another window, then tap twice again.",
     screenCoachOnly: true,
@@ -118,8 +120,20 @@ export const TOUR_STEPS: readonly TourStep[] = [
 ];
 
 /** Choose the asking step based on whether the installed app exposes Screen Coach. */
-export function stepsFor(hasScreenCoach: boolean): readonly TourStep[] {
-  return TOUR_STEPS.filter((step) => (hasScreenCoach ? !step.notebookOnly : !step.screenCoachOnly));
+export function stepsFor(hasScreenCoach: boolean, mac = false): readonly TourStep[] {
+  const steps = TOUR_STEPS.filter((step) =>
+    hasScreenCoach ? !step.notebookOnly : !step.screenCoachOnly,
+  );
+  if (!mac) return steps;
+  return steps.map((step) =>
+    step.id === "island"
+      ? {
+          ...step,
+          body: `Press Control + Shift + I: ${ISLAND_DESCRIPTION}`,
+          note: "The island needs Screen Coach on. If the shortcut is unavailable, open Settings → Helpers and choose Show or hide Neb tools.",
+        }
+      : step,
+  );
 }
 
 /** Where the student is, from the address the app keeps in step with the screen (U29). */

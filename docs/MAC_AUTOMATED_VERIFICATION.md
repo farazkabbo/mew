@@ -1,5 +1,55 @@
 # Mac automated verification
 
+## Settings layout and Mac shortcut help (2026-12-28 UTC)
+
+The approved UI corrections align checkbox controls with their first text line, keep wrapped
+labels in the text column, and place textareas/selects/text fields below their labels. The Mac
+island tour now teaches **Control + Shift + I** and its Settings → Helpers fallback. Keyboard
+selection teaches **Select with keyboard** in Neb's menu-bar menu, which completes the existing
+selection without clearing it. Windows keeps its Ctrl+Alt instructions.
+
+The native layout regression failed before the CSS correction and passed afterward. It
+measures five local pages at 1040 × 780 and 640 × 520 with checked and unchecked controls:
+**20 combinations, 92 checkbox measurements, zero final layout violations**. All **11 native
+UI tests passed**, including the unchanged-preferences assertion and the existing controller
+reload/capability checks. Evidence: `/tmp/neb-ui-layout-{red,green}-native.log` and the screenshots
+and measurements in `desktop/test-results/native/settings-layout/`.
+
+The focused Playwright regressions passed **three cases**: Mac island-tour help and Mac/Windows
+keyboard-selection completion text for both text-block and box marking. Both Mac help checks
+failed against the preceding copy. The local test server uses `http://localhost:3131`; an early
+attempt using a different development origin failed before the tour rendered. The corrected
+origin reproduced the intended regression without relaxing the app's origin policy. Evidence:
+`/tmp/neb-ui-tour-red-e2e.log` and `/tmp/neb-ui-shortcuts-{red,green}-e2e.log`.
+
+Fresh complete checks for these corrections:
+
+| Check                  | Result                                                                                                                | Local evidence                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Workspace tests        | **2,147 JS/TS/Node + 450 Python passed**, including 184 database cases                                                | `/tmp/neb-ui-full-workspace-tests.log`                       |
+| Chromium E2E           | **142 passed across 31 files**, zero failures/skips; independently reconciled against discovery and all JUnit outputs | `/tmp/neb-ui-full-chromium-e2e.log`                          |
+| Focused WebKit         | **Three shortcut regressions passed**                                                                                 | `/tmp/neb-ui-shortcuts-webkit.log`                           |
+| Rust                   | **855 app + 25 helper passed**; two existing opt-in tests ignored by default                                          | `/tmp/neb-ui-rust-quiet.log`                                 |
+| Code gates             | Workspace lint/types, Ruff/Mypy, Prettier, strict all-target Clippy, Rustfmt and shipping secret scan passed          | `/tmp/neb-ui-{lint,types,format,clippy,rustfmt,secrets}.log` |
+| Frontend release build | Passed                                                                                                                | `/tmp/neb-ui-production-build.log`                           |
+
+The local optimized `.app` build also passed (`/tmp/neb-ui-mac-app-build.log`). Its ad-hoc
+development signature was refreshed with the existing entitlements after bundling, then
+`codesign --verify --deep --strict` passed (`/tmp/neb-ui-local-signature.log`). This is local
+artifact verification, not Apple publisher signing, notarization or companion trust approval.
+
+This local Mac Chromium run includes two visual cases skipped on Linux CI. The first Rust run,
+concurrent with workspace and browser tests, exceeded the existing prediction timing budget
+(9.506 ms versus 5 ms in a debug build). It remains recorded as failed in
+`/tmp/neb-ui-rust-tests.log`. The subsequent full quiet run, using `--test-threads=1`, passed the
+same timing assertion and budget; no source, timeout or acceptance limit was changed.
+
+Review scope is the Settings CSS, platform-aware tour/drawing copy and regression harness.
+No new IPC, provider request, capture/control authority, saved consent, privacy policy or
+permission change is introduced. Installed physical tests and Apple signing remain owner work.
+Hosted results apply only to their displayed commit at
+[PR #40 checks](https://github.com/farazkabbo/mew/pull/40/checks).
+
 ## Native UI document-readiness regression (2026-12-28 UTC)
 
 Run `52227961018` on `2fc0550` passed TypeScript/build/audit, Python/audit, Chromium E2E

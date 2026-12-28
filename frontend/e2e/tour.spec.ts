@@ -161,6 +161,34 @@ test("in the Windows app the tour shows the island, its modes and Watch instead"
   await quizThenReview(page);
 });
 
+test("the Mac island tour teaches the registered Mac shortcut and recovery action", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {},
+      __TAURI__: {
+        core: {
+          invoke: (command: string) =>
+            Promise.resolve(command === "screen_coach_onboarding" ? false : null),
+        },
+      },
+    });
+    localStorage.setItem(
+      "neb.tour",
+      JSON.stringify({ stepId: "island", nodeId: null, pageId: null }),
+    );
+  });
+  await page.goto("/desk");
+  await onStep(page, "island");
+  await expect(guide(page)).toContainText("Control + Shift + I");
+  await expect(guide(page)).not.toContainText("Ctrl + Alt");
+  await expect(guide(page)).not.toContainText("tap twice again");
+  await expect(guide(page)).toContainText("Show or hide Neb tools");
+  await expect(guide(page)).toContainText("Quiet, Hint, Coach, or Answer");
+});
+
 test("an installed app without Screen Coach resumes on the notebook ask step", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, {

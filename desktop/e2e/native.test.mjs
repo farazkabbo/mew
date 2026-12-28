@@ -10,6 +10,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 
+import { verifySettingsLayout } from "./settings-layout.mjs";
+
 const binary = fileURLToPath(new URL("../src-tauri/target/debug/neb-native-e2e", import.meta.url));
 const CONTROL = "native-e2e-control";
 const SETTINGS = "mac-screen-settings";
@@ -210,6 +212,15 @@ test("actual isolated Mac windows and Rust IPC", { timeout: 120_000 }, async (t)
         assert.equal(status.config.privacy.letNebClick, false);
         assert.equal(status.accountConnected, null);
         await browser.$("#fields").waitForEnabled();
+      },
+    );
+    await t.test(
+      "native Settings aligns multiline checkbox labels and stacks its fields",
+      async () => {
+        await browser.switchToWindow(SETTINGS);
+        const before = await invoke(browser, "mac_settings_status");
+        await verifySettingsLayout(browser, artifacts);
+        assert.deepEqual((await invoke(browser, "mac_settings_status")).config, before.config);
       },
     );
     await t.test("controller reload settles before its IPC is used", async () => {

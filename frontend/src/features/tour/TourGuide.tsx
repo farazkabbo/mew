@@ -60,6 +60,7 @@ export function TourGuide() {
   );
   const stepId = useTour((s) => s.stepId);
   const hasScreenCoach = useScreenCoachAvailability(stepId !== null);
+  const mac = useMacKeyboard();
   const alternateStep =
     stepId === "island" && hasScreenCoach === false
       ? "ask"
@@ -73,7 +74,7 @@ export function TourGuide() {
   }, [mounted, stepId, alternateStep]);
 
   if (!mounted || !stepId || hasScreenCoach === undefined) return null;
-  const steps = stepsFor(hasScreenCoach);
+  const steps = stepsFor(hasScreenCoach, mac);
   const index = steps.findIndex((s) => s.id === stepId);
   const step = steps[index];
   if (!step) return null;

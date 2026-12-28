@@ -27,6 +27,14 @@ the acceptance inventory, not a record that every case passed. Actual observatio
 [installed-app sessions](../docs/MAC_INSTALLED_TEST_SESSION.md); test counts, commands and
 limits are in the [automated ledger](../docs/MAC_AUTOMATED_VERIFICATION.md).
 
+The approved Settings layout and shortcut-copy corrections have regression coverage. The
+isolated native suite checks five pages at both supported widths with checked/unchecked
+controls and unchanged saved preferences. In the Mac tour, **Control + Shift + I** opens the
+island; **Settings → Helpers → Show or hide Neb tools** is the fallback. To finish a keyboard
+selection, choose **Select with keyboard** again from Neb's menu-bar menu, then type the
+question. Closing the island is not that completion action. These checks do not complete the
+physical cases below or change privacy permissions.
+
 Confirmed in the normal signed-in Mac app:
 
 - [x] Browser sign-in, desk and notebook/chapter/page navigation.

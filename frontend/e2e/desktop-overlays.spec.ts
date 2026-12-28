@@ -662,6 +662,49 @@ test("the ink overlay draws an explanation a step at a time, keeping the earlier
   expect(shell.violations).toEqual([]);
 });
 
+for (const platform of ["macos", "windows"] as const) {
+  test(`${platform} keyboard selection gives the supported completion instruction`, async ({
+    page,
+  }) => {
+    if (platform === "macos") {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "__NEB_MAC_HOST__", { value: true });
+        Object.defineProperty(window, "__NEB_MAC_DRAW_HOST__", { value: true });
+      });
+    }
+    const shell = await openShellPage(page, "draw-overlay.html", {}, platform);
+    await shell.dispatch("mew:draw-show", {
+      mode: "keyboard",
+      drawing: true,
+      blocks: [[20, 20, 100, 32]],
+      pointer: [40, 40],
+    });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Space");
+    const hint = page.locator("#draw-hint");
+    const checkHint = async () => {
+      if (platform === "macos") {
+        await expect(hint).toContainText("Select with keyboard");
+        await expect(hint).toContainText("menu");
+        await expect(hint).not.toContainText("Ctrl+Alt");
+      } else {
+        await expect(hint).toContainText(/double-tap Ctrl\+Alt/i);
+      }
+    };
+    await checkHint();
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Enter");
+    await checkHint();
+    const marks = (await shell.calls()).filter((call) => call.cmd === "screen_draw_mark");
+    expect(marks).toHaveLength(2);
+    expect(
+      (marks[0]?.args as { stroke: { points: number[][] } }).stroke.points[0]?.slice(0, 2),
+    ).toEqual([20, 20]);
+    expect(shell.violations).toEqual([]);
+  });
+}
+
 test("the pointer shows its look", async ({ page }) => {
   const shell = await openShellPage(page, "pointer.html");
   const pointer = page.locator("#pointer");

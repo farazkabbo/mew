@@ -24,8 +24,15 @@ reconciliation after real settings normalization/persistence/generation changes.
 The controller waits for its actual loaded document before probing the IPC bridge. The embedded
 driver exposes window handles before the first navigation commits, and its ordinary script
 result is stored in that document; an early navigation can discard the result. A real-window
-regression exercises 20 controller reload/IPC cycles. The suite now reports ten Node tests.
+regression exercises 20 controller reload/IPC cycles. The suite now reports eleven Node tests.
 Readiness checks and capability assertions remain required; no script timeout is increased.
+
+The form-layout regression measures all five local Settings pages at 1040 × 780 and
+640 × 520, with checked and unchecked controls: 20 combinations and 92 checkbox measurements.
+It checks first-line alignment, wrapped-label indentation, fields below their labels and
+horizontal overflow. Checkbox states change only in the isolated document; no change event
+or Save action is sent, and the test asserts that native preferences remain identical.
+Screenshots and measurements are retained under `desktop/test-results/native/settings-layout/`.
 
 Only the test child processes are stopped. The private profiles are deleted and synthetic app
 logs and a real Settings screenshot retained in `desktop/test-results/native/`. Normal builds and capabilities remain separate.

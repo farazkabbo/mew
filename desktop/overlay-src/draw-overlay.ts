@@ -79,6 +79,9 @@ let notes: Pt[][] = [];
 // Set by the bundled Mac host before any page script; Windows keeps native mouse polling.
 const localMouse =
   (window as Window & { __NEB_MAC_DRAW_HOST__?: boolean }).__NEB_MAC_DRAW_HOST__ === true;
+const keyboardFinishHint = localMouse
+  ? "choose Select with keyboard again from Neb's menu-bar menu, then type your question."
+  : "double-tap Ctrl+Alt to stop drawing and ask.";
 /** Where the island is on this page (left, top, right, bottom), while it shows. */
 let island: unknown = null;
 /**
@@ -175,7 +178,7 @@ window.addEventListener("keydown", (event) => {
     const block = blocks[highlighted];
     if (block) {
       markRect(block);
-      announce("Marked. Tab to another, or double-tap Ctrl+Alt to stop drawing and ask.");
+      announce(`Marked. Tab to another, or ${keyboardFinishHint}`);
     }
   } else if (event.shiftKey && event.key.startsWith("Arrow")) {
     event.preventDefault();
@@ -194,7 +197,7 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     markRect(keyBox);
     keyBox = null;
-    announce("Marked. Double-tap Ctrl+Alt to stop drawing and ask.");
+    announce(`Marked. You can ${keyboardFinishHint}`);
   }
   paint();
 });

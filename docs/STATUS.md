@@ -20,6 +20,11 @@ export, its three pillars, multiplayer milestones, offline promises and pricing 
 Flags default off and do not complete unfinished workflows. Current Mac keys are
 **Control + Shift + N** (notebook), **Control + Shift + I** (island), and hold
 **Control + Shift + Space** (voice). The Hub now shows platform-appropriate voice help.
+The Mac island tour also teaches Control + Shift + I and the Settings → Helpers fallback.
+Keyboard selection finishes through **Select with keyboard** in Neb's menu-bar menu; toggling
+the island is a different action. Local Settings aligns multiline checkbox labels and stacks
+text fields/selectors below their labels. These UI corrections leave privacy policy, saved
+preferences, native shortcut registration and Windows controls unchanged.
 
 Use [known issues](KNOWN_ISSUES.md), [automated evidence](MAC_AUTOMATED_VERIFICATION.md) and
 [the manual checklist](../desktop/MAC_TESTING.md#1-open-the-correct-app) for verification.
