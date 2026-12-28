@@ -30,8 +30,10 @@ unit, API/database, Chromium/WebKit and isolated native-window tests, with exact
 limits. The [native automation guide](desktop/e2e/README.md) explains the private debug profile.
 The [installed-app sessions](docs/MAC_INSTALLED_TEST_SESSION.md) record real sign-in,
 notebook persistence, PDF/course/lesson/quiz checks, uncached PDF session recovery and actual
-VLC controls. External capture/typing, spoken microphone input and live companion activation
-remain explicitly pending; passing their isolated fixtures does not complete those cases.
+VLC controls, device listing and native account reconnection with local pages retained.
+External capture/typing and spoken microphone input remain pending physical checks. The local
+ad-hoc release app/helper require publisher signing before companion relay pairing can succeed;
+passing isolated fixtures does not complete installed acceptance.
 Local builds/tests are separate from owner Apple signing, extension activation and distribution.
 
 Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).

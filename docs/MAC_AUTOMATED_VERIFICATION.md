@@ -1,5 +1,39 @@
 # Mac automated verification
 
+## Device management and Mac CI correction (2026-12-28 UTC)
+
+The continuation from `f6894d7` fixes the live device-list refusal without changing database
+grants/RLS or privacy policy. Owner operations retain the verified JWT and request only granted
+columns; account deletion uses the separate explicitly owner-filtered service registry.
+[The live session](MAC_INSTALLED_TEST_SESSION.md#resumed-live-checks--2026-12-28-utc) records
+the actual device-list and native reconnection passes, temporary setup and exact physical limits.
+
+| Check                | Result                                                                                                                                   | Evidence                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Workspace tests      | **2,147 JS/TS/Node passed**, with workspace tasks run serially; includes 184 database cases and nine device-token/RLS cases              | `/tmp/neb-live-device-serial-tests.log`           |
+| Final Python suite   | **450 passed**; 34 device cases cover owner grants, mismatched callers, missing sessions, webhook revocation and internal-secret refusal | `/tmp/neb-device-final-backend.log`               |
+| Lint and types       | Full workspace lint/type checks, Ruff formatting and Mypy passed                                                                         | `/tmp/neb-final-{lint,types}.log`                 |
+| Rust                 | **855 app + 25 helper passed**, two opt-in ignored; strict all-target Clippy and Rustfmt passed                                          | `/tmp/neb-ci-module-order-{tests,clippy,fmt}.log` |
+| Shipping secret scan | Passed                                                                                                                                   | `/tmp/neb-final-secrets.log`                      |
+
+The first concurrent workspace attempt timed out in an existing `xcrun` Swift fixture and
+cancelled sibling tasks; the unchanged suite passed with `--workspace-concurrency=1`. A
+restricted-shell Python attempt could not bind the sandbox test's local Unix socket; the
+complete suite above passed with the required local-process permission. No test was skipped,
+assertion weakened or timeout increased to obtain these results.
+
+Hosted run `52183432834` on `f6894d7` passed TypeScript/build, Python, E2E, secrets and Windows.
+Both Mac jobs then rejected production declarations placed after a Rust test module. Moving
+that unchanged module below the production items fixes `items_after_test_module`; no runtime
+logic or lint policy changed. The final branch must pass all seven jobs, including both Mac
+architectures and isolated native UI, in [the latest PR checks](https://github.com/farazkabbo/mew/pull/40/checks).
+Remote results apply only to their displayed commit, not to an unpushed local edit.
+
+The preceding Playwright, native-window and companion SDK results below retain their stated
+scope. Source-only tests do not substitute for a physical drag, spoken microphone input or a
+publisher-signed installed relay. The actual local release app/helper are ad-hoc signed; their
+release peer-authentication policy requires Apple signing before successful companion pairing.
+
 ## CI compiler compatibility follow-up (2026-12-27)
 
 On `f9b928d`, hosted TypeScript/build, Python, E2E and secret checks passed. Windows failed
@@ -14,7 +48,7 @@ and Rustfmt passed. Evidence: `/tmp/neb-ci-clippy-followup-{tests,clippy,fmt}.lo
 Those local checks are separate from the hosted Windows/Mac result for the corrected commit;
 use [the current PR checks](https://github.com/farazkabbo/mew/pull/40/checks) for that status.
 
-The [current manual checkpoint](../desktop/MAC_TESTING.md#current-checkpoint--2026-12-27)
+The [current manual checkpoint](../desktop/MAC_TESTING.md#current-checkpoint--2026-12-28)
 now groups confirmed live passes, each remaining feature family, the required physical inputs
 and the work an agent can assist with. The detailed acceptance cases remain below that summary.
 

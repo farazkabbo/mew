@@ -854,6 +854,56 @@ pub fn require_editor_sender(socket: &UnixStream, xcode: bool) -> io::Result<()>
     authenticate_editor_sender(socket, xcode).map(|_| ())
 }
 
+/// Native application approvals have no development/unsigned exception and no relay authority.
+/// Paths and launch identities stay in native code, never the settings IPC view.
+#[derive(Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct NativePeer {
+    process: Process,
+    identifier: String,
+    publisher: String,
+    code_hash: String,
+}
+#[allow(dead_code)]
+impl NativePeer {
+    pub fn identifier(&self) -> &str {
+        &self.identifier
+    }
+    pub fn publisher(&self) -> &str {
+        &self.publisher
+    }
+    pub fn code_hash(&self) -> &str {
+        &self.code_hash
+    }
+    pub fn executable(&self) -> &std::path::Path {
+        &self.process.path
+    }
+}
+/// AppKit bundle identity and launch date are independent inputs, not derived from the signature.
+#[allow(dead_code)]
+pub fn native_peer(pid: i32, bundle: &str, launch_bits: u64) -> io::Result<NativePeer> {
+    let observed = process(pid)?;
+    let reference = f64::from_bits(launch_bits);
+    let unix_ms = (reference + 978_307_200.0) * 1000.0;
+    if !reference.is_finite()
+        || unix_ms <= 0.0
+        || unix_ms >= u64::MAX as f64
+        || !safari_launch_matches(observed.start, unix_ms.round() as u64)
+    {
+        return Err(denied());
+    }
+    let signed = signature(pid, true)?;
+    if signed.identifier != bundle || process(pid)? != observed {
+        return Err(denied());
+    }
+    Ok(NativePeer {
+        process: observed,
+        identifier: signed.identifier,
+        publisher: signed.signer.ok_or_else(denied)?,
+        code_hash: signed.code_hash.ok_or_else(denied)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -993,54 +1043,4 @@ mod tests {
             assert!(!browser_identifier(id));
         }
     }
-}
-
-/// Native application approvals have no development/unsigned exception and no relay authority.
-/// Paths and launch identities stay in native code, never the settings IPC view.
-#[derive(Clone, PartialEq, Eq)]
-#[allow(dead_code)]
-pub struct NativePeer {
-    process: Process,
-    identifier: String,
-    publisher: String,
-    code_hash: String,
-}
-#[allow(dead_code)]
-impl NativePeer {
-    pub fn identifier(&self) -> &str {
-        &self.identifier
-    }
-    pub fn publisher(&self) -> &str {
-        &self.publisher
-    }
-    pub fn code_hash(&self) -> &str {
-        &self.code_hash
-    }
-    pub fn executable(&self) -> &std::path::Path {
-        &self.process.path
-    }
-}
-/// AppKit bundle identity and launch date are independent inputs, not derived from the signature.
-#[allow(dead_code)]
-pub fn native_peer(pid: i32, bundle: &str, launch_bits: u64) -> io::Result<NativePeer> {
-    let observed = process(pid)?;
-    let reference = f64::from_bits(launch_bits);
-    let unix_ms = (reference + 978_307_200.0) * 1000.0;
-    if !reference.is_finite()
-        || unix_ms <= 0.0
-        || unix_ms >= u64::MAX as f64
-        || !safari_launch_matches(observed.start, unix_ms.round() as u64)
-    {
-        return Err(denied());
-    }
-    let signed = signature(pid, true)?;
-    if signed.identifier != bundle || process(pid)? != observed {
-        return Err(denied());
-    }
-    Ok(NativePeer {
-        process: observed,
-        identifier: signed.identifier,
-        publisher: signed.signer.ok_or_else(denied)?,
-        code_hash: signed.code_hash.ok_or_else(denied)?,
-    })
 }

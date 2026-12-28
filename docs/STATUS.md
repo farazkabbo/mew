@@ -27,7 +27,10 @@ The [installed-app sessions](MAC_INSTALLED_TEST_SESSION.md) record real-account 
 PDF/course/lesson/quiz and Settings passes. The 2026-12-27 follow-up verified uncached PDF
 downloads, same-session recovery from an injected refusal, and real VLC controls; PDF error
 classification and microphone cancellation/restart fixes have regression coverage. External
-capture/typing, spoken mic input and live companion activation remain pending. Page records/ink
+capture/typing and spoken mic input remain pending. The 2026-12-28 UTC continuation verified
+device listing and native reconnection with all local pages retained. It fixed device queries
+against the existing grants/RLS and the Mac CI test-module ordering. The actual ad-hoc release
+app/helper require owner signing before successful companion relay pairing. Page records/ink
 are local to each browser/webview; tree sync does not restore them across devices.
 Historical tables below are dated development records, not a second current-status checklist.
 

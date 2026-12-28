@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
+import httpx
+
 from ..supabase_rest import StoreError, SupabaseRest
 from .models import Device
 
@@ -168,30 +170,65 @@ class SupabaseDeviceRegistry(SupabaseRest):
             {"revoked_at": datetime.now(UTC)},
         )
 
+    def revoke_user(self, user: str) -> None:
+        """The verified account-deletion webhook, with no remaining owner session."""
+        self._patch(
+            "device_tokens",
+            {"user_id": f"eq.{user}", "revoked_at": "is.null", "select": "id"},
+            {"revoked_at": datetime.now(UTC)},
+        )
+
 
 class SupabaseOwnerDevices(SupabaseRest):
-    """The owner's side, with their Clerk token (RLS: own rows; only `revoked_at` writable)."""
+    """A verified caller's user-token store. RLS scopes rows; private columns stay unreadable."""
 
     _SELECT = "id,device_name,created_at,last_used_at,revoked_at"
 
+    def __init__(
+        self,
+        url: str,
+        *,
+        api_key: str,
+        user_token: str | None,
+        owner_id: str,
+        client: httpx.Client | None = None,
+    ) -> None:
+        if not user_token or not owner_id:
+            raise PermissionError("Device management requires a verified owner session")
+        super().__init__(url, api_key=api_key, user_token=user_token, client=client)
+        self._owner_id = owner_id
+
+    def _require_owner(self, user: str) -> None:
+        if user != self._owner_id:
+            raise PermissionError("Device store belongs to another caller")
+
     def list_devices(self, user: str) -> list[Device]:
+        self._require_owner(user)
+        # user_id is deliberately not SELECT-granted. Its owner predicate is enforced by RLS,
+        # not an HTTP filter that would require exposing that private column.
         rows = self._get(
             "device_tokens",
-            {"user_id": f"eq.{user}", "select": self._SELECT, "order": "created_at.desc"},
+            {"select": self._SELECT, "order": "created_at.desc"},
         )
         return [Device.model_validate(row) for row in rows]
 
     def revoke(self, user: str, device_id: UUID) -> bool:
+        self._require_owner(user)
         rows = self._patch(
             "device_tokens",
-            {"user_id": f"eq.{user}", "id": f"eq.{device_id}", "revoked_at": "is.null"},
+            {
+                "id": f"eq.{device_id}",
+                "revoked_at": "is.null",
+                "select": self._SELECT,
+            },
             {"revoked_at": datetime.now(UTC)},
         )
         return bool(rows)
 
     def revoke_all(self, user: str) -> None:
+        self._require_owner(user)
         self._patch(
             "device_tokens",
-            {"user_id": f"eq.{user}", "revoked_at": "is.null"},
+            {"revoked_at": "is.null", "select": self._SELECT},
             {"revoked_at": datetime.now(UTC)},
         )

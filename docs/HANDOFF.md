@@ -8,8 +8,11 @@ owner finishes or asks to stop; that explicit request overrides the old stop-on-
 The [installed-app sessions](MAC_INSTALLED_TEST_SESSION.md) record real-account study tests,
 PDF/shortcut fixes, uncached PDF recovery, live VLC controls, local page-storage limits and
 restored temporary preferences. The 2026-12-27 follow-up adds bounded PDF session recovery and
-voice cancellation/restart regressions. External capture/typing, spoken mic input and live
-companion activation remain pending; reconnect native Screen Coach if Settings requests it.
+voice cancellation/restart regressions. The 2026-12-28 UTC continuation fixes device management,
+verifies the real device list and ordinary native reconnection with all 15 local pages retained,
+and restores temporary settings/Chrome registration. External capture/typing and spoken input
+still need physical acceptance. The actual ad-hoc release app/helper require owner signing
+before browser/IDE relay pairing can succeed; signature checks remain unchanged.
 
 Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
 The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing

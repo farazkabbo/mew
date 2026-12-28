@@ -42,6 +42,17 @@ beforeAll(async () => {
 });
 
 describe("device tokens", () => {
+  it("keeps ownership private even in a filter, so owner queries must use RLS", async () => {
+    await expect(
+      db.as(ALICE, () =>
+        db.query("select id, device_name from device_tokens where user_id = $1", [ALICE]),
+      ),
+    ).rejects.toThrow(/permission denied/);
+    await expect(db.as(ALICE, () => db.query("select user_id from device_tokens"))).rejects.toThrow(
+      /permission denied/,
+    );
+  });
+
   it("lets a user list their own devices, without the token hash", async () => {
     const rows = await db.as(ALICE, () =>
       db.query("select id, device_name, scopes, revoked_at from device_tokens"),
@@ -96,6 +107,9 @@ describe("device tokens", () => {
       db.as(BOB, () =>
         db.query("update device_tokens set scopes = array['screen'], device_name = 'x'"),
       ),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      db.as(ALICE, () => db.query("update device_tokens set user_id = $1", [BOB])),
     ).rejects.toThrow(/permission denied/);
   });
 

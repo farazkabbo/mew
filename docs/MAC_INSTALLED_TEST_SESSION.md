@@ -1,5 +1,51 @@
 # Installed Mac app test sessions
 
+## Resumed live checks — 2026-12-28 UTC
+
+Continued from `f6894d7` with the normal ARM64 release bundle and the owner's existing account.
+The owner approved AppleScript **only for app activation**, which made the real foreground
+TextEdit target reachable without changing Neb's focus or privacy checks. The app's native
+executable was unchanged; the local frontend/API included the device-management correction.
+
+| Area                 | Observed result                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Signed-in devices    | The embedded Settings page initially failed with an API 401. After the client fix and normal API restart, it displayed the real **This Mac** record and connection/last-use dates; `/v1/devices` returned 200. No existing device was revoked.                                                                                                                                                               |
+| Native reconnection  | Used the ordinary notebook Sign out → Continue with browser → approve the existing account flow. Native Start then reported **Screen Coach has a connected native account**. The original notebook remained; the disposable notebook retained two chapters and all 15 local pages. No credential was read or entered by the agent.                                                                           |
+| Island and selection | Opened the actual toolbar through Helpers, selected Rectangle, activated the approved TextEdit document and opened the drawing overlay. The tool's drag still produced no usable selection/card. Capture, redaction, screen answers and Neb typing are **not** recorded as passed. Restored Freehand.                                                                                                        |
+| Microphone           | The live toolbar switched its microphone on and off, a real `/api/stt/token` request returned 200, and the webview's microphone permission prompt appeared. The approved Allow action was attempted, but the control tool reported a window change/capture error. No committed transcript, spoken answer or microphone-quality pass is claimed.                                                              |
+| Browser registration | Chrome's local native host was installed through More and independently observed on disk. More reported zero connected/pending profiles. Removed that temporary registration through the UI and verified the manifest was gone. No browser extension/profile trust was created.                                                                                                                              |
+| Companion signing    | `codesign` reported `Signature=adhoc` and no Team ID for both the actual release app and its helper. The release peer verifier requires anchored signatures and a matching publisher; the ad-hoc exception is debug-only. This release artifact cannot complete browser/IDE relay authentication before signing. Safari was explicitly unconfigured. No check was relaxed to make pairing appear successful. |
+
+### Device-management fix and review
+
+The existing database deliberately does not grant the authenticated role SELECT on `user_id`
+or `token_hash`. Filtering on the former, or returning wildcard columns after revocation, is
+therefore refused even for the correct owner. User operations now select only permitted columns
+and use the verified owner's JWT with the existing RLS policies. The store rejects a missing
+session or a different caller before HTTP. There is **no migration, new grant or service-key
+fallback** for user operations.
+
+The account-deletion webhook uses the separate service registry and an explicit `user_id`
+predicate, since that deleted owner no longer has a session. Regression tests exercise the real
+route and preserve its internal-secret requirement. Database fixtures retain cross-owner,
+private-column, unauthorized update and unrevoking refusals. Focused code/security review
+followed both caller paths; no additional actionable finding remained in this diff.
+
+### Cleanup and next physical inputs
+
+Saved visible overlays, Screen Coach and click/type back to **off** through Settings; verified
+the persisted values independently. Focused-window scope, call/microphone pause, redaction,
+blocked apps and zero additional app approvals were preserved. CATCH ME and Handoff stayed off.
+The temporary host registration is removed, the selection tool is cleared and Freehand restored.
+Native account sign-in remains connected. The app and normal localhost servers remain running;
+system volume/mute were unchanged.
+
+The next physical step is one rectangle around **Two plus two equals four.** in the disposable
+TextEdit document. The resulting card unlocks the remaining typed screen/answer/save/control
+checks. A real spoken question, real global shortcuts/cancellation, pen/display/recording
+observations and signed installed companions remain acceptance work. The [current checkpoint](../desktop/MAC_TESTING.md#current-checkpoint--2026-12-28)
+keeps these distinct from automated coverage and the publisher-signing blocker.
+
 ## Follow-up — 2026-12-27
 
 Resumed from `9510e7d` using the same normal ARM64 Mac bundle and real signed-in account.

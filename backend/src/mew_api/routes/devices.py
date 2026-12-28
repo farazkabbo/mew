@@ -68,7 +68,7 @@ def _local_devices(request: Request) -> MemoryDeviceStore:
     return store
 
 
-def _registry(settings: Settings) -> DeviceRegistry:
+def _registry(settings: Settings) -> SupabaseDeviceRegistry:
     """The database side of device tokens; needs the secret key (there's no user session)."""
     if not settings.supabase_url or settings.supabase_secret_key is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Device sign-in isn't configured")
@@ -85,7 +85,10 @@ def _owner_devices(request: Request, caller: Caller, settings: Settings) -> Owne
     if not settings.supabase_url or not settings.supabase_publishable_key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Device sign-in isn't configured")
     return SupabaseOwnerDevices(
-        settings.supabase_url, api_key=settings.supabase_publishable_key, user_token=caller.token
+        settings.supabase_url,
+        api_key=settings.supabase_publishable_key,
+        user_token=caller.token,
+        owner_id=caller.user_id,
     )
 
 
@@ -275,12 +278,8 @@ def revoke_user_devices(body: UserCheck, request: Request, settings: SettingsDep
     signed in on is signed out at once."""
     _call(lambda: _local_devices(request).revoke_all(body.user_id))
     if settings.supabase_url and settings.supabase_secret_key is not None:
-        service = SupabaseOwnerDevices(
-            settings.supabase_url,
-            api_key=settings.supabase_secret_key.get_secret_value(),
-            user_token=None,
-        )
-        _call(lambda: service.revoke_all(body.user_id))
+        service = _registry(settings)
+        _call(lambda: service.revoke_user(body.user_id))
 
 
 @router.post("/revoke-self", status_code=status.HTTP_204_NO_CONTENT)

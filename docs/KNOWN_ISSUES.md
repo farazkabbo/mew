@@ -1,6 +1,6 @@
 # Known issues and verification limits
 
-## Current branch (reviewed 2026-12-27)
+## Current branch (reviewed 2026-12-28 UTC)
 
 See [current status](STATUS.md) and [the complete direction review](PRODUCT_DIRECTION_REVIEW.md).
 The main remaining product gaps are shared roadmap work, not unimplemented Mac ports:
@@ -43,10 +43,16 @@ Additional observed storage limits:
   disabled now passed live. Storage authentication/service failures are classified separately
   from missing files, and PDF reads can renew the original verified session once after 401.
   An injected InvalidJWT refusal recovered live; the historical 400's exact cause remains unknown.
-- The live native Settings view reported the separate Screen Coach account disconnected while
-  the webview's Clerk session was signed in. Verify/reconnect native Screen Coach before its
-  remaining cloud-action tests; the normal PDF/account paths already passed. One initial VLC
-  discovery timed out and recovered after reopening Music while the player was running.
+- Native Screen Coach reconnected through the ordinary notebook sign-out/browser sign-in flow;
+  native Start now reports connected and all 15 local test pages remained. The real device-list
+  refusal is fixed: owner requests respect the existing column grants and use JWT/RLS, while
+  account deletion uses the separate explicitly owner-filtered service registry. No migration
+  or expanded grant is required. One initial VLC discovery timed out and recovered after
+  reopening Music while the player was running.
+- The actual local release app and browser helper are ad-hoc signed with no Team ID. Release
+  relay authentication requires anchored signatures and a matching publisher; only debug builds
+  permit the documented ad-hoc development path. Successful installed browser/IDE pairing is
+  blocked on owner signing for this artifact, beyond source/SDK verification. Safari is unconfigured.
 
 ## Historical Windows snapshot (2026-12-05)
 
