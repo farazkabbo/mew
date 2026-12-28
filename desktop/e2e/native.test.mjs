@@ -44,6 +44,14 @@ async function freePort() {
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitForController(browser) {
+  // Handles exist before the first document commits. The driver's execute wrapper keeps its
+  // reply in that document, so an early navigation can discard it. Title reads use the native
+  // one-shot path; wait for our actual page before probing or invoking its IPC bridge.
+  await browser.waitUntil(async () => (await browser.getTitle()) === "Neb");
+  await browser.waitUntil(() => browser.execute(() => Boolean(window.__TAURI__?.core?.invoke)));
+}
+
 test("native automation refuses missing or unisolated profiles before window setup", async () => {
   const profile = await realpath(await mkdtemp(path.join(tmpdir(), "neb-native-e2e-")));
   const base = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG };
@@ -120,7 +128,7 @@ async function launch(profile, suffix) {
     });
     await browser.switchToWindow(CONTROL);
     try {
-      await browser.waitUntil(() => browser.execute(() => Boolean(window.__TAURI__?.core?.invoke)));
+      await waitForController(browser);
     } catch (error) {
       const state = await browser
         .execute(() => ({
@@ -204,6 +212,20 @@ test("actual isolated Mac windows and Rust IPC", { timeout: 120_000 }, async (t)
         await browser.$("#fields").waitForEnabled();
       },
     );
+    await t.test("controller reload settles before its IPC is used", async () => {
+      await browser.switchToWindow(CONTROL);
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await browser.execute(() => {
+          document.title = "Reloading native controller";
+        });
+        await browser.refresh();
+        await waitForController(browser);
+        assert.equal(await browser.getTitle(), "Neb");
+        const identity = await invoke(browser, "native_e2e_control", { action: "inspect" });
+        assert.equal(identity.profile, profile);
+        assert.equal(identity.accountServiceAbsent, true);
+      }
+    });
     await t.test(
       "real ACL refuses a different native webview loading the same Settings HTML",
       async () => {

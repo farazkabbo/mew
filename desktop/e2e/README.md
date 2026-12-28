@@ -21,6 +21,12 @@ in for capture authorization, live previews, permission prompts or third-party a
 Because no background services are installed, a feature-only runtime cut point omits service
 reconciliation after real settings normalization/persistence/generation changes.
 
+The controller waits for its actual loaded document before probing the IPC bridge. The embedded
+driver exposes window handles before the first navigation commits, and its ordinary script
+result is stored in that document; an early navigation can discard the result. A real-window
+regression exercises 20 controller reload/IPC cycles. The suite now reports ten Node tests.
+Readiness checks and capability assertions remain required; no script timeout is increased.
+
 Only the test child processes are stopped. The private profiles are deleted and synthetic app
 logs and a real Settings screenshot retained in `desktop/test-results/native/`. Normal builds and capabilities remain separate.
 The owner still verifies TCC prompts, live authentication/providers, real app selection/Undo,

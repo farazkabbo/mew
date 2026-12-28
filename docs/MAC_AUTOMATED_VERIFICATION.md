@@ -1,5 +1,26 @@
 # Mac automated verification
 
+## Native UI document-readiness regression (2026-12-28 UTC)
+
+Run `52227961018` on `2fc0550` passed TypeScript/build/audit, Python/audit, Chromium E2E
+and secrets, plus Windows. Its **137 Chromium cases across 31 files passed**. Intel passed
+Rust tests, strict Clippy and native bridge fixtures, then the isolated UI controller timed out
+before IPC startup. Apple Silicon's first attempt was cancelled before any step because GitHub
+reported arm64 runner capacity constraints. A cancelled allocation is not a code-test failure.
+
+Reproduced the same `execute/sync` timeout locally during real controller reloads. The driver
+reports window handles before the first document commits; its script wrapper stores a reply in
+that document, which navigation can discard. The test client now waits for the actual controller
+document through the native one-shot title command before probing/invoking IPC. A permanent
+real-window regression performs 20 reload/IPC cycles and checks the original private profile
+and absence of account services. It failed before the readiness fix and passed afterward.
+
+The complete local native UI suite then passed **ten tests**. Evidence:
+`/tmp/neb-native-controller-before.log`, `/tmp/neb-native-controller-after.log` and the final
+build/run at `/tmp/neb-controller-final-native-ui.log`. This changes the debug-only test client;
+production code, release capabilities, privacy policy and existing timeout values are unchanged.
+The latest hosted checks must still validate the delivered fix at [PR #40](https://github.com/farazkabbo/mew/pull/40/checks).
+
 ## Device management and Mac CI correction (2026-12-28 UTC)
 
 The continuation from `f6894d7` fixes the live device-list refusal without changing database
