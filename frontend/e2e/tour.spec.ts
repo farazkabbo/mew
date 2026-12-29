@@ -6,7 +6,7 @@ import { expect, type Page, test } from "./fixtures";
  * the thing.
  */
 
-const SHOTS = "../design/u/screenshots/tour";
+const SHOTS = "test-results/tour";
 
 test.beforeEach(({ page }) => {
   page.on("console", (message) => {
@@ -111,7 +111,8 @@ test("the tour is five steps over the real app: a notebook, asking, quizzes and 
 
   // A notebook without chapters opens on its first page: write, then hold Ctrl + Alt to ask.
   await onStep(page, "ask");
-  await expect(guide(page)).toContainText("Hold Ctrl + Alt");
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  await expect(guide(page)).toContainText(mac ? "Tap the neb dot" : "Hold Ctrl + Alt");
   await expect(guide(page)).toContainText("uses one of your free ones");
   await expect(page.getByTestId("tour-ring")).toBeVisible();
   await press(page, "Next");
@@ -158,6 +159,66 @@ test("in the Windows app the tour shows the island, its modes and Watch instead"
   await press(page, "Next");
 
   await quizThenReview(page);
+});
+
+test("the Mac island tour teaches the registered Mac shortcut and recovery action", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {},
+      __TAURI__: {
+        core: {
+          invoke: (command: string) =>
+            Promise.resolve(command === "screen_coach_onboarding" ? false : null),
+        },
+      },
+    });
+    localStorage.setItem(
+      "neb.tour",
+      JSON.stringify({ stepId: "island", nodeId: null, pageId: null }),
+    );
+  });
+  await page.goto("/desk");
+  await onStep(page, "island");
+  await expect(guide(page)).toContainText("Control + Shift + I");
+  await expect(guide(page)).not.toContainText("Ctrl + Alt");
+  await expect(guide(page)).not.toContainText("tap twice again");
+  await expect(guide(page)).toContainText("Show or hide Neb tools");
+  await expect(guide(page)).toContainText("Quiet, Hint, Coach, or Answer");
+});
+
+test("an installed app without Screen Coach resumes on the notebook ask step", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {},
+      __TAURI__: {
+        core: {
+          invoke: (command: string) =>
+            command === "screen_coach_onboarding"
+              ? Promise.reject("Command screen_coach_onboarding not allowed by ACL")
+              : Promise.resolve(null),
+        },
+      },
+    });
+    if (sessionStorage.getItem("tour-fixture-started")) return;
+    sessionStorage.setItem("tour-fixture-started", "1");
+    localStorage.setItem(
+      "neb.tour",
+      JSON.stringify({ stepId: "island", nodeId: null, pageId: null }),
+    );
+  });
+
+  await page.goto("/desk");
+  await onStep(page, "ask");
+  await expect(guide(page)).toContainText("Tap the neb dot");
+  await expect(guide(page).getByRole("button", { name: "Open its settings" })).toHaveCount(0);
+  await press(page, "Next");
+  await onStep(page, "quiz");
+
+  await page.goto("/guide");
+  await expect(page.getByTestId("guide")).toContainText("Turn a PDF into lessons and a quiz");
 });
 
 test("someone new is shown round once; the tour survives a reload and can be ended", async ({

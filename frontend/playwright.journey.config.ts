@@ -21,6 +21,7 @@ const internalSecret = randomBytes(24).toString("hex");
 
 export default defineConfig({
   testDir: "e2e-journey",
+  outputDir: "test-results/journey",
   workers: 1,
   retries: 0,
   timeout: 120_000,
@@ -42,7 +43,9 @@ export default defineConfig({
             APP_ENV: "development",
             ALLOWED_HOSTS: "127.0.0.1,localhost",
             GEMINI_API_KEY: "",
-            SUPABASE_URL: "",
+            CLERK_ISSUER: "",
+            NEXT_PUBLIC_SUPABASE_URL: "",
+            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
             SUPABASE_SECRET_KEY: "",
           },
           url: `http://127.0.0.1:${apiPort}/health`,
@@ -61,6 +64,7 @@ export default defineConfig({
             UPSTASH_REDIS_REST_URL: "",
             UPSTASH_REDIS_REST_TOKEN: "",
             NEXT_PUBLIC_SUPABASE_URL: "",
+            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
             SUPABASE_SECRET_KEY: "",
             NEB_FAKE_MODEL: "1",
             NEB_QUOTA: "on",

@@ -1,5 +1,22 @@
 # How neb is built
 
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
+
+Background feasibility record: [OS and privacy boundaries](MAC_FINAL_FEASIBILITY.md). The core handoff above records the latest app-control and source-editing changes.
+
+Current source update: [verified crop attribution](MAC_SOURCE_ATTRIBUTION.md). Display crops use exact ownership and pinned browser identities; mixed sources stay generic.
+
+Additional browser brands reuse exact paired transport; approved document apps reuse strict native controls; Cog, Swinsian and VOX reuse the bounded player worker. See [adapter architecture and review](MAC_ADAPTER_CLOSEOUT.md).
+
+The browser bridge selects one uniquely matching profile from a bounded stable connection set. Retained/display checks preserve the existing exact profile. Editor variants share the existing source ancestry contract; see [compatibility details](MAC_NATIVE_APPS.md).
+
+Mac native-app approvals live in `desktop/src-tauri/src/screen/mac/native_apps/`. Capture and input consume fresh signed grants through separate window/control proofs. See [native app architecture](MAC_NATIVE_APPS.md).
+
 A map for a developer joining the project: what each folder holds, how the pieces talk, and
 where everything runs. For setting up your machine, use [ONBOARDING.md](../ONBOARDING.md). For
 build status and past decisions, see [HANDOFF.md](HANDOFF.md).
@@ -8,14 +25,79 @@ The product is called **neb**. Its old name, **Mew**, is still all through the c
 package names (`@mew/…`) and the Python package `mew_api`. "Mew" is also the name of the gate
 model that decides when the tutor speaks.
 
+Notebook/chapter metadata travels through the tree-sync API. Page records and ink remain in
+the current browser/webview's per-account IndexedDB; they are not restored to another device
+by the tree API. Uploaded PDF originals, course material and learner progress have separate
+cloud stores. The [installed-app test record](MAC_INSTALLED_TEST_SESSION.md) distinguishes
+observed local persistence from verified account/RLS connectivity.
+
+## Dedicated Mac producers
+
+`source_access.rs` binds explicit signed read grants to one frontmost source window independently
+of capture classification. `source_write.rs` calls the existing authenticated Write route with
+`context: source_only` for new writing at an empty caret; shared validation forbids
+image/material/monitor input. Literal replacement is a separate local-only path that retains the
+raw supported whitespace and selected destination. `context: selected_source` is a separate strict
+request for a user-approved excerpt of at most 2,000 UTF-16 units. `source_consent.rs` and native
+`SourceConsent.m` retain the original source and collect the actual human decision in Neb's own
+Cancel-first preview. The shared provider redactor must accept the exact rendered request unchanged.
+Selected responses are buffered and validated before any replacement is offered.
+
+MarkEdit uses fixed embedded source-CAS scripts; Nova/MacVim use `ide_companion/rewrite.rs` and the
+authenticated bounded native relay. Source challenges run before dispatch and before the first
+HTTP body read. Bytes already accepted by the SDK cannot be recalled from buffers or a provider;
+source changes cancel subsequent work and prevent applying the result. Nova additionally matches
+an independently read canonical native AXDocument digest and requires workspace Apply confirmation.
+Its authority is document-bound trusted-producer evidence, not OS-attested XPC parentage. MacVim's
+default-off process-scoped automatic Apply uses cheap identity/changedtick checks while waiting.
+
+`app_command_policy.rs` enumerates fixed English producer menu routes. `app_commands.rs` retains
+actual original AX source/window objects before confirmation and revalidates the same source,
+command permit, runtime and deadline immediately before one AXPress/AXShowMenu. These commands
+have their own native confirmation and explicit local Do intent; a model action is insufficient.
+The Code Find widget has a distinct focused-query proof. Generic menu execution remains excluded.
+[The core handoff](MAC_CORE_COMPLETION.md) describes the complete paths and acceptance limits.
+
+`media_ipc.rs` implements private pinned mpv/IINA sockets; `media_local.rs` supplies kernel-attested
+loopback TCP for fixed Clementine protobuf and Roon MOO/WebSocket adapters. Native peer/code
+proof precedes credentials; two fresh matching snapshots and immediate identity rechecks precede
+one control. Roon owns one explicitly selected zone session. No media provider authorizes capture,
+source attribution or a general command proxy. [Contracts/setup](MAC_DEDICATED_INTEGRATIONS.md)
+and [final verification](MAC_DEDICATED_VERIFICATION.md) record the complete scope.
+
+## Mac capture source ownership
+
+The Windows and Mac shells share the notebook, backend and wire formats. Native files under
+`desktop/src-tauri/src/screen/mac/` establish which source a captured image may name. A matching
+app label alone never grants capture or editing permission.
+
+| File                                        | Responsibility                                                                                                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capture_session.rs`                        | Owns the original target, account/session checks, source snapshots and acquisition dates; repeats live privacy checks before later use.                                          |
+| `capture_provenance.rs`                     | Observes each actual approved window acquisition once, keeping only stable optional title/player evidence. Metadata failures do not mint authority.                              |
+| `browser_source.rs` / `browser_playback.rs` | Pin one browser document and read its permitted playback through that exact account/profile/process/window/tab/document identity. No discovery can replace a captured source.    |
+| `display_composite.rs`                      | Combines independently authorized windows on black and proves whether every pixel of a crop belongs to exactly one owner.                                                        |
+| `source_meta.rs`                            | Applies ownership, current authorization, sanitization, redaction and source-link preferences. Internal video classification stays separate from optional persisted links/times. |
+| `clip.rs` / `circle.rs` / `study.rs`        | Consume that source proof for the exact saved crop or whole-frame request. They refuse transport if the required permission/document proof fails.                                |
+| `screen/clip_preview.rs`                    | Shared Windows/Mac compare-and-take for the displayed preview nonce. Native revisions and renderer generations isolate asynchronous replacement and cancellation.                |
+
+The exact supported integrations and preserved boundaries are in
+[the final feasibility ledger](MAC_FINAL_FEASIBILITY.md).
+
 ## What neb is
+
+The current product and the future direction have different scopes. The shared study app and
+native desktop tools are implemented; team spaces/work cards, shared live sessions and a complete
+offline model/router system are not. Cached notebook data and native OCR do not make cloud tutor
+answers or speech work offline. See [the implementation audit](PRODUCT_DIRECTION_REVIEW.md)
+for the full three-pillar roadmap and the distinction between code, tests and installed acceptance.
 
 An AI tutor for students, in two parts:
 
 - **The notebook** (web app): the student writes by hand and talks. The tutor stays quiet until
   it's needed, then answers out loud and writes on the page in animated ink. It checks work,
   builds a course from the student's PDF, and tracks progress with spaced review.
-- **Screen Coach** (desktop app, Windows): the student holds two keys, circles anything on
+- **Screen Coach** (desktop app, Windows and macOS): the student uses the platform's voice shortcut, circles an eligible source on
   screen and asks. neb explains it, step by step, drawing on top of the screen. What's useful
   gets saved into the notebook.
 
@@ -56,7 +138,7 @@ An AI tutor for students, in two parts:
 - **Clerk** is identity. A user's id is the token's `sub` claim (`user_…`), and every table
   keys rows on it.
 - **The desktop app** signs in through the browser (PKCE and a `neb://` link), then holds an
-  opaque device token (`mewdt_…`). The token is stored in Windows Credential Manager and checked
+  opaque device token (`mewdt_…`). The token is stored in Windows Credential Manager or the Mac login Keychain and checked
   on every request. See [DESKTOP_API.md](DESKTOP_API.md).
 
 ## Folders
@@ -68,7 +150,7 @@ An AI tutor for students, in two parts:
 | [`backend/supabase/`](../backend/supabase)   | The database: Postgres migrations (in order, never edited once applied) and Vitest suites that attack the RLS policies.                                                       |
 | [`packages/shared/`](../packages/shared)     | `@mew/shared`: zod schemas, prompts and pure logic shared by the web app, the server and tests. Shared shapes go here, so the client and server agree.                        |
 | [`packages/ink/`](../packages/ink)           | `@mew/ink`: framework-free ink, covering line segmentation, undo, and the tutor's handwriting animation.                                                                      |
-| [`desktop/`](../desktop)                     | The Windows app: Tauri 2 (Rust) plus small web pages for its overlays. Screen Coach lives here. See [desktop/README.md](../desktop/README.md).                                |
+| [`desktop/`](../desktop)                     | One Windows/Mac Tauri 2 project: Rust, Mac Swift helpers and small overlay pages. Screen Coach lives here. See [desktop/README.md](../desktop/README.md).                     |
 | [`ml/`](../ml)                               | Training "Mew v2", a small gate model run in the browser, from labelled decisions. Optional, and has heavy dependencies.                                                      |
 | [`loadtest/`](../loadtest)                   | k6 load test for the question limits.                                                                                                                                         |
 | [`scripts/`](../scripts)                     | Repo tools: secret scan, design tokens and glyphs, staging helpers, the notify-email export.                                                                                  |
@@ -107,14 +189,15 @@ Tests sit next to the code (`*.test.ts`, Vitest). Browser tests are in `frontend
 
 ### Inside `desktop/`
 
-| Path                            | What's there                                                                                                                                  |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src-tauri/src/lib.rs`          | App start: the main window (it shows the web app), the tray, hotkeys, deep links and the updater.                                             |
-| `src-tauri/src/screen/`         | Screen Coach. Pure logic (geometry, protocol, marks, ink planning) builds on every OS; the parts that touch the screen are `#[cfg(windows)]`. |
-| `src-tauri/src/screen/win/`     | All Win32/WinRT calls: capture, OCR, input, credentials, HTTP, crypto, UI Automation. Each `unsafe` call is wrapped in a small function.      |
-| `src-tauri/src/screen/privacy/` | What's never captured or sent: password fields, private windows, blocklisted apps, redaction.                                                 |
-| `overlay-src/`                  | TypeScript for the overlay windows (ink, draw, pointer, notes panel), bundled into `shell/gen/`.                                              |
-| `shell/`                        | The overlays' HTML and CSS, plus the generated JS.                                                                                            |
+| Path                            | What's there                                                                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `src-tauri/src/lib.rs`          | App start: the main window (it shows the web app), the tray, hotkeys, deep links and the updater.                                        |
+| `src-tauri/src/screen/`         | Screen Coach. Shared logic (geometry, protocol, marks, ink planning) with OS-specific Windows and macOS adapters.                        |
+| `src-tauri/src/screen/win/`     | All Win32/WinRT calls: capture, OCR, input, credentials, HTTP, crypto, UI Automation. Each `unsafe` call is wrapped in a small function. |
+| `src-tauri/src/screen/mac/`     | Mac capture, privacy proofs, native windows, settings, app input, source/IDE companions, media and account integration.                  |
+| `src-tauri/src/screen/privacy/` | What's never captured or sent: password fields, private windows, blocklisted apps, redaction.                                            |
+| `overlay-src/`                  | TypeScript for the overlay windows (ink, draw, pointer, notes panel), bundled into `shell/gen/`.                                         |
+| `shell/`                        | The overlays' HTML and CSS, plus the generated JS.                                                                                       |
 
 ## Where it runs
 
@@ -166,14 +249,14 @@ in [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md).
 
 ## The docs
 
-| Doc                                                                                                                | Read it for                                          |
-| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| [BUILD_BRIEF.md](BUILD_BRIEF.md)                                                                                   | The original product brief                           |
-| [HANDOFF.md](HANDOFF.md)                                                                                           | Status, decisions, security invariants, recipes      |
-| [FEATURES.md](FEATURES.md), [USAGE.md](USAGE.md)                                                                   | What's built and how to use it                       |
-| [SCREEN_COACH.md](SCREEN_COACH.md) (+ S3, S3_2, NOTES_CHECK)                                                       | The desktop tutor                                    |
-| [NOTEBOOKS_K.md](NOTEBOOKS_K.md)                                                                                   | Notebook tree, PDFs, drawn explanations, handwriting |
-| [NEB_APP_UI.md](NEB_APP_UI.md)                                                                                     | The UI system ("the desk")                           |
-| [DESKTOP_API.md](DESKTOP_API.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)                                         | The desktop app's API contract, and releasing it     |
-| [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md), [LAUNCH_TESTING.md](LAUNCH_TESTING.md), [PREVIEW_SETUP.md](PREVIEW_SETUP.md) | Launch: limits, testing, the test copy               |
-| [MAC_APP.md](MAC_APP.md)                                                                                           | Plan for a macOS version of the desktop app          |
+| Doc                                                                                                                | Read it for                                              |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| [BUILD_BRIEF.md](BUILD_BRIEF.md)                                                                                   | The original product brief                               |
+| [HANDOFF.md](HANDOFF.md)                                                                                           | Status, decisions, security invariants, recipes          |
+| [FEATURES.md](FEATURES.md), [USAGE.md](USAGE.md)                                                                   | What's built and how to use it                           |
+| [SCREEN_COACH.md](SCREEN_COACH.md) (+ S3, S3_2, NOTES_CHECK)                                                       | The desktop tutor                                        |
+| [NOTEBOOKS_K.md](NOTEBOOKS_K.md)                                                                                   | Notebook tree, PDFs, drawn explanations, handwriting     |
+| [NEB_APP_UI.md](NEB_APP_UI.md)                                                                                     | The UI system ("the desk")                               |
+| [DESKTOP_API.md](DESKTOP_API.md), [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md)                                         | The desktop app's API contract, and releasing it         |
+| [LAUNCH_LIMITS.md](LAUNCH_LIMITS.md), [LAUNCH_TESTING.md](LAUNCH_TESTING.md), [PREVIEW_SETUP.md](PREVIEW_SETUP.md) | Launch: limits, testing, the test copy                   |
+| [MAC_APP.md](MAC_APP.md)                                                                                           | Current Mac architecture, setup and compatibility limits |

@@ -4,13 +4,18 @@ Neb (code name Mew) is a study app with two parts:
 
 - **The web app**: a handwriting notebook with a voice tutor, courses built from your PDFs, and
   spaced review.
-- **The desktop app** (Windows): the same web app in its own window, plus **Screen Coach**, a
+- **The desktop app** (Windows and Mac): the same web app in its own window, plus **Screen Coach**, a
   tutor that looks at your screen when you ask, talks back, draws on the screen, coaches you
   through tasks and quizzes you.
 
 Deeper docs: [HANDOFF.md](HANDOFF.md) (status, decisions, security rules),
 [SCREEN_COACH.md](SCREEN_COACH.md) (Screen Coach), [NOTEBOOKS_K.md](NOTEBOOKS_K.md) (notebooks),
 [../ONBOARDING.md](../ONBOARDING.md) (setting up a new machine).
+
+Current implementation versus the complete Notion direction: [product review](PRODUCT_DIRECTION_REVIEW.md).
+Team coordination, complete offline voice/search/answers and Team billing remain roadmap work.
+For owner testing on Mac, start with [Open the correct app](../desktop/MAC_TESTING.md#1-open-the-correct-app)
+and proceed one numbered checkpoint at a time; optional adapter setup is a later pass.
 
 ---
 
@@ -34,9 +39,15 @@ What the tutor does in the notebook:
 - Draws figures (triangles, molecules, force diagrams) on the page.
 - Opens PDFs inside the notebook ("Open in neb") and lets you circle text on them.
 
-### Desktop: Screen Coach (over any Windows app)
+### Desktop: Screen Coach
 
-The one gesture is **holding left Ctrl + left Alt** while you talk. Let go when you're done.
+On **Mac**, summon the notebook with **Control + Shift + N**, toggle the island with
+**Control + Shift + I**, and hold **Control + Shift + Space** to talk. Release to submit;
+Escape cancels. The neb dot asks in the notebook. Neb must be running. Grant OS permissions
+when the feature is tested, and use [the Mac catalogue](MAC_PARITY.md) for supported sources.
+
+The Windows controls in the table below use **left Ctrl + left Alt** while you talk. Let go
+when you're done. They are not the Mac key combinations.
 
 | Say (while holding Ctrl+Alt)                   | What happens                                                                                                                                                |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -97,15 +108,19 @@ by pasting them into Supabase → SQL Editor (skills first).
 
 ### Every time
 
-| What                          | Command                                            | Where                                           |
-| ----------------------------- | -------------------------------------------------- | ----------------------------------------------- |
-| Web app + API                 | `pnpm dev`                                         | http://localhost:3000 and http://127.0.0.1:8000 |
-| Check both are healthy        | `pnpm health` (in a second terminal)               |                                                 |
-| Desktop app (Neb for Windows) | `cd desktop && pnpm app` (with `pnpm dev` running) | its own window and a tray icon                  |
+| What                         | Command                                            | Where                                           |
+| ---------------------------- | -------------------------------------------------- | ----------------------------------------------- |
+| Web app + API                | `pnpm dev`                                         | http://localhost:3000 and http://127.0.0.1:8000 |
+| Check both are healthy       | `pnpm health` (in a second terminal)               |                                                 |
+| Desktop app (Windows or Mac) | `cd desktop && pnpm app` (with `pnpm dev` running) | Native notebook window and tray/menu-bar icon   |
 
 Restart the dev servers after editing `.env.local`.
 
 ### Turning on Screen Coach (once, in the desktop app)
+
+On Mac, follow [the numbered Mac checklist](../desktop/MAC_TESTING.md#1-open-the-correct-app):
+menu-bar icon → Settings… → Start, then consent and OS permissions as each feature is tested.
+The tray instructions below describe Windows.
 
 Sign in first: with Clerk configured, the app shows a login screen. **Continue with browser**
 opens the Neb website, where you sign in with your normal account and click **Continue**; the app

@@ -1,9 +1,21 @@
-# Handoff (Windows) — being built
+# Handoff — feature history and platform status
+
+Current Mac handoff: [core implementation, checks and acceptance](MAC_CORE_COMPLETION.md).
+The basic media release scope is **Spotify, Apple Music and supported browser media**. Existing
+optional adapters remain available. Source editing includes new writing, local literal replacement
+and an explicitly approved bounded rewrite; MacVim also has default-off automatic Apply.
+Use [setup and exact contracts](MAC_DEDICATED_INTEGRATIONS.md) for installation.
+Automated checks, installed-app acceptance and Apple publisher signing are separate.
 
 > Stop mid-task, say "hand this off to Rahbir", and your teammate picks up from that exact moment.
 > neb explains where you got to, out loud, with replays. No catch-up meeting.
 
-Status: built behind a flag (`HANDOFF_ENABLED=1` plus `HANDOFF_BETA_USERS`). Everything
+The Windows-specific implementation and acceptance notes below record the original November
+milestone. The Mac branch also implements guarded Handoff through `mac/handoff_runtime.rs` and
+CryptoKit; see [current parity](MAC_PARITY.md). Dedicated source/media integrations do not grant
+Handoff new capture or document-content access.
+
+Original milestone status: built behind a flag (`HANDOFF_ENABLED=1` plus `HANDOFF_BETA_USERS`). Everything
 user-facing says "being built". The owner's brief (2026-11-24) is the source; this file records
 what was built, the decisions, and the privacy story in plain words.
 

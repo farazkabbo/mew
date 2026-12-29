@@ -252,6 +252,10 @@ pub struct NowPlaying {
     pub playing: bool,
     pub can_previous: bool,
     pub can_next: bool,
+    /// False when a native dictionary supplies skip commands but no current enabled flags.
+    /// Omitted by older/Windows producers; existing clients can ignore this optional evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip_capabilities_reported: Option<bool>,
     /// The album art as a `data:` URL (PNG or JPEG), when the player gives one.
     pub art: Option<String>,
 }
@@ -267,6 +271,7 @@ impl NowPlaying {
             playing: false,
             can_previous: false,
             can_next: false,
+            skip_capabilities_reported: None,
             art: None,
         })
     }
@@ -338,6 +343,20 @@ mod tests {
 
     const ID_A: &str = "37i9dQZF1DXcBWIGoYBM5M";
     const ID_B: &str = "4aawyAB9vmqN3uQ7FjRGTy";
+
+    #[test]
+    fn skip_evidence_is_optional_and_does_not_replace_command_support() {
+        let mut now = NowPlaying::new("Track", "Artist", "Spotify").unwrap();
+        let legacy = serde_json::to_value(&now).unwrap();
+        assert!(legacy.get("skip_capabilities_reported").is_none());
+        now.can_next = true;
+        now.can_previous = true;
+        now.skip_capabilities_reported = Some(false);
+        let native = serde_json::to_value(&now).unwrap();
+        assert_eq!(native["skip_capabilities_reported"], false);
+        assert_eq!(native["can_next"], true);
+        assert_eq!(native["can_previous"], true);
+    }
 
     #[test]
     fn reads_the_links_spotify_copies() {

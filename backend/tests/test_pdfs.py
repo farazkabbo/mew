@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from mew_api.config import Settings
 from mew_api.main import create_app
+from mew_api.routes.pdfs import _Cache
 
 from .conftest import INTERNAL_SECRET, internal_headers
 from .pdfgen import CHAPTER, make_pdf
@@ -75,6 +76,43 @@ def test_imports_a_pdf_with_its_outline_and_serves_its_pages(client: TestClient)
 
     assert client.get(f"/v1/pdfs/{pdf_id}/pages/9/image", headers=LOCAL).status_code == 404
     assert client.get(f"/v1/pdfs/{pdf_id}/pages/-1/text", headers=LOCAL).status_code == 422
+
+
+@pytest.mark.parametrize("resource", ["image", "text", "course"])
+def test_uploaded_bytes_are_ready_before_storage_can_read_them(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, resource: str
+) -> None:
+    pdf_id = upload(client, BOOK).json()["pdfId"]
+
+    def unavailable_data(_user: str, _pdf_id: UUID) -> None:
+        return None
+
+    store = client.app.state.local_pdfs  # type: ignore[attr-defined]
+    monkeypatch.setattr(store, "data", unavailable_data)
+    if resource == "course":
+        response = client.post(
+            f"/v1/pdfs/{pdf_id}/course",
+            json={
+                "title": "Physics",
+                "sections": [{"nodeId": str(uuid4()), "firstPage": 1, "lastPage": 4}],
+            },
+            headers=LOCAL,
+        )
+        assert response.status_code == 202
+    else:
+        response = client.get(f"/v1/pdfs/{pdf_id}/pages/0/{resource}", headers=LOCAL)
+        assert response.status_code == 200
+        if resource == "image":
+            assert response.content.startswith(b"\x89PNG")
+        else:
+            assert "Speed is distance" in response.json()["text"]
+
+
+def test_pdf_file_cache_never_serves_another_users_upload() -> None:
+    cache = _Cache()
+    pdf_id = uuid4()
+    assert cache.file("owner", pdf_id, lambda: BOOK) == BOOK
+    assert cache.file("other", pdf_id, lambda: None) is None
 
 
 @pytest.mark.parametrize(

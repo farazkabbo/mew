@@ -121,3 +121,47 @@ describe("pressedByPen", () => {
     expect(pressedByPen(event())).toBe(false);
   });
 });
+
+describe("reported skip capabilities", () => {
+  it("preserves unknown availability separately from supported commands", () => {
+    const view = parseMusicView({
+      now: {
+        title: "Track",
+        artist: "Artist",
+        player: "Native player",
+        playing: true,
+        can_next: true,
+        can_previous: true,
+        art: null,
+        skip_capabilities_reported: false,
+      },
+      pins: [],
+      notice: null,
+      pinning: false,
+    });
+    expect(view?.now).toMatchObject({
+      canNext: true,
+      canPrevious: true,
+      skipCapabilitiesReported: false,
+    });
+  });
+  it("refuses malformed capability evidence", () => {
+    expect(
+      parseMusicView({
+        now: {
+          title: "Track",
+          artist: "Artist",
+          player: "Native player",
+          playing: true,
+          can_next: true,
+          can_previous: true,
+          art: null,
+          skip_capabilities_reported: "yes",
+        },
+        pins: [],
+        notice: null,
+        pinning: false,
+      }),
+    ).toBeNull();
+  });
+});

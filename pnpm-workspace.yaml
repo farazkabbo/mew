@@ -3,13 +3,22 @@ packages:
   - backend
   - backend/supabase
   - desktop
+  - browser-extension
   - packages/*
+
+# typescript-eslint still requests vulnerable minimatch 10.x. Its minimatch() call is
+# compatible with this patched release until the upstream dependency is updated.
+overrides:
+  "@typescript-eslint/typescript-estree>minimatch": "11.0.10"
 
 # Lifecycle scripts are blocked unless explicitly allowed here (supply-chain hardening).
 allowBuilds:
   sharp: false
   unrs-resolver: false
   esbuild: true
+  # Native UI tests connect to the embedded loopback driver; never download browser drivers.
+  edgedriver: false
+  geckodriver: false
   # Reviewed and not needed: a no-op preinstall, and a version-scheme warning.
   "@google/genai": false
   protobufjs: false

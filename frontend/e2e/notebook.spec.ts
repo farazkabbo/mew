@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { expect, type Page, test } from "./fixtures";
+import { frameIntervals } from "./frame-recorder";
 
 const DB_NAME = "mew-notebooks-local";
 
@@ -202,31 +203,6 @@ test("another tab showing the same page sees new strokes live", async ({ page })
   await expect.poll(() => inkedPixels(otherTab)).toBeGreaterThan(100);
   await otherTab.close();
 });
-
-/**
- * Frame intervals (ms) measured with requestAnimationFrame while `during` runs. The first two
- * intervals are dropped: they include the time before recording started.
- */
-async function frameIntervals(page: Page, during: () => Promise<void>): Promise<number[]> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __frames: number[]; __recording: boolean };
-    w.__frames = [];
-    w.__recording = true;
-    let last = performance.now();
-    const tick = (now: number) => {
-      w.__frames.push(now - last);
-      last = now;
-      if (w.__recording) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  await during();
-  return page.evaluate(() => {
-    const w = window as unknown as { __frames: number[]; __recording: boolean };
-    w.__recording = false;
-    return w.__frames.slice(2);
-  });
-}
 
 const percentile = (values: number[], p: number) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length * p)] ?? Infinity;

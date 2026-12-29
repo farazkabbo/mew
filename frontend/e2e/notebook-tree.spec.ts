@@ -1,3 +1,5 @@
+import { NotebookTreeSync, NotebookTreeSyncResult, NotebookTreeView } from "@mew/shared";
+
 import { expect, type Page, test } from "./fixtures";
 
 /**
@@ -24,8 +26,35 @@ async function openNotebook(page: Page) {
 /** The server's copy of the tree (the API service's local store in these tests). */
 async function serverTitles(page: Page): Promise<string[]> {
   const response = await page.request.get("/api/notebooks/tree");
-  const { nodes } = (await response.json()) as { nodes: { title: string }[] };
+  expect(response.status()).toBe(200);
+  const { nodes } = NotebookTreeView.parse(await response.json());
   return nodes.map((n) => n.title);
+}
+
+/** Observe the browser's real sync, then read persistence once without polling the API. */
+async function expectTreeSaved(page: Page, titles: string[], change: () => Promise<unknown>) {
+  const saved = page.waitForResponse(
+    (response) => {
+      const request = response.request();
+      if (new URL(response.url()).pathname !== "/api/notebooks/tree" || request.method() !== "PUT")
+        return false;
+      const body = NotebookTreeSync.parse(request.postDataJSON());
+      return titles.every((title) => body.nodes.some((node) => node.title === title));
+    },
+    { timeout: 15_000 },
+  );
+  await change();
+  const response = await saved;
+  expect(response.status()).toBe(200);
+  const { results } = NotebookTreeSyncResult.parse(await response.json());
+  for (const title of titles) {
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: "saved", node: expect.objectContaining({ title }) }),
+      ]),
+    );
+  }
+  expect(await serverTitles(page)).toEqual(expect.arrayContaining(titles));
 }
 
 /** The home view shows these chapter cards, in this order (waits for them). */
@@ -61,7 +90,7 @@ test("a notebook is named as it's made, with its chapters, and stays after a rel
   await dialog.getByLabel("Number of chapters").fill("4");
   const second = dialog.getByLabel("Chapter 2 name");
   await second.fill("Forces");
-  await second.press("Enter");
+  await expectTreeSaved(page, [name, "Forces"], () => second.press("Enter"));
 
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("node-home")).toBeVisible();
@@ -69,10 +98,7 @@ test("a notebook is named as it's made, with its chapters, and stays after a rel
   await expectCards(page, ["Chapter 1", "Forces", "Chapter 3", "Chapter 4"]);
   await expect(page.getByRole("treeitem", { name })).toHaveAttribute("aria-current", "page");
 
-  // It reached the account…
-  await expect.poll(() => serverTitles(page)).toEqual(expect.arrayContaining([name, "Forces"]));
-
-  // …and after a reload it's all there, from this device, even with the server unreachable.
+  // After a reload it's all there, from this device, even with the server unreachable.
   await page.route("**/api/notebooks/tree", (route) => route.abort());
   await page.reload();
   await expect(page.getByTestId("node-home")).toBeVisible();
@@ -269,6 +295,5 @@ test("the tree works offline and syncs when the connection comes back", async ({
   await dialog.getByLabel("Name").fill(name);
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("treeitem", { name })).toBeVisible();
-  await context.setOffline(false);
-  await expect.poll(() => serverTitles(page), { timeout: 15_000 }).toContain(name);
+  await expectTreeSaved(page, [name], () => context.setOffline(false));
 });

@@ -1,5 +1,6 @@
 import { PageDocument } from "@mew/ink";
 import { RECOGNIZE_BATCH_MAX } from "@mew/shared";
+import { liveQuery } from "dexie";
 
 import type { NotebookDb } from "../notebook/db";
 import type { PageEngine } from "../notebook/engine";
@@ -77,6 +78,16 @@ export function createNoteIndexing(
       engine = next;
       const page = () => ({ id: next.pageId, doc: next.doc, images: next.images });
       void indexer.index(page(), { recognize: 0, currentFirst: false }).catch(report);
+      // A new notebook can reach the server after recognition has already finished. Sync
+      // those known lines when its tree becomes ready instead of waiting for another edit.
+      let following = true;
+      const treeReady = liveQuery(() => pageRef(repo, next.pageId)).subscribe({
+        next(ref) {
+          if (following && ref)
+            void indexer.index(page(), { recognize: 0, currentFirst: false }).catch(report);
+        },
+        error: report,
+      });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const unsubscribe = next.subscribe((change) => {
         if (change === "tutor") return; // the tutor's ink isn't the student's notes
@@ -90,6 +101,8 @@ export function createNoteIndexing(
         }, INDEX_AFTER_MS);
       });
       return () => {
+        following = false;
+        treeReady.unsubscribe();
         clearTimeout(timer);
         unsubscribe();
         if (engine === next) engine = null;

@@ -74,7 +74,11 @@ impl Movement {
 
 fn unit(x: f64, y: f64) -> Option<(f64, f64)> {
     let l = x.hypot(y);
-    (l > 1e-6).then(|| (x / l, y / l))
+    if l > 1e-6 {
+        Some((x / l, y / l))
+    } else {
+        None
+    }
 }
 
 /// What a model says about the movement now.

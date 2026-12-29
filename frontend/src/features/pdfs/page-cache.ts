@@ -30,7 +30,11 @@ export class PdfPageCache {
     const cached = await this.db.pdfPages.get(key);
     if (cached) {
       await this.db.pdfPages.update(key, { usedAt: this.now() });
-      return { image: cached.image, text: cached.text, words: cached.words ?? [] };
+      const image =
+        cached.image instanceof Blob
+          ? cached.image
+          : new Blob([cached.image], { type: "image/png" });
+      return { image, text: cached.text, words: cached.words ?? [] };
     }
     const fetched = await this.download(pdfId, pageIndex);
     if (fetched) await this.put(pdfId, pageIndex, fetched);
@@ -106,7 +110,9 @@ export class PdfPageCache {
       key: `${pdfId}:${pageIndex}`,
       pdfId,
       pageIndex,
-      image: data.image,
+      // Byte values avoid WebKit's Blob serialization failure, including private contexts.
+      // The cache's public API still returns a PNG Blob for drawing.
+      image: await data.image.arrayBuffer(),
       text: data.text,
       words: data.words,
       bytes: data.image.size + (data.text.length + JSON.stringify(data.words).length) * 2,

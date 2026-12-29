@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from mew_api.config import Settings
 from mew_api.devices.store import (
@@ -189,7 +190,12 @@ def test_unknown_and_malformed_tokens_are_refused(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/v1/devices/exchange", "/v1/devices/verify", "/v1/devices/revoke-self"],
+    [
+        "/v1/devices/exchange",
+        "/v1/devices/verify",
+        "/v1/devices/revoke-self",
+        "/v1/devices/revoke-user",
+    ],
 )
 def test_every_route_needs_the_internal_secret(client: TestClient, path: str) -> None:
     assert client.post(path, json={}).status_code == 401
@@ -258,18 +264,141 @@ def test_the_registry_only_finds_unrevoked_tokens() -> None:
     assert seen[0].url.params["revoked_at"] == "is.null"
 
 
+def test_deleted_account_revocation_uses_the_service_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mew_api.routes import devices
+
+    http, seen = recording_client({"PATCH": httpx.Response(200, json=[])})
+    registry = SupabaseDeviceRegistry(
+        "https://proj.supabase.co", api_key="sb_secret_x", user_token=None, client=http
+    )
+    monkeypatch.setattr(devices, "_registry", lambda _settings: registry)
+    settings = Settings(
+        _env_file=None,
+        app_env="development",
+        internal_api_secret=INTERNAL_SECRET,
+        allowed_hosts=("testserver",),
+        NEXT_PUBLIC_SUPABASE_URL="https://proj.supabase.co",
+        supabase_secret_key=SecretStr("sb_secret_x"),
+    )
+    client = TestClient(create_app(settings, None, warm_checker=False))
+    response = client.post(
+        "/v1/devices/revoke-user", json={"userId": "user_1"}, headers=internal_headers()
+    )
+    assert response.status_code == 204
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.method == "PATCH"
+    assert request.url.path == "/rest/v1/device_tokens"
+    assert request.url.params["user_id"] == "eq.user_1"
+    assert request.url.params["revoked_at"] == "is.null"
+    assert request.url.params["select"] == "id"
+    assert request.headers["apikey"] == "sb_secret_x"
+    assert "Authorization" not in request.headers
+    assert set(json.loads(request.content)) == {"revoked_at"}
+
+
 def test_owners_revoke_only_their_own_active_devices() -> None:
     http, seen = recording_client({"PATCH": httpx.Response(200, json=[])})
     owner = SupabaseOwnerDevices(
-        "https://proj.supabase.co", api_key="sb_publishable_x", user_token="jwt", client=http
+        "https://proj.supabase.co",
+        api_key="sb_publishable_x",
+        user_token="jwt",
+        owner_id="user_1",
+        client=http,
     )
     device_id = uuid.uuid4()
     assert owner.revoke("user_1", device_id) is False
     params = seen[0].url.params
-    assert params["user_id"] == "eq.user_1"
+    assert "user_id" not in params
     assert params["id"] == f"eq.{device_id}"
     assert params["revoked_at"] == "is.null"
+    assert params["select"] == "id,device_name,created_at,last_used_at,revoked_at"
     assert set(json.loads(seen[0].content)) == {"revoked_at"}
+
+
+def test_owner_revoke_all_never_requests_restricted_token_columns() -> None:
+    http, seen = recording_client({"PATCH": httpx.Response(200, json=[])})
+    owner = SupabaseOwnerDevices(
+        "https://proj.supabase.co",
+        api_key="sb_publishable_x",
+        user_token="jwt",
+        owner_id="user_1",
+        client=http,
+    )
+    owner.revoke_all("user_1")
+    params = seen[0].url.params
+    assert "user_id" not in params
+    assert params["revoked_at"] == "is.null"
+    assert params["select"] == "id,device_name,created_at,last_used_at,revoked_at"
+    assert set(json.loads(seen[0].content)) == {"revoked_at"}
+
+
+def test_owner_queries_respect_the_database_column_grants() -> None:
+    device_id = uuid.uuid4()
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        # The real RLS fixture independently enforces these column restrictions.
+        params = request.url.params
+        if "user_id" in params or params.get("select") in (None, "*"):
+            return httpx.Response(403, json={"code": "42501"})
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": str(device_id),
+                    "device_name": "Synthetic laptop",
+                    "created_at": "2026-12-01T00:00:00Z",
+                    "last_used_at": None,
+                    "revoked_at": None,
+                }
+            ],
+        )
+
+    owner = SupabaseOwnerDevices(
+        "https://proj.supabase.co",
+        api_key="public-key",
+        user_token="owner-session",
+        owner_id="user_1",
+        client=httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+    assert [device.id for device in owner.list_devices("user_1")] == [device_id]
+    assert owner.revoke("user_1", device_id) is True
+    owner.revoke_all("user_1")
+    assert len(seen) == 3
+    assert all(request.headers["Authorization"] == "Bearer owner-session" for request in seen)
+    assert all(request.headers["apikey"] == "public-key" for request in seen)
+
+
+@pytest.mark.parametrize("operation", ["list", "revoke", "revoke_all"])
+def test_an_owner_store_cannot_be_reused_for_a_different_caller(operation: str) -> None:
+    http, seen = recording_client({})
+    owner = SupabaseOwnerDevices(
+        "https://proj.supabase.co",
+        api_key="public-key",
+        user_token="owner-session",
+        owner_id="user_1",
+        client=http,
+    )
+    with pytest.raises(PermissionError):
+        if operation == "list":
+            owner.list_devices("user_2")
+        elif operation == "revoke":
+            owner.revoke("user_2", uuid.uuid4())
+        else:
+            owner.revoke_all("user_2")
+    assert seen == []
+
+
+@pytest.mark.parametrize("token", [None, ""])
+def test_owner_devices_never_falls_back_to_service_credentials(token: str | None) -> None:
+    with pytest.raises(PermissionError):
+        SupabaseOwnerDevices(
+            "https://proj.supabase.co", api_key="public-key", user_token=token, owner_id="user_1"
+        )
 
 
 # ─── Polling and "This wasn't me" ────────────────────────────────────────────────────────────

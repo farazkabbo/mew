@@ -1,15 +1,23 @@
 "use client";
 
 import type { CourseDetail, ExamPlan } from "@mew/shared";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { coursesApi } from "./api";
 
-const DAY_NAMES = new Intl.DateTimeFormat(undefined, {
+const DAY_OPTIONS: Intl.DateTimeFormatOptions = {
   weekday: "short",
   day: "numeric",
   timeZone: "UTC",
-});
+};
+// Even an explicit Intl locale can order these fields differently across Node and WebKit.
+// Use deterministic UTC text for hydration, then restore the student's local date format.
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const INITIAL_DAY_NAMES = {
+  format: (date: Date) => `${date.getUTCDate()} ${WEEKDAYS[date.getUTCDay()]}`,
+};
+const LOCAL_DAY_NAMES = new Intl.DateTimeFormat(undefined, DAY_OPTIONS);
+const subscribeLocale = () => () => undefined;
 
 /**
  * The exam plan card beside the concepts (docs/NEB_APP_UI.md decision U28, board Study): the exam
@@ -26,6 +34,11 @@ export function ExamPlanCard({
   plan: ExamPlan | null;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const dayNames = useSyncExternalStore(
+    subscribeLocale,
+    () => LOCAL_DAY_NAMES,
+    () => INITIAL_DAY_NAMES,
+  );
   const titles = new Map(detail.concepts.map((c) => [c.id, c.title]));
   const names = (ids: readonly string[]) => ids.map((id) => titles.get(id) ?? "").join(", ");
   const days = plan?.days.filter((d) => d.learn.length || d.review.length || d.finalReview) ?? [];
@@ -78,7 +91,7 @@ export function ExamPlanCard({
                   className={`flex items-baseline gap-2.5 rounded-lg px-2.5 py-[9px] ${today ? "bg-note" : day.finalReview ? "border border-dashed border-line" : ""}`}
                 >
                   <span className="w-14 flex-none text-[13px] font-semibold tabular-nums">
-                    {today ? "Today" : DAY_NAMES.format(new Date(`${day.date}T00:00:00Z`))}
+                    {today ? "Today" : dayNames.format(new Date(`${day.date}T00:00:00Z`))}
                   </span>
                   <span className="min-w-0 flex-1 text-sm">
                     {[
@@ -98,7 +111,7 @@ export function ExamPlanCard({
                 className="mt-1 flex items-baseline gap-2.5 rounded-lg bg-ink px-2.5 py-[9px] text-paper"
               >
                 <span className="w-14 flex-none text-[13px] font-semibold tabular-nums">
-                  {DAY_NAMES.format(new Date(`${detail.course.exam_date.slice(0, 10)}T00:00:00Z`))}
+                  {dayNames.format(new Date(`${detail.course.exam_date.slice(0, 10)}T00:00:00Z`))}
                 </span>
                 <span className="min-w-0 flex-1 text-sm">Exam</span>
               </li>

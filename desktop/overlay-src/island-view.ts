@@ -64,6 +64,7 @@ export type NowPlaying = {
   playing: boolean;
   canPrevious: boolean;
   canNext: boolean;
+  skipCapabilitiesReported?: boolean;
   /** A `data:` URL of a PNG or JPEG. */
   art: string | null;
 };
@@ -96,20 +97,38 @@ function text(value: unknown): value is string {
 function parseNowPlaying(value: unknown): NowPlaying | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object") return undefined;
-  const { title, artist, player, playing, can_previous, can_next, art } = value as Record<
-    string,
-    unknown
-  >;
+  const {
+    title,
+    artist,
+    player,
+    playing,
+    can_previous,
+    can_next,
+    art,
+    skip_capabilities_reported,
+  } = value as Record<string, unknown>;
   if (!text(title) || !text(artist) || (player !== null && !text(player))) return undefined;
   if (
     typeof playing !== "boolean" ||
     typeof can_previous !== "boolean" ||
-    typeof can_next !== "boolean"
+    typeof can_next !== "boolean" ||
+    (skip_capabilities_reported !== undefined && typeof skip_capabilities_reported !== "boolean")
   ) {
     return undefined;
   }
   if (art !== null && (typeof art !== "string" || !ART_URL.test(art))) return undefined;
-  return { title, artist, player, playing, canPrevious: can_previous, canNext: can_next, art };
+  return {
+    title,
+    artist,
+    player,
+    playing,
+    canPrevious: can_previous,
+    canNext: can_next,
+    art,
+    ...(skip_capabilities_reported === undefined
+      ? {}
+      : { skipCapabilitiesReported: skip_capabilities_reported }),
+  };
 }
 
 function parsePin(value: unknown): PinView | null {

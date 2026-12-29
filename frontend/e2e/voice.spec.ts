@@ -149,6 +149,11 @@ test("tapping the mascot summons Mew", async ({ page }) => {
 
 test("a pause after writing a few strokes asks Mew whether to check the work", async ({ page }) => {
   const gateCalls = await fakeGate(page);
+  // This tests the gate fallback. Real recognition can consume the four-second read budget
+  // after the pause timer, or settle the line without consulting the gate at all.
+  await page.route("**/api/recognize", (route) =>
+    route.fulfill({ status: 503, json: { error: "Recognition unavailable in this test" } }),
+  );
   await openNotebook(page);
   const box = await page.getByTestId("notebook-canvas").boundingBox();
   if (!box) throw new Error("canvas not visible");

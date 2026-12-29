@@ -11,6 +11,17 @@ import { expect, type Page, test } from "./fixtures";
 
 type Sync = { body: NotePageSync; result: NotePageSyncResult; at: number };
 
+test.beforeAll(async ({ request }) => {
+  // Compile the sync route before measuring writing-to-sync latency. OPTIONS exercises
+  // Next's route loader without creating notes or consuming the PUT rate limit.
+  const ready = await request.fetch("/api/notes/pages/00000000-0000-4000-8000-000000000000/lines", {
+    method: "OPTIONS",
+    timeout: 60_000,
+  });
+  expect(ready.status()).toBe(204);
+  expect(ready.headers().allow?.split(", ")).toContain("PUT");
+});
+
 /** Answers recognition with the next text for each line image it hasn't seen before. */
 async function fakeRecognition(page: Page, texts: string[]) {
   const seen = new Map<string, string>();

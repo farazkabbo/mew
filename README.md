@@ -6,6 +6,44 @@ then answers by voice and in animated ink on the page.
 Product brief: [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md) · Build status and decisions:
 [docs/HANDOFF.md](docs/HANDOFF.md)
 
+The [product direction review](docs/PRODUCT_DIRECTION_REVIEW.md) compares the complete Notion
+description with the current branch. Team spaces, work cards, shared live sessions and the full
+offline/model-routing product are roadmap work. The new shell, Handoff, routines, PR reminders,
+hybrid and billing have different completion levels; their server flags default off. Mac port
+coverage does not mean that the whole future product is shipped.
+
+## Mac desktop
+
+The Mac implementation lives in the same project as Windows. Start with [Mac setup and
+architecture](docs/MAC_APP.md), [current parity and limits](docs/MAC_PARITY.md), and the
+[manual test guide](desktop/MAC_TESTING.md). The optional [IDE companions](ide-companion/README.md)
+include opt-in automatic JetBrains source editing, Xcode's source command, Nova explicit Apply
+and default-off MacVim automatic Apply. MarkEdit uses a fixed direct bridge. MarkEdit, Nova and
+MacVim support new writing, exact local literal replacement and a separate approved-selection
+rewrite. [The core handoff](docs/MAC_CORE_COMPLETION.md) explains these operations, fixed native
+commands, privacy checks and the remaining OS boundaries.
+The basic media release scope is Spotify, Apple Music and supported browser media; other existing
+adapters remain optional. [Companion setup](docs/MAC_DEDICATED_INTEGRATIONS.md) covers their exact
+contracts. Mixed or unproved captured sources retain generic attribution.
+The [automated verification report](docs/MAC_AUTOMATED_VERIFICATION.md) maps features to
+unit, API/database, Chromium/WebKit and isolated native-window tests, with exact evidence and
+limits. The [native automation guide](desktop/e2e/README.md) explains the private debug profile.
+Mac Settings now aligns checkbox labels and stacks text fields beneath their labels; the island
+tour and keyboard-selection help use the Mac controls. The verification report records the
+layout and shortcut regressions. Privacy defaults and permission checks are unchanged.
+The [installed-app sessions](docs/MAC_INSTALLED_TEST_SESSION.md) record real sign-in,
+notebook persistence, PDF/course/lesson/quiz checks, uncached PDF session recovery and actual
+VLC controls, device listing and native account reconnection with local pages retained.
+External capture/typing and spoken microphone input remain pending physical checks. The local
+ad-hoc release app/helper require publisher signing before companion relay pairing can succeed;
+passing isolated fixtures does not complete installed acceptance.
+Local builds/tests are separate from owner Apple signing, extension activation and distribution.
+
+Additional signed native applications can now be approved locally for screen questions; CotEditor, TextMate, BBEdit, LibreOffice, Bean, Scrivener 3, iA Writer, FSNotes and Ulysses also have guarded native editing. See [native app support and limits](docs/MAC_NATIVE_APPS.md).
+VS Code Insiders and VSCodium stable/Insiders reuse the guarded source-editor adapter; paired browsers support multiple profiles in one process.
+
+See [the adapter closeout](docs/MAC_ADAPTER_CLOSEOUT.md) for Scrivener controls, LibreWolf/Zen/Waterfox companions, Cog playback and the exact remaining boundaries.
+
 ## Repository layout
 
 ```
@@ -17,7 +55,10 @@ backend/supabase/    Postgres migrations (RLS, pgvector) and their tests (PGlite
 packages/shared/     Shared zod schemas, prompts and types (mirrored by Pydantic models in backend/)
 packages/ink/        Framework-free ink logic: geometry, line segmentation, undo/redo, and the
                      tutor's handwriting (glyphs, LaTeX, placement, plots and diagrams)
-desktop/             Mew for Windows: a Tauri v2 shell (hold Ctrl+Alt, tray, review reminders)
+desktop/             Neb for Windows and macOS: one Tauri v2 shell, native tools and shared notebook
+browser-extension/   Browser companions for supported profiles; Safari has native extension packaging
+ide-companion/       JetBrains/Xcode companions plus Nova/MacVim and fixed MarkEdit source bridges
+media-companion/     Explicit owner provisioning for mpv/IINA/Clementine/Roon local media
 ml/                  Mew v2: dataset → fine-tuning → the in-browser gate model
 scripts/             Dev tooling (`pnpm health`, glyph table builder)
 ```
@@ -35,9 +76,10 @@ browser ──(Clerk session cookie)──► Next.js server ──(X-Internal-S
   token's `sub` claim (`user_…`, a text column).
 - **FastAPI is never called from the browser.** Only the Next.js server calls it, with a shared
   secret plus the user's Clerk token, which FastAPI verifies against Clerk's JWKS.
-- **Supabase is reached with the user's own token**, so row-level security applies to every query.
-  The secret key (which bypasses RLS) is reserved for narrowly scoped server jobs: today only
-  course ingestion on the API service, for a course it has just created for the verified user.
+- **User-scoped Supabase queries use the user's token**, so row-level security applies. The
+  secret key bypasses RLS and stays on the server for narrowly scoped operations, including
+  ingestion and service-only quota functions. Each server route must still authorize the
+  caller and scope the operation; the presence of RLS alone does not protect a service-key call.
 
 ## Prerequisites
 
@@ -110,6 +152,9 @@ auth chain (Clerk → FastAPI, Clerk → Supabase RLS) and says what to fix when
 
 Open [/notebook](http://localhost:3000/notebook). Strokes are vectors stored locally in IndexedDB
 (one database per user) and validated whenever they're read back.
+Notebook/chapter tree metadata syncs to Supabase. Page records and ink remain in this browser
+or desktop webview's local database; another profile/device does not restore them from the tree.
+Uploaded PDF originals and course data are stored separately in Supabase.
 
 | Action                     | How                                                                                     |
 | -------------------------- | --------------------------------------------------------------------------------------- |

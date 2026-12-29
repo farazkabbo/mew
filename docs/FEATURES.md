@@ -7,12 +7,24 @@ file paths are in [HANDOFF.md](HANDOFF.md); how to run things is in [USAGE.md](U
 Neb has three parts:
 
 - **The web app** (Next.js): the desk, notebooks, courses, review and settings.
-- **The desktop app** (Windows, Tauri): the web app in its own window, plus **Screen Coach**, a
-  tutor that works over any Windows app.
+- **The desktop app** (Windows and macOS, Tauri): the same web app in a native window, plus
+  **Screen Coach** and OS-specific tools for supported applications. Mac's exact app/browser
+  support and permission boundaries are in [MAC_PARITY.md](MAC_PARITY.md).
 - **The backend** (FastAPI and Supabase): storage, search, filing and the learner model.
 
 The app's code name is Mew. It still shows in internal names (`mew-desktop.exe`, `mew:*` events,
 the `mew_api` package) but must never show to a student.
+
+This inventory describes implemented feature families, not a claim that the whole future
+product is shipped or that every installed-app scenario passed. The [direction review](PRODUCT_DIRECTION_REVIEW.md)
+separates the new shell, routines, Handoff, PR reminders, hybrid and billing from planned team
+spaces/work cards, live sessions and complete offline AI. Server flags default off.
+The normal production quota defaults to eight lifetime questions; daily reset is configurable.
+
+Windows gestures below apply to Windows. On Mac, use **Control + Shift + N** for the notebook,
+**Control + Shift + I** for the island and hold **Control + Shift + Space** for a screen question.
+Use the neb dot for a notebook question: Control+Option does not start the notebook hold gesture.
+See [the manual checklist](../desktop/MAC_TESTING.md#1-open-the-correct-app) for expected behavior.
 
 ---
 
@@ -28,14 +40,14 @@ the `mew_api` package) but must never show to a student.
 
 - The introduction is only the 60-second handwriting calibration, and can be skipped. Then neb
   starts listening.
-- A five-step tour follows on the desk: a notebook, asking (the island in the Windows app),
+- A five-step tour follows on the desk: a notebook, asking (the island in the desktop app),
   quizzes from course material, Review, and the end.
 - It can be replayed from Settings → Introduction; the tour from the desk's avatar menu.
 
 ### 1.3 Linking the desktop app
 
 - The desktop app signs in through the browser (PKCE). Its token is kept in Windows Credential
-  Manager.
+  Manager on Windows and the login Keychain on Mac.
 - The flow uses `/desktop/link`, `/desktop/authorize` and `/desktop/finish`.
 - Settings → Signed-in devices lists linked computers and can sign one out.
 
@@ -83,7 +95,10 @@ The home page. The desktop app opens on it.
 - **Ctrl+K jump palette**: finds notebooks, pages and moments, and runs "> " commands.
 - **Sync**:
   - Local-first: Dexie on the device, with an outbox.
-  - Syncs with the server's tree; the latest edit wins.
+  - Notebook/chapter metadata syncs with the server's tree; the latest edit wins.
+  - Page records and ink stay in that browser/webview's local database. A separate browser
+    profile or device can see the tree but cannot restore its pages/ink from that metadata.
+  - Uploaded PDF originals and course data have separate Supabase storage.
   - Clashing names get a suffix, e.g. "Physics 2".
 
 ### 3.2 The page and the pen
@@ -91,7 +106,7 @@ The home page. The desktop app opens on it.
 - **Writing**:
   - A handwriting canvas with pen, eraser and lasso.
   - Undo and redo (Ctrl+Y).
-  - Live sync between tabs.
+  - Live local sync between tabs sharing the same account database; not cross-device ink sync.
 - **Layout**: page header, pencil case (the tools), neb's lane, tabs, the Contents drawer, the ask
   pill and the replay bar.
 - **Page Replay**: plays the page back stroke by stroke.
@@ -214,9 +229,14 @@ The home page. The desktop app opens on it.
 
 ---
 
-## 5. Screen Coach (desktop, Windows)
+## 5. Screen Coach (Windows and Mac desktop)
 
-A tutor over any Windows app. It's turned on, with consent, from the desktop app's settings page.
+The workflows below use Windows shortcut names. Mac reuses the feature protocols with native
+capture, OCR, privacy, panels and input adapters; it uses the shortcuts above and the supported
+producer catalogue in [MAC_PARITY.md](MAC_PARITY.md). Unknown/private/ambiguous contexts can
+refuse instead of inheriting a Windows-only capability. Mac local OCR uses Apple Vision.
+
+A tutor over supported applications. It's turned on, with consent, from the desktop app's settings page.
 
 ### 5.1 The island
 
@@ -326,24 +346,29 @@ A tutor over any Windows app. It's turned on, with consent, from the desktop app
 ### 5.8 Privacy and control
 
 - **Capture**:
-  - The screen is captured only when the student asks.
-  - It's redacted on the PC first: cards, codes, emails, password fields, private windows and
-    blocked apps.
-  - It's never stored; only what the student saves is kept.
+  - Capture follows local consent, active workflow and privacy checks. An ongoing walkthrough,
+    screen question and opt-in Handoff timeline have different lifetimes.
+  - Native redaction and source checks apply before upload; password/private/blocked or
+    unproved contexts can refuse. Optional detectors follow the local privacy settings.
+  - Saved clips persist in the notebook. The separate opt-in Handoff timeline can retain
+    encrypted local moments, and a reviewed Handoff can include selected redacted screenshots.
 - **The coach frame**: a glowing frame shows whenever neb can see the screen.
 - **Pausing**:
   - "Neb, pause", or "Pause for 1 hour" from the tray.
-  - It pauses automatically during calls and screen recordings; this can be turned off.
+  - Platform detectors can pause capture during detected calls/recording. Mac microphone and
+    known-app detection is limited; it cannot prove that every screen share is absent.
 - **Being seen**:
-  - Neb's windows are hidden from screen shares by default.
-  - "Show Neb in screen shares and recordings" makes them visible, e.g. for recording a demo.
+  - Windows capture-exclusion controls and Mac window behavior differ. Mac does not guarantee
+    that every third-party recorder excludes its overlays; verify the actual recorder separately.
+  - Platform visibility settings do not grant additional capture or input permission.
 - These settings change only from the desktop app's local settings page.
 
 ### 5.9 Tray, reminders and updates
 
 - **Tray**: states, Pause and Resume, and opening Neb.
 - **Reminders**: skills due and checks due, at most twice a day. They're opt-in.
-- **Updates**: signed, downloaded in the background, and installed when the student says so.
+- **Updates**: the updater supports signed packages and user-controlled installation. Real Mac
+  publisher signing, notarization and published update delivery require separate release acceptance.
 
 **Rough edges**
 

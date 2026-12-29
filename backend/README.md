@@ -23,7 +23,7 @@ Configuration comes from the repo-root `.env.local` (see `.env.example`), valida
 ## Check
 
 ```sh
-uv run --frozen pytest      # 83 tests (auth, checker + sandbox, courses, config, health)
+uv run --frozen pytest      # 415 tests (auth, checker, courses, notes, quotas, ownership and more)
 uv run --frozen ruff check . && uv run --frozen ruff format --check .
 uv run --frozen mypy        # strict
 pnpm --filter @mew/backend audit:py   # pip-audit of runtime dependencies

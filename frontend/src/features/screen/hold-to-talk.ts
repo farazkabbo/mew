@@ -20,24 +20,36 @@ export class HoldToTalk {
   private started: Promise<void> | null = null;
   private heard = "";
   private onCommitted: ((text: string) => void) | null = null;
+  private commitTimer: number | null = null;
+  private generation = 0;
+  private finishing = false;
 
   /** Starts listening (call when the hotkey goes down). */
   start(): void {
-    this.started ??= this.open().catch(() => this.release());
+    // A new press replaces a previous release still waiting for startup or a transcript.
+    if (this.finishing) this.release();
+    if (this.started) return;
+    const generation = ++this.generation;
+    this.started = this.open(generation).catch(() => {
+      if (generation === this.generation) this.release();
+    });
   }
 
   /** Ends the question (call when the hotkey comes up) and resolves with what was said. */
   async finish(timeoutMs = COMMIT_TIMEOUT_MS): Promise<string> {
+    const generation = this.generation;
+    this.finishing = true;
     await this.started;
-    if (!this.scribe) return "";
+    if (generation !== this.generation || !this.scribe) return "";
     this.mic?.stop();
     this.mic = null;
     const committed = new Promise<string>((resolve) => {
       this.onCommitted = resolve;
-      window.setTimeout(() => resolve(this.heard), timeoutMs);
+      this.commitTimer = window.setTimeout(() => resolve(this.heard), timeoutMs);
     });
     this.scribe.commit();
     const text = await committed;
+    if (generation !== this.generation) return "";
     this.release();
     return text.trim();
   }
@@ -47,22 +59,26 @@ export class HoldToTalk {
     this.release();
   }
 
-  private async open(): Promise<void> {
+  private async open(generation: number): Promise<void> {
     this.heard = "";
     const session = await fetchSession();
-    this.scribe = new ScribeClient(
+    if (generation !== this.generation) return;
+    const scribe = new ScribeClient(
       session,
       {
         onOpen: () => undefined,
         onPartial: (text) => {
-          if (text.trim()) this.heard = text;
+          if (generation === this.generation && text.trim()) this.heard = text;
         },
         onCommitted: (text) => {
+          if (generation !== this.generation) return;
           // An empty commit never wipes words already heard.
           if (text.trim()) this.heard = text;
           this.onCommitted?.(this.heard);
         },
-        onError: () => this.release(),
+        onError: () => {
+          if (generation === this.generation) this.release();
+        },
         onClose: () => undefined,
       },
       {
@@ -70,15 +86,35 @@ export class HoldToTalk {
         ...scribeLanguage(useSettings.getState().settings.language),
       },
     );
-    this.mic = await startMicrophone((pcm) => this.scribe?.sendAudio(pcm));
+    if (generation !== this.generation) {
+      scribe.close();
+      return;
+    }
+    this.scribe = scribe;
+    const mic = await startMicrophone((pcm) => {
+      if (generation === this.generation) scribe.sendAudio(pcm);
+    });
+    if (generation !== this.generation) {
+      mic.stop();
+      return;
+    }
+    this.mic = mic;
   }
 
   private release(): void {
+    this.generation++;
+    if (this.commitTimer !== null) window.clearTimeout(this.commitTimer);
+    this.commitTimer = null;
+    const committed = this.onCommitted;
+    this.onCommitted = null;
     this.mic?.stop();
     this.mic = null;
     this.scribe?.close();
     this.scribe = null;
     this.started = null;
+    this.finishing = false;
+    this.heard = "";
+    committed?.("");
   }
 }
 

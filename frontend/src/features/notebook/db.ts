@@ -34,7 +34,8 @@ export type CachedPdfPage = {
   key: string;
   pdfId: string;
   pageIndex: number;
-  image: Blob;
+  /** New pages use bytes: WebKit can refuse Blob values in IndexedDB. Older rows kept a Blob. */
+  image: ArrayBuffer | Blob;
   text: string;
   /** The text layer's words and boxes (absent on pages kept before they were). */
   words?: PdfWord[];

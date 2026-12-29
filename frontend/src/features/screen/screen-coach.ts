@@ -26,21 +26,25 @@ export type ScreenCoachDeps = {
  */
 export class ScreenCoachVoice {
   private spokeForThisTurn = false;
+  private generation = 0;
 
   constructor(private readonly deps: ScreenCoachDeps = defaultDeps()) {}
 
   onListen(): void {
+    this.generation++;
     this.spokeForThisTurn = false;
     this.deps.hush();
     this.deps.listener.start();
   }
 
   async onRelease(): Promise<void> {
+    const generation = this.generation;
     const transcript = await this.deps.listener.finish();
-    await this.deps.ask(transcript);
+    if (generation === this.generation) await this.deps.ask(transcript);
   }
 
   onCancel(): void {
+    this.generation++;
     this.deps.listener.cancel();
   }
 

@@ -145,6 +145,14 @@ test("an explanation saved from the screen lands on today's From screen page, wi
     route.fulfill({ contentType: "image/jpeg", body: picture }),
   );
 
+  // This clip has caption/ink steps but no stored voice. Resolve that optional lookup
+  // explicitly: a cold audio-route compile otherwise delays the caption timer itself.
+  const replayVoice: string[] = [];
+  await page.route(`**/api/moments/${CLIP_ID}/audio/**`, (route) => {
+    replayVoice.push(new URL(route.request().url()).pathname.split("/audio/")[1] ?? "");
+    return route.fulfill({ status: 404, json: { error: "No stored voice in this fixture" } });
+  });
+
   await page.goto(`/notebook?entry=${CLIP_ID}`);
 
   const note = page.getByTestId("entry-note");
@@ -171,6 +179,7 @@ test("an explanation saved from the screen lands on today's From screen page, wi
     },
   );
   await expect(note.getByRole("button", { name: "Replay" })).toBeVisible({ timeout: 6_000 });
+  expect(replayVoice).toEqual(["0/0", "0/1"]);
 
   // A follow-up in the same session is added to the same entry, on the same page.
   clip = entryClip(
