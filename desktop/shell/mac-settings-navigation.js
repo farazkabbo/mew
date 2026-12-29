@@ -27,7 +27,7 @@ function settingsFrame() {
   const box = settingsElement("settings-content").getBoundingClientRect();
   return { x: box.left, y: box.top, width: box.width, height: box.height };
 }
-function placeSettingsAccount() {
+function placeSettingsAccount(navigate = false) {
   // Serialize requests in click order. A queued request rechecks the current page before
   // reading geometry; a slow account load cannot replay an obsolete click over a local page.
   accountPlacement = accountPlacement
@@ -39,6 +39,7 @@ function placeSettingsAccount() {
         await window.__TAURI__.core.invoke("mac_settings_account_view", {
           section: account ? page.slice(4) : null,
           frame: account ? settingsFrame() : null,
+          navigate,
         });
       } catch {
         if (currentSettingsPage === page && account)
@@ -71,7 +72,7 @@ function showSettingsPage(requested, focus = false) {
   } catch {
     /* Navigation works without storage. */
   }
-  return placeSettingsAccount();
+  return placeSettingsAccount(true);
 }
 for (const page of MAC_SETTINGS_PAGES) {
   const tab = settingsElement(`tab-${page}`);
@@ -103,3 +104,8 @@ window.addEventListener("screen-coach:page", (event) => {
 window.addEventListener("resize", () => {
   if (currentSettingsPage.startsWith("acc-")) void placeSettingsAccount();
 });
+// WKWebView can update this layout without delivering a window resize event while
+// another native child is active. Observe the content box after layout as well.
+new ResizeObserver(() => {
+  if (currentSettingsPage.startsWith("acc-")) void placeSettingsAccount();
+}).observe(settingsElement("settings-content"));

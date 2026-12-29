@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 
 import { verifySettingsLayout } from "./settings-layout.mjs";
+import { startAccountFixture, verifyAccountNavigation } from "./account-navigation.mjs";
 
 const binary = fileURLToPath(new URL("../src-tauri/target/debug/neb-native-e2e", import.meta.url));
 const CONTROL = "native-e2e-control";
@@ -74,12 +75,19 @@ test("native automation refuses missing or unisolated profiles before window set
     await chmod(profile, 0o700);
     refused({ NEB_NATIVE_E2E_DIR: profile });
     refused({ NEB_NATIVE_E2E_DIR: profile, TAURI_WEBDRIVER_PORT: "0" });
+    for (const value of [undefined, "0", "-1", "65536", "not-a-port"]) {
+      refused({
+        NEB_NATIVE_E2E_DIR: profile,
+        TAURI_WEBDRIVER_PORT: "12345",
+        NEB_NATIVE_E2E_ACCOUNT_PORT: value,
+      });
+    }
   } finally {
     await rm(profile, { recursive: true, force: true });
   }
 });
 
-async function launch(profile, suffix) {
+async function launch(profile, suffix, accountPort) {
   const port = await freePort();
   const output = createWriteStream(path.join(profile, `app-${suffix}.log`));
   const child = spawn(binary, [], {
@@ -90,6 +98,7 @@ async function launch(profile, suffix) {
       LANG: process.env.LANG,
       NEB_NATIVE_E2E_DIR: profile,
       TAURI_WEBDRIVER_PORT: String(port),
+      NEB_NATIVE_E2E_ACCOUNT_PORT: String(accountPort),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -191,9 +200,10 @@ test("actual isolated Mac windows and Rust IPC", { timeout: 120_000 }, async (t)
   const profile = await realpath(await mkdtemp(path.join(tmpdir(), "neb-native-e2e-")));
   await chmod(profile, 0o700);
   await mkdir(artifacts, { recursive: true });
+  const accountFixture = await startAccountFixture();
   let app;
   try {
-    app = await launch(profile, "first");
+    app = await launch(profile, "first", accountFixture.port);
     const browser = app.browser;
     let initial;
     await t.test(
@@ -237,11 +247,30 @@ test("actual isolated Mac windows and Rust IPC", { timeout: 120_000 }, async (t)
         assert.equal(identity.accountServiceAbsent, true);
       }
     });
+    await t.test("rapid account tab changes show the last requested real document", async () => {
+      await browser.switchToWindow(SETTINGS);
+      const before = await invoke(browser, "mac_settings_status");
+      await verifyAccountNavigation(browser, accountFixture, artifacts);
+      assert.deepEqual((await invoke(browser, "mac_settings_status")).config, before.config);
+      await browser.switchToWindow(CONTROL);
+      assert.equal(
+        (
+          await invokeResult(browser, "native_e2e_control", {
+            action: { select_settings: { page: "acc-about');alert(1)" } },
+          })
+        ).ok,
+        false,
+      );
+    });
     await t.test(
       "real ACL refuses a different native webview loading the same Settings HTML",
       async () => {
         await browser.switchToWindow(DENIED);
-        for (const command of ["mac_settings_status", "mac_settings_update"]) {
+        for (const command of [
+          "mac_settings_status",
+          "mac_settings_update",
+          "mac_settings_account_view",
+        ]) {
           const denied = await invokeResult(browser, command, { patch: { help: "quiet" } });
           assert.equal(denied.ok, false);
         }
@@ -347,7 +376,7 @@ test("actual isolated Mac windows and Rust IPC", { timeout: 120_000 }, async (t)
       },
     );
     await app.stop();
-    app = await launch(profile, "restarted");
+    app = await launch(profile, "restarted", accountFixture.port);
     await t.test(
       "an actual process restart reloads persisted settings without enabling services",
       async () => {
@@ -361,6 +390,7 @@ test("actual isolated Mac windows and Rust IPC", { timeout: 120_000 }, async (t)
     );
   } finally {
     if (app) await app.stop();
+    await accountFixture.close();
     await mkdir(artifacts, { recursive: true });
     for (const name of ["app-first.log", "app-restarted.log"]) {
       await copyFile(path.join(profile, name), path.join(artifacts, name)).catch(() => {});

@@ -33,7 +33,8 @@ function fixture({ initial, saved, invoke = async () => {} } = {}) {
     hidden: false,
   }));
   const calls = [],
-    listeners = {};
+    listeners = {},
+    observers = [];
   const storage = new Map([["neb.mac.settings.page", saved]]);
   runInNewContext(code, {
     document: {
@@ -59,8 +60,14 @@ function fixture({ initial, saved, invoke = async () => {} } = {}) {
       getItem: (key) => storage.get(key),
       setItem: (key, value) => storage.set(key, value),
     },
+    ResizeObserver: class {
+      constructor(callback) {
+        observers.push(callback);
+      }
+      observe() {}
+    },
   });
-  return { nodes, groups, calls, listeners };
+  return { nodes, groups, calls, listeners, observers };
 }
 test("local settings are grouped, restore only known pages and hide the account child", async () => {
   const f = fixture({ saved: "acc-not-a-page" });
@@ -78,6 +85,7 @@ test("account navigation sends fixed section and viewport only, without changing
   await tick();
   const call = f.calls.at(-1);
   assert.equal(call.args.section, "voice");
+  assert.equal(call.args.navigate, true);
   assert.equal(
     JSON.stringify(call.args.frame),
     JSON.stringify({ x: 200, y: 0, width: 640, height: 700 }),
@@ -127,5 +135,35 @@ test("sidebar keyboard navigation and resize preserve the selected account secti
   assert.equal(f.nodes.get("tab-acc-about").focused, true);
   f.listeners.resize();
   await tick();
+  assert.equal(f.calls.at(-1).args.section, "about");
+  assert.equal(
+    f.calls.at(-1).args.navigate,
+    false,
+    "resizing must not reload the account document",
+  );
+});
+test("returning to an account tab explicitly navigates even if its old document is still committed", async () => {
+  const f = fixture({ initial: "acc-about" });
+  await tick();
+  await f.nodes.get("tab-acc-devices").listeners.click();
+  await f.nodes.get("tab-acc-about").listeners.click();
+  assert.deepEqual(
+    f.calls.map(({ args }) => [args.section, args.navigate]),
+    [
+      ["about", true],
+      ["devices", true],
+      ["about", true],
+    ],
+  );
+});
+test("content resize repositions the account child even without a window resize event", async () => {
+  const f = fixture({ initial: "acc-about" });
+  await tick();
+  const before = f.calls.length;
+  assert.equal(f.observers.length, 1);
+  f.observers[0]();
+  await tick();
+  assert.equal(f.calls.length, before + 1);
+  assert.equal(f.calls.at(-1).args.navigate, false);
   assert.equal(f.calls.at(-1).args.section, "about");
 });

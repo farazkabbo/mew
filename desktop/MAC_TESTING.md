@@ -35,6 +35,12 @@ selection, choose **Select with keyboard** again from Neb's menu-bar menu, then 
 question. Closing the island is not that completion action. These checks do not complete the
 physical cases below or change privacy permissions.
 
+Account-tab switching has a separate native regression for rapid About → Devices → About
+navigation, all eight account sections, late completion after a local tab and resize without
+reloading. In the rebuilt installed app, check that fast tab changes finish on the selected
+pane and that the loading message replaces old content while a new pane opens. This automated
+synthetic-page pass does not replace your real-account acceptance.
+
 Confirmed in the normal signed-in Mac app:
 
 - [x] Browser sign-in, desk and notebook/chapter/page navigation.

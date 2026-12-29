@@ -7,10 +7,12 @@ test runner supplies the assertions; no WDIO service, CLI, mock plugin or paid d
 
 The `native-e2e` Cargo feature is optional and disabled by default. Compilation refuses release
 and non-Mac builds. Its entry point always uses the isolated harness, never the installed app's
-setup. An explicit canonical owner-only temporary profile and loopback port are required; there
+setup. An explicit canonical owner-only temporary profile, loopback driver port and synthetic
+account-server port are required; there
 is no fallback to the user's profile. Every test window uses an in-memory WebKit data store.
 The harness never initializes SignIn/Keychain, tray/shortcuts, screen capture, media polling,
-browser/IDE services, updater or external app control. Its controller has four fixed actions
+browser/IDE services, updater or external app control. Its controller has six scoped actions
+(inspect, cancel, open/close Settings, select an allowlisted page and resize to two fixed sizes)
 and a capability granted only to its exact local control webview.
 
 Tests exercise the real Settings page, actual Rust status/update handlers and capability
@@ -24,8 +26,17 @@ reconciliation after real settings normalization/persistence/generation changes.
 The controller waits for its actual loaded document before probing the IPC bridge. The embedded
 driver exposes window handles before the first navigation commits, and its ordinary script
 result is stored in that document; an early navigation can discard the result. A real-window
-regression exercises 20 controller reload/IPC cycles. The suite now reports eleven Node tests.
+regression exercises 20 controller reload/IPC cycles. The suite now reports twelve Node tests.
 Readiness checks and capability assertions remain required; no script timeout is increased.
+
+The account-navigation regression uses the actual child WKWebView with original HTML from an
+ephemeral loopback server. A test-controlled response barrier checks 12 About → Devices → About
+cycles, all eight account sections, resize without reloading, late completion after returning
+to a local pane and closing/reopening with a pending document. Native title, visibility and
+bounds are read through the scoped debug controller;
+the embedded driver cannot directly address a window after a second webview is added. The hosted
+child receives no Settings capability, and configuration is unchanged by this test. The fixture
+does not initialize real account services, pass credentials or use persistent WebKit data.
 
 The form-layout regression measures all five local Settings pages at 1040 × 780 and
 640 × 520, with checked and unchecked controls: 20 combinations and 92 checkbox measurements.

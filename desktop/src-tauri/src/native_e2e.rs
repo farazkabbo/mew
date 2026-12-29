@@ -24,6 +24,8 @@ const PIXEL: &[u8] = &[
 ];
 
 struct Profile(PathBuf);
+/// Only the harness's synthetic loopback server; never the owner's configured app origin.
+pub(crate) struct AccountOrigin(pub tauri::Url);
 
 fn private_profile() -> Result<Profile, String> {
     unsafe extern "C" {
@@ -59,6 +61,76 @@ enum Action {
     Cancel,
     OpenSettings,
     CloseSettings,
+    SelectSettings { page: String },
+    ResizeSettings { compact: bool },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountView {
+    title: String,
+    hidden: bool,
+    width: f64,
+    window_width: f64,
+    parent_width: f64,
+    parent_document: serde_json::Value,
+    local_settings_denied: bool,
+}
+
+fn account_view(app: &AppHandle) -> Result<Option<AccountView>, String> {
+    let Some(view) = app.get_webview(settings::account::ACCOUNT_VIEW) else {
+        return Ok(None);
+    };
+    let local_settings_denied = settings::require_settings_window(&view).is_err();
+    let scale = view
+        .window()
+        .scale_factor()
+        .map_err(|_| "Test window is unavailable.")?;
+    let window_width = view
+        .window()
+        .inner_size()
+        .map_err(|_| "Test window is unavailable.")?
+        .to_logical::<f64>(scale)
+        .width;
+    let parent_width = app
+        .get_webview(settings::SETTINGS_WINDOW)
+        .ok_or("Test Settings is closed.")?
+        .size()
+        .map_err(|_| "Test Settings is unavailable.")?
+        .to_logical::<f64>(scale)
+        .width;
+    let (send, receive) = std::sync::mpsc::channel();
+    app.get_webview(settings::SETTINGS_WINDOW)
+        .ok_or("Test Settings is closed.")?
+        .eval_with_callback("({ width: innerWidth, frame: (() => { const r = document.getElementById('settings-content').getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height}; })(), message: document.getElementById('account-loading').textContent })", move |value| { let _ = send.send(value); })
+        .map_err(|_| "Couldn't inspect the bundled Settings document.")?;
+    let parent_document = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .map_err(|_| "Bundled Settings document did not respond.")?;
+    let parent_document =
+        serde_json::from_str(&parent_document).map_err(|_| "Invalid Settings inspection.")?;
+    let (send, receive) = std::sync::mpsc::channel();
+    view.with_webview(move |platform| {
+        // Tauri invokes this on the UI thread while the actual WKWebView is alive.
+        let native = unsafe { &*platform.inner().cast::<objc2_web_kit::WKWebView>() };
+        let _ = send.send(AccountView {
+            // SAFETY: `with_webview` supplies a live WKWebView on its UI thread.
+            title: unsafe { native.title() }
+                .map(|title| title.to_string())
+                .unwrap_or_default(),
+            hidden: native.isHidden(),
+            width: native.frame().size.width,
+            window_width,
+            parent_width,
+            parent_document,
+            local_settings_denied,
+        });
+    })
+    .map_err(|_| "Couldn't inspect the synthetic account view.")?;
+    receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .map(Some)
+        .map_err(|_| "Synthetic account view did not respond.".into())
 }
 
 #[derive(Serialize)]
@@ -69,9 +141,11 @@ struct View {
     identifier: String,
     profile: String,
     account_service_absent: bool,
+    account_url: Option<String>,
+    account: Option<AccountView>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn native_e2e_control(window: Webview, action: Action) -> Result<View, String> {
     if window.label() != CONTROL
         || window.window().label() != CONTROL
@@ -83,16 +157,31 @@ fn native_e2e_control(window: Webview, action: Action) -> Result<View, String> {
         return Err("Not allowed.".into());
     }
     let app = window.app_handle();
+    let inspect_account = matches!(action, Action::Inspect);
     match action {
         Action::Inspect => {}
         Action::Cancel => runtime::cancel(app),
         Action::OpenSettings => settings::open(app)?,
         Action::CloseSettings => {
-            if let Some(settings) = app.get_webview_window(settings::SETTINGS_WINDOW) {
+            if let Some(settings) = app.get_window(settings::SETTINGS_WINDOW) {
                 settings
                     .close()
                     .map_err(|_| "Couldn't close test settings.")?;
             }
+        }
+        Action::SelectSettings { page } => {
+            let page = settings::account::page_name(Some(&page)).ok_or("Unknown Settings page.")?;
+            app.get_webview(settings::SETTINGS_WINDOW)
+                .ok_or("Test Settings is closed.")?
+                .eval(format!("window.showSettingsPage('{page}');"))
+                .map_err(|_| "Couldn't select the test Settings page.")?;
+        }
+        Action::ResizeSettings { compact } => {
+            let size = if compact { (640., 520.) } else { (1040., 780.) };
+            app.get_window(settings::SETTINGS_WINDOW)
+                .ok_or("Test Settings is closed.")?
+                .set_size(tauri::LogicalSize::new(size.0, size.1))
+                .map_err(|_| "Couldn't resize test Settings.")?;
         }
     }
     Ok(View {
@@ -101,6 +190,15 @@ fn native_e2e_control(window: Webview, action: Action) -> Result<View, String> {
         identifier: app.config().identifier.clone(),
         profile: app.state::<Profile>().0.to_string_lossy().into_owned(),
         account_service_absent: app.try_state::<crate::screen::sign_in::SignIn>().is_none(),
+        account_url: app
+            .get_webview(settings::account::ACCOUNT_VIEW)
+            .and_then(|view| view.url().ok())
+            .map(|url| url.to_string()),
+        account: if inspect_account {
+            account_view(app)?
+        } else {
+            None
+        },
     })
 }
 
@@ -153,6 +251,18 @@ pub(crate) fn run() {
             eprintln!("Native tests require an explicit loopback driver port.");
             std::process::exit(2)
         });
+    let account_port: u16 = std::env::var("NEB_NATIVE_E2E_ACCOUNT_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or_else(|| {
+            eprintln!("Native tests require an explicit synthetic account port.");
+            std::process::exit(2)
+        });
+    let account_origin = AccountOrigin(
+        tauri::Url::parse(&format!("http://127.0.0.1:{account_port}/"))
+            .expect("fixed synthetic loopback origin"),
+    );
     let mut context = crate::desktop_context();
     assert_eq!(context.config().identifier, IDENTIFIER);
     // Consume the actual Mac CSP instead of maintaining a permissive test-only copy.
@@ -163,10 +273,12 @@ pub(crate) fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_wdio_webdriver::init_with_port(port))
         .manage(profile)
+        .manage(account_origin)
         .invoke_handler(tauri::generate_handler![
             native_e2e_control,
             settings::mac_settings_status,
-            settings::mac_settings_update
+            settings::mac_settings_update,
+            settings::account::mac_settings_account_view
         ])
         .register_uri_scheme_protocol("mewclip", fixture_response)
         .register_uri_scheme_protocol("mewhandoff", fixture_response)
@@ -185,6 +297,7 @@ pub(crate) fn run() {
                     .local(true)
                     .webview(settings::SETTINGS_WINDOW)
                     .permission("allow-mac-settings-status")
+                    .permission("allow-mac-settings-account-view")
                     .permission("allow-mac-settings-update"),
             )?;
             test_window(handle, CONTROL, "index.html")?;

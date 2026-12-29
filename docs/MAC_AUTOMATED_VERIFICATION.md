@@ -1,5 +1,49 @@
 # Mac automated verification
 
+## Account Settings tab navigation (2026-12-29 UTC)
+
+The previous native implementation compared a requested tab with the last committed URL, which
+can still describe About while Devices is loading. It also displayed that previous document
+under the newly selected tab. A real WKWebView regression failed before the correction because
+the old pane remained visible during the test-controlled Devices response delay.
+
+Tab selection now always requests the selected document. Resizing only updates geometry. A
+per-view loading state shows a completed document only for the selected section (or the existing
+allowed sign-in/Clerk flow); a late completion cannot cover a local Settings pane. Window reopen
+uses fresh state. The fixed section allowlist, viewport validation, local parent authorization,
+remote-child capability isolation, origin policy and permission denials remain intact. The new
+optional command field defaults to explicit navigation for existing bundled callers.
+
+A follow-up regression exposed missed window-resize delivery after adding the native child:
+the window and parent DOM shrank to 640px/476px content while the child remained 840px wide.
+The local page now observes its content box as well as window resize events, so completed layout
+changes update child geometry without a reload. The observer unit regression failed before this
+addition; native dimensions and placeholder text retained the diagnostic evidence.
+
+Focused checks passed: **six JS navigation tests, four Rust account tests and twelve native
+UI tests**, including 12 rapid response-barrier cycles, all eight real synthetic account pages,
+resize without a reload and a delayed document completing while Start remains visible. The
+native suite also verifies unchanged preferences and the existing layout, ACL, consent,
+persistence/restart and CSP contracts. Evidence: `/tmp/neb-settings-account-red-confirmed.log`,
+`/tmp/neb-settings-account-complete-native.log` and `desktop/test-results/native/account-navigation.json`.
+
+The final complete workspace gate passed **2,149 JS/TS/Node tests + 450 Python tests**, including
+184 database cases, with formatting, lint and types. Full Rust passed **857 app + 25 helper**;
+two existing opt-in tests remain ignored in the default run. Strict all-target Clippy passed for
+normal and native-test configurations. Focused code/security self-review found no unresolved
+actionable finding in this patch. Evidence: `/tmp/neb-settings-workspace-final.log`,
+`/tmp/neb-settings-rust-full.log` and `/tmp/neb-settings-clippy-{production,native-final}.log`.
+
+The normal optimized Mac `.app` build passed. Rebundling left the existing local signature
+envelope stale; refreshing the ad-hoc development signature with the existing entitlements
+restored strict deep verification. Evidence: `/tmp/neb-settings-mac-release-build.log` and
+`/tmp/neb-settings-local-signature.log`. This does not provide Apple publisher signing.
+
+The new loopback account fixture is restricted to the debug-only isolated native harness. It
+does not initialize account/provider services, receive owner credentials or use persistent
+WebKit storage. Privacy policy, saved consent, capabilities and OS permissions are unchanged.
+Installed real-account/physical acceptance and Apple publisher signing remain owner work.
+
 ## Settings layout and Mac shortcut help (2026-12-28 UTC)
 
 The approved UI corrections align checkbox controls with their first text line, keep wrapped
